@@ -81,6 +81,15 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(status.check_text(result), "4 passed, 3 failed, 2 pending")
         self.assertEqual(status.check_text(status.summarize_checks([])), "no checks")
 
+    def test_checks_with_conclusions_are_finished_even_if_in_progress(self):
+        result = status.summarize_checks([
+            dict(SUCCESS, status="in_progress"),
+            dict(FAILURE, status="in_progress"),
+            PENDING,
+        ])
+        self.assertEqual(result, {"passed": 1, "failed": 1, "pending": 1,
+                                  "failing_names": ["lint"]})
+
     def test_trailers_are_case_insensitive_and_body_mentions_are_ignored(self):
         body = "Subject\n\nCo-authored-by: sample text\ncontinues the body"
         trailer = "Subject\n\nReviewed-by: Sample\ncO-aUtHoReD-bY: Sample\n"
@@ -114,6 +123,11 @@ class WaitTests(unittest.TestCase):
         self.assertEqual(result, (0, "PASS\n", ""))
         self.assertEqual(self.clock.sleeps, [30])
         self.assertEqual(len(runner.calls), 5)
+
+    def test_wait_passes_on_in_progress_check_with_success_conclusion(self):
+        result, _ = self.wait([dict(SUCCESS, status="in_progress")], timeout=10)
+        self.assertEqual(result, (0, "PASS\n", ""))
+        self.assertEqual(self.clock.sleeps, [])
 
     def test_wait_names_failing_branch_checks_after_all_complete(self):
         result, _ = self.wait([PENDING, FAILURE], [SUCCESS, FAILURE], target="feature/status")

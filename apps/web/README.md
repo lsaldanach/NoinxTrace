@@ -7,10 +7,21 @@ cd apps/web
 npm ci --ignore-scripts
 npm run typecheck
 npm run build
+npm test
 npm start
 ```
 
 Open [http://127.0.0.1:3000/traces](http://127.0.0.1:3000/traces). For iterative development, run `npm run dev` instead of building and starting the production server. Both scripts default to the loopback interface.
+
+`npm test` uses the Node.js test runner and starts `next start` on a temporary loopback port. It checks production response headers, server-rendered headings, nonce rotation, and the nonce on the rendered scripts. Run it after `npm run build`.
+
+## Response headers
+
+The dashboard serves a same-origin Content Security Policy (CSP) and sends `Cache-Control: private, no-store` on trace pages. Next.js may add cache directives on error responses. Configure HSTS at the HTTPS-terminating proxy.
+
+The dashboard renders HTML on demand. The proxy creates a fresh cryptographic nonce per request, forwards it as `x-nonce`, and sends the CSP to both the renderer and the client. Next.js reads the request CSP to apply the nonce to its scripts. The `script-src` directive uses `'self'`, the request nonce and `'strict-dynamic'`. Static chunks, the image optimizer and the favicon skip the CSP proxy.
+
+The synthetic charts set data-dependent heights and segment sizes through style attributes in the traces page. `style-src-attr 'unsafe-inline'` allows those attributes. Stylesheets use the same origin, and inline style blocks require the nonce or the exact hash of the built-in Next.js 404 stylesheet. The production test verifies that hash against the rendered 404 so changes to the framework stylesheet are caught on upgrade.
 
 ## Walkthrough
 
