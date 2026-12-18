@@ -1,12 +1,44 @@
 # Python SDK
 
-**Planned module** · [Repository map](../../docs/STRUCTURE.md)
+[Repository map](../../docs/STRUCTURE.md)
 
 Capture spans without waiting for a server response. The package must run independently of FastAPI and the dashboard.
 
+## Bootstrap
+
+The installable `noinxtrace` package currently has no runtime dependencies. The
+supported development baseline is CPython 3.12. The package declares Python
+3.10 or later. CPython 3.10 is a compatibility target and has reached
+[upstream end of life](https://devguide.python.org/versions/). Use a maintained
+Python version for deployments.
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.14.0.
+From the repository root, run the following commands. The SDK has its own
+`uv.lock` and `.venv`.
+
+```sh
+cd packages/sdk
+uv sync --locked --no-editable --python 3.12
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync pytest
+```
+
+Repeat the checks with `--python 3.10` on the sync command to verify the
+compatibility floor. For a runtime-only check, go to a directory outside the
+checkout and replace `/path/to/checkout` with the absolute repository path:
+
+```sh
+uv sync --project "/path/to/checkout/packages/sdk" --locked --no-dev --no-editable --python 3.10
+uv run --project "/path/to/checkout/packages/sdk" --no-sync python -I -c "from importlib.metadata import requires; import noinxtrace; assert not requires('noinxtrace'); print(noinxtrace.__file__)"
+```
+
+This sync uses the SDK's project environment and removes its development tools.
+Run the development sync again to restore them.
+
 ## Planned contents
 
-`pyproject.toml`, `noinxtrace/` and `tests/`.
+Telemetry context, data models and a bounded exporter.
 
 ## Review checkpoint
 
