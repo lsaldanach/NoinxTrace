@@ -15,7 +15,9 @@ from app.db.models import Project, Span, Trace
 
 STARTED_AT = datetime(2025, 1, 1, tzinfo=UTC)
 BASELINE = "0001_baseline"
-TABLES = {"projects", "traces", "spans"}
+HEAD = "0002_ingest_keys"
+BASELINE_TABLES = {"projects", "traces", "spans"}
+TABLES = BASELINE_TABLES | {"ingest_keys"}
 
 CONSTRAINTS = sa.text("""
     SELECT conname, pg_get_constraintdef(pg_constraint.oid)
@@ -27,6 +29,16 @@ CONSTRAINTS = sa.text("""
 INDEXES = sa.text("""
     SELECT indexname, indexdef FROM pg_indexes
     WHERE schemaname = 'public' AND tablename IN ('projects', 'traces', 'spans')
+""")
+ALL_CONSTRAINTS = sa.text("""
+    SELECT conname, pg_get_constraintdef(pg_constraint.oid)
+    FROM pg_constraint
+    JOIN pg_class ON pg_class.oid = conrelid
+    JOIN pg_namespace ON pg_namespace.oid = relnamespace
+    WHERE nspname = 'public'
+""")
+ALL_INDEXES = sa.text("""
+    SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'
 """)
 
 
@@ -155,24 +167,49 @@ def schema_snapshot(url, db_connect):
     async def read():
         async with db_connect(url) as connection:
             return (
-                dict((await connection.execute(CONSTRAINTS)).tuples().all()),
-                dict((await connection.execute(INDEXES)).tuples().all()),
+                dict((await connection.execute(ALL_CONSTRAINTS)).tuples().all()),
+                dict((await connection.execute(ALL_INDEXES)).tuples().all()),
             )
 
     return asyncio.run(read())
 
 
-def test_baseline_round_trip(fresh_database, db_connect, alembic_config):
-    assert ScriptDirectory.from_config(alembic_config).get_heads() == [BASELINE]
+def test_baseline_revision_creates_exactly_the_baseline_tables(
+    fresh_database, db_connect, alembic_config
+):
     assert public_tables(fresh_database, db_connect) == set()
+    command.upgrade(alembic_config, BASELINE)
+    assert public_tables(fresh_database, db_connect) == BASELINE_TABLES | {
+        "alembic_version"
+    }
+    alembic_config.stdout = StringIO()
+    command.current(alembic_config)
+    current = alembic_config.stdout.getvalue().strip()
+    assert current.startswith(BASELINE)
+    assert "(head)" not in current
+
+
+def test_head_adds_ingest_keys_and_round_trips(
+    fresh_database, db_connect, alembic_config
+):
+    assert ScriptDirectory.from_config(alembic_config).get_heads() == [HEAD]
+    command.upgrade(alembic_config, BASELINE)
+    baseline_snapshot = schema_snapshot(fresh_database, db_connect)
     command.upgrade(alembic_config, "head")
     assert public_tables(fresh_database, db_connect) == TABLES | {"alembic_version"}
 
     alembic_config.stdout = StringIO()
     command.current(alembic_config)
-    assert alembic_config.stdout.getvalue().strip() == f"{BASELINE} (head)"
+    assert alembic_config.stdout.getvalue().strip() == f"{HEAD} (head)"
     command.check(alembic_config)
     assert "No new upgrade operations detected" in alembic_config.stdout.getvalue()
+
+    command.downgrade(alembic_config, BASELINE)
+    assert public_tables(fresh_database, db_connect) == BASELINE_TABLES | {
+        "alembic_version"
+    }
+    assert schema_snapshot(fresh_database, db_connect) == baseline_snapshot
+    command.upgrade(alembic_config, "head")
 
     original = schema_snapshot(fresh_database, db_connect)
     command.downgrade(alembic_config, "base")

@@ -20,6 +20,12 @@ totals start at zero. The writer maintains the first start, counts, totals and
 `updated_at` in the same transaction as new spans. Runtime grants make span rows
 immutable for the application.
 
+## Ingest keys
+
+`ingest_keys` holds one row per key: the public ID, the project, a 32-byte
+keyed digest, the pepper version and lifecycle timestamps. It never holds a
+secret. See [Ingest keys](../core/README.md#ingest-keys).
+
 ## Runtime grants
 
 Use a dedicated database and a runtime role that owns no objects and inherits
@@ -34,9 +40,11 @@ GRANT CONNECT ON DATABASE noinxtrace TO noinxtrace_runtime;
 GRANT USAGE ON SCHEMA public TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.traces TO noinxtrace_runtime;
 GRANT SELECT, INSERT ON public.spans TO noinxtrace_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime;
 ```
 
 The migration owner manages the schema and project records. The runtime role
-has no DDL, span update or delete privileges. Retention will use a separate
+has no DDL, span update or delete privileges and cannot delete ingest keys; a
+key ends by revocation or expiry. Retention will use a separate
 role. The runtime grants cover both tables across all projects. The application
 must authorize the project and scope every query to it.
