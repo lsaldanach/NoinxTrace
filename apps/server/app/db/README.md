@@ -1,13 +1,42 @@
 # Persistence
 
-**Planned module** · [Repository map](../../../../docs/STRUCTURE.md)
+[Repository map](../../../../docs/STRUCTURE.md) · [Schema history](migrations/README.md)
 
-Keep project scope explicit in every lookup, uniqueness constraint and relationship.
+Use `create_database_engine()` with `NOINXTRACE_DATABASE_URL` configured as a
+`postgresql+asyncpg` URL. Create one session per unit of work with
+`create_session_factory(engine)`. The caller manages transactions and disposes
+the engine on shutdown.
 
-## Planned contents
+## Trace storage
 
-`models.py`, project-scoped repositories, durable job claims and `migrations/`.
+Trace and span IDs are scoped to a project. A span's trace foreign key includes
+both `project_id` and `trace_id`. Resolve a parent by matching the child's
+`(project_id, trace_id, parent_span_id)` to the parent's
+`(project_id, trace_id, span_id)`. The parent pointer has no foreign key so a
+child can arrive first. A missing or cyclic link leaves the trace graph incomplete.
 
-## Review checkpoint
+Span token counts preserve SQL NULL for unknown values. Trace counts and token
+totals start at zero. The writer maintains the first start, counts, totals and
+`updated_at` in the same transaction as new spans. Runtime grants make span rows
+immutable for the application.
 
-Test two projects sharing the same external IDs. Review each change for upgrade cost, deletion and recovery.
+## Runtime grants
+
+Use a dedicated database and a runtime role that owns no objects and inherits
+no extra privileges. Provision its login separately. As the database owner,
+apply these grants after migrating, substituting the actual database and role
+names for `noinxtrace` and `noinxtrace_runtime`.
+
+```sql
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE TEMPORARY ON DATABASE noinxtrace FROM PUBLIC;
+GRANT CONNECT ON DATABASE noinxtrace TO noinxtrace_runtime;
+GRANT USAGE ON SCHEMA public TO noinxtrace_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.traces TO noinxtrace_runtime;
+GRANT SELECT, INSERT ON public.spans TO noinxtrace_runtime;
+```
+
+The migration owner manages the schema and project records. The runtime role
+has no DDL, span update or delete privileges. Retention will use a separate
+role. The runtime grants cover both tables across all projects. The application
+must authorize the project and scope every query to it.
