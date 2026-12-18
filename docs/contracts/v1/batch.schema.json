@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "batch.schema.json",
   "title": "NoinxTrace ingest batch v1",
   "type": "object",
   "required": [

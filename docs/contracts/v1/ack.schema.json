@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ack.schema.json",
   "title": "NoinxTrace ingest acknowledgement v1",
   "type": "object",
   "required": [

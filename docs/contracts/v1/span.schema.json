@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "span.schema.json",
   "title": "NoinxTrace span v1",
   "type": "object",
   "required": [
@@ -56,7 +57,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 27,
-      "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z(?![\\s\\S])"
+      "pattern": "^20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{6}Z(?![\\s\\S])"
     },
     "duration_ns": {
       "$ref": "#/$defs/elapsedNs"
@@ -240,20 +241,22 @@
       }
     },
     "telemetryKey": {
+      "description": "Reject reserved prefixes after Unicode case folding and removal of underscores and hyphens. The legacy isadmin key is an exact normalized match.",
       "type": "string",
       "minLength": 1,
       "maxLength": 64,
       "not": {
-        "enum": [
-          "project_id",
-          "tenant_id",
-          "principal_id",
-          "actor_id",
-          "permissions",
-          "is_admin",
-          "price",
-          "budget",
-          "job_state"
+        "anyOf": [
+          { "pattern": "^[_-]*[Pp][_-]*[Rr][_-]*[Oo][_-]*[Jj][_-]*[Ee][_-]*[Cc][_-]*[Tt\\u1e97]" },
+          { "pattern": "^[_-]*[Tt][_-]*[Ee][_-]*[Nn][_-]*[Aa][_-]*[Nn][_-]*[Tt\\u1e97]" },
+          { "pattern": "^[_-]*[Pp][_-]*[Rr][_-]*[Ii][_-]*[Nn][_-]*[Cc][_-]*[Ii][_-]*[Pp][_-]*[Aa][_-]*[Ll]" },
+          { "pattern": "^[_-]*[Aa][_-]*[Cc][_-]*[Tt][_-]*[Oo][_-]*[Rr]" },
+          { "pattern": "^[_-]*[Pp][_-]*[Ee][_-]*[Rr][_-]*[Mm][_-]*[Ii][_-]*(?:[Ss\\u017f][_-]*[Ss\\u017f]|[\\u00df\\u1e9e])[_-]*[Ii][_-]*[Oo][_-]*[Nn]" },
+          { "pattern": "^[_-]*[Pp][_-]*[Rr][_-]*[Ii][_-]*[Cc][_-]*[Ee]" },
+          { "pattern": "^[_-]*[Cc][_-]*[Oo][_-]*(?:[Ss\\u017f][_-]*[Tt\\u1e97]|[\\ufb05\\ufb06])" },
+          { "pattern": "^[_-]*[Bb][_-]*[Uu][_-]*[Dd][_-]*[Gg][_-]*[Ee][_-]*[Tt\\u1e97]" },
+          { "pattern": "^[_-]*[Jj][_-]*[Oo][_-]*[Bb]" },
+          { "pattern": "^[_-]*[Ii][_-]*[Ss\\u017f][_-]*[Aa][_-]*[Dd][_-]*[Mm][_-]*[Ii][_-]*[Nn][_-]*(?![\\s\\S])" }
         ]
       }
     }

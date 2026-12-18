@@ -12,6 +12,10 @@ MAX_BODY_BYTES = 1024 * 1024
 MAX_TEXT_BYTES = 512 * 1024
 MAX_DEPTH = 16
 MAX_SAFE_NUMBER = 2**53 - 1
+JSON_CONTENT_TYPE = re.compile(
+    r'[ \t]*application/json[ \t]*(?:;[ \t]*charset[ \t]*=[ \t]*(?:utf-8|"utf-8")[ \t]*)?',
+    re.ASCII | re.IGNORECASE,
+)
 
 
 class ContractError(ValueError):
@@ -131,15 +135,20 @@ TYPES = {
 
 def matches(value, schema, document):
     """Evaluate the schema keywords used by these fixtures, with local refs only."""
+    if isinstance(schema, bool):
+        return schema
     if "$ref" in schema:
         target, _, fragment = schema["$ref"].partition("#")
-        document = target or document
-        node = SCHEMAS[document]
+        target = target or document
+        node = SCHEMAS[target]
         for key in fragment.split("/")[1:]:
             node = node[key]
-        return matches(value, node, document)
-    if "oneOf" in schema:
-        return sum(matches(value, branch, document) for branch in schema["oneOf"]) == 1
+        if not matches(value, node, target):
+            return False
+    if "oneOf" in schema and sum(matches(value, branch, document) for branch in schema["oneOf"]) != 1:
+        return False
+    if "anyOf" in schema and not any(matches(value, branch, document) for branch in schema["anyOf"]):
+        return False
     if "not" in schema and matches(value, schema["not"], document):
         return False
     if "type" in schema:
@@ -175,7 +184,7 @@ def matches(value, schema, document):
             if not matches(key, schema.get("propertyNames", {}), document):
                 return False
             rule = properties.get(key, additional)
-            if rule is False or not matches(item, rule, document):
+            if not matches(item, rule, document):
                 return False
     return True
 
@@ -231,8 +240,9 @@ class FixtureIngest:
     def __init__(self):
         self.stored = {}
 
-    def submit(self, raw, project, request_id, content_type="application/json", content_encoding="identity"):
-        if content_type not in {"application/json", "application/json; charset=utf-8"} or content_encoding != "identity":
+    def submit(self, raw, project, request_id, content_type="application/json", content_encoding=None):
+        encoding = (content_encoding or "").strip(" \t").lower()
+        if encoding not in {"", "identity"} or not JSON_CONTENT_TYPE.fullmatch(content_type or ""):
             return 415, {"code": "unsupported_media_type", "request_id": request_id}
         try:
             batch = validate_batch(raw)
