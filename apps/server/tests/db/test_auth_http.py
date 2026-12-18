@@ -11,7 +11,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
@@ -571,9 +571,9 @@ def test_stale_throttle_rows_are_pruned_by_failed_logins_too(make_client, world)
     for key, age in ((stale, timedelta(days=3)), (fresh, timedelta(hours=1))):
         world.execute(
             "INSERT INTO auth_throttles (key_digest, failures, window_started_at,"
-            " updated_at) VALUES (:k, 1, now(), now() - :a)",
+            " updated_at) VALUES (:k, 1, now(), :t)",
             k=key,
-            a=age,
+            t=datetime.now(UTC) - age,
         )
     client = make_client()
     assert login(client, world.users["admin-a"], WRONG).status_code == 401
