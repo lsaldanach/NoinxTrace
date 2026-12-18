@@ -6,6 +6,8 @@ from verify import (
     MAX_BODY_BYTES,
     MAX_DEPTH,
     MAX_SAFE_NUMBER,
+    MAX_TEXT_BYTES,
+    SCHEMAS,
     V1,
     FixtureIngest,
     conforms,
@@ -51,6 +53,39 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(len(self.ingest.stored), case["stored"])
                 if status != 200:
                     self.assertEqual(self.ingest.stored, before)
+
+    def test_schemas_declare_filename_ids_and_use_supported_keywords(self):
+        # Keep this list in sync with matches(). Metadata and definitions are
+        # interpreted when loading or resolving documents, not as assertions.
+        supported = {
+            "$defs", "$ref", "title", "description",
+            "type", "const", "enum", "oneOf", "anyOf", "not", "minimum", "maximum",
+            "minLength", "maxLength", "pattern", "minItems", "maxItems", "items",
+            "minProperties", "maxProperties", "required", "properties",
+            "additionalProperties", "propertyNames",
+        }
+
+        def check_schema(schema, path):
+            if isinstance(schema, bool):
+                return
+            self.assertIsInstance(schema, dict, path)
+            self.assertFalse(schema.keys() - supported, f"{path}: unsupported schema keywords")
+            for keyword in ("$defs", "properties"):
+                for key, child in schema.get(keyword, {}).items():
+                    check_schema(child, f"{path}/{keyword}/{key}")
+            for keyword in ("oneOf", "anyOf"):
+                for index, child in enumerate(schema.get(keyword, ())):
+                    check_schema(child, f"{path}/{keyword}/{index}")
+            for keyword in ("additionalProperties", "propertyNames", "items", "not"):
+                if keyword in schema:
+                    check_schema(schema[keyword], f"{path}/{keyword}")
+
+        for filename, schema in SCHEMAS.items():
+            with self.subTest(schema=filename):
+                self.assertEqual(schema["$id"], filename)
+                self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+                # A nested ID could change reference scope in a full validator.
+                check_schema({key: value for key, value in schema.items() if key not in {"$id", "$schema"}}, filename)
 
     def test_round_trip_keeps_graph_event_order_and_nested_values(self):
         raw = (FIXTURES / "valid-nested.json").read_bytes()
@@ -135,6 +170,16 @@ class ContractTests(unittest.TestCase):
         self.span["attributes"]["number"] = 1
         self.assert_rejected(409, "span_conflict")
 
+    def test_seventeen_digit_integer_tokens_are_rejected_and_negative_zero_deduplicates(self):
+        self.span["attributes"] = {"number": 0}
+        raw = wire(self.batch)
+        for token in (b"10000000000000000", b"-10000000000000000"):
+            with self.subTest(token=token):
+                self.assert_rejected(422, "invalid_batch", raw.replace(b'"number": 0', b'"number": ' + token))
+        signed = raw.replace(b'"number": 0', b'"number": -0')
+        self.assertEqual(self.submit(signed)[1]["accepted"], 2)
+        self.assertEqual(self.submit(raw)[1]["duplicates"], 2)
+
     def test_privileged_fields_and_suppressed_capture_values_are_rejected(self):
         for key in ("project_id", "actor_id", "permissions", "is_admin", "price", "budget", "job_state"):
             with self.subTest(key=key):
@@ -149,15 +194,104 @@ class ContractTests(unittest.TestCase):
         self.span["input"]["value"] = None
         self.assertEqual(self.submit()[0], 200)
 
+    def test_normalized_reserved_keys_at_depths_five_and_thirteen(self):
+        roots = ("project", "tenant", "principal", "actor", "permission", "price", "cost", "budget", "job")
+        forbidden = {"is_admin", "--Is-Ad_Min__", "permi\u00dfion", "PERMI\u1e9eION", "co\u017ft", "co\ufb05", "co\ufb06"}
+        for root in roots:
+            forbidden.update((root, root + "_id", "_-" + "_".join(root.upper()) + "-X"))
+            if root.endswith("t"):
+                # U+1E97 folds to t followed by U+0308, so the prefix still matches.
+                forbidden.add(root[:-1] + "\u1e97")
+
+        # The captured value is a container at depth 5. Each array/object
+        # pair adds two levels when measuring from the batch object at depth 1.
+        for depth in (5, 13):
+            for key in sorted(forbidden | {"sample", "sample_cost", "is_admin_note"}):
+                with self.subTest(depth=depth, key=key):
+                    value = {key: "synthetic"}
+                    for _ in range((depth - 5) // 2):
+                        value = {"nested": [value]}
+                    self.span["input"] = {"state": "captured", "value": value}
+                    self.assertEqual(conforms(self.span, "span"), key not in forbidden)
+                    if key in forbidden:
+                        self.assert_rejected(422, "invalid_batch")
+                    else:
+                        self.assertEqual(validate_batch(wire(self.batch)), self.batch)
+
+    def test_reserved_keys_apply_to_output_and_event_attributes(self):
+        self.span["output"] = {"state": "truncated", "value": [{"Pr-Ic_E": 0}]}
+        self.assert_rejected(422, "invalid_batch")
+        del self.span["output"]
+        self.span["events"][0]["attributes"] = {"nested": [{"Co-St": 0}]}
+        self.assert_rejected(422, "invalid_batch")
+
     def test_surrogate_and_nul_fail_before_storage(self):
+        name = self.span["name"]
         for invalid_text in ("\x00", "\ud800", "\udfff"):
             with self.subTest(text=repr(invalid_text)):
                 self.span["attributes"] = {"data": invalid_text}
                 self.assert_rejected(422, "invalid_batch")
                 self.span["attributes"] = {invalid_text: "data"}
                 self.assert_rejected(422, "invalid_batch")
+                self.span["attributes"] = {}
+                self.span["name"] = name + invalid_text
+                self.assert_rejected(422, "invalid_batch")
+                self.span["name"] = name
         self.span["attributes"] = {"data": "synthetic \U0001f680"}
         self.assertEqual(self.submit()[0], 200)
+
+    def test_span_labels_and_event_names_reject_control_characters(self):
+        for record, field in (
+            (self.span, "name"),
+            (self.span, "provider"),
+            (self.span, "model"),
+            (self.span["events"][0], "name"),
+        ):
+            for control in ("\t", "\n", "\x1f", "\x7f"):
+                with self.subTest(field=field, control=repr(control)):
+                    original = dict(record)
+                    record[field] = "Label" + control
+                    self.assertFalse(conforms(self.span, "span"))
+                    self.assert_rejected(422, "invalid_batch")
+                    record.clear()
+                    record.update(original)
+
+    def test_capture_and_attribute_strings_share_the_code_point_limit(self):
+        text = "\U0001f680" * 4096
+        for field, value in (
+            ("attributes", {"nested": [text]}),
+            ("input", {"state": "captured", "value": text}),
+            ("output", {"state": "truncated", "value": [{"text": text}]}),
+        ):
+            with self.subTest(field=field):
+                self.span[field] = value
+                self.assertTrue(conforms(self.span, "span"))
+                self.assertEqual(validate_batch(wire(self.batch)), self.batch)
+                over_limit = wire(self.batch).replace(wire(text)[1:-1], wire(text + "x")[1:-1])
+                self.assert_rejected(422, "invalid_batch", over_limit)
+
+    def test_started_at_schema_checks_each_component_range(self):
+        for timestamp in (
+            "2000-01-01T00:00:00.000000Z",
+            "2099-12-31T23:59:59.999999Z",
+        ):
+            with self.subTest(timestamp=timestamp):
+                self.span["started_at"] = timestamp
+                self.assertTrue(conforms(self.span, "span"))
+                validate_batch(wire(self.batch))
+        for timestamp in (
+            "2026-00-05T17:32:01.124456Z",
+            "2026-13-05T17:32:01.124456Z",
+            "2026-01-00T17:32:01.124456Z",
+            "2026-01-32T17:32:01.124456Z",
+            "2026-01-05T24:32:01.124456Z",
+            "2026-01-05T17:60:01.124456Z",
+            "2026-01-05T17:32:60.124456Z",
+        ):
+            with self.subTest(timestamp=timestamp):
+                self.span["started_at"] = timestamp
+                self.assertFalse(conforms(self.span, "span"))
+                self.assert_rejected(422, "invalid_batch")
 
     def test_calendar_events_and_self_parent(self):
         original_start = self.span["started_at"]
@@ -175,7 +309,7 @@ class ContractTests(unittest.TestCase):
             pointer = self.assert_rejected(422, "invalid_batch")["pointer"]
             self.assertEqual(pointer, "/spans/0/events/1/offset_ns" if offset == 1 else "/spans/0/events/0/offset_ns")
 
-    def test_bounds_include_raw_bytes_decoded_utf8_depth_and_collection_lengths(self):
+    def test_bounds_include_raw_bytes_and_collection_lengths(self):
         encoded = wire(self.batch)
         exact_body = encoded.ljust(MAX_BODY_BYTES, b" ")
         self.assertEqual(self.submit(exact_body)[0], 200)
@@ -183,10 +317,6 @@ class ContractTests(unittest.TestCase):
         self.span["attributes"] = {"nested": "[" * 200 + '{escaped"\\}'}
         self.span["span_id"] = "00000000-0000-4000-8000-000000000098"
         self.assertEqual(self.submit()[0], 200)
-        nested = b"[" * (MAX_DEPTH + 1) + b"]" * (MAX_DEPTH + 1)
-        self.assert_rejected(413, "payload_too_large", nested)
-        self.span["attributes"] = {"wide": ["é" * 4096] * 64}
-        self.assert_rejected(413, "payload_too_large", json.dumps(self.batch, ensure_ascii=False).encode("utf-8"))
         self.span["attributes"] = {"wide": ["x"] * 65}
         self.assert_rejected(422, "invalid_batch")
         self.span["attributes"] = {}
@@ -196,8 +326,61 @@ class ContractTests(unittest.TestCase):
         self.batch["spans"] = [self.span] * 101
         self.assert_rejected(422, "invalid_batch")
 
+    def test_depth_sixteen_is_accepted_and_seventeen_is_rejected(self):
+        self.assertEqual(MAX_DEPTH, 16)
+        value = {"data": "synthetic"}
+        for _ in range(5):
+            value = {"nested": [value]}
+        # Batch, spans, span, attributes, array, and the 11 containers in value.
+        self.span["attributes"] = {"nested": [value]}
+        self.assertEqual(self.submit()[0], 200)
+        self.span["attributes"]["nested"] = [[value]]
+        self.assert_rejected(413, "payload_too_large")
+
+    def test_decoded_text_boundary_counts_member_names_and_utf8_bytes(self):
+        self.assertEqual(MAX_TEXT_BYTES, 524_288)
+        for key in tuple(self.span):
+            if isinstance(self.span[key], (dict, list)):
+                del self.span[key]
+        self.span["parent_span_id"] = None
+        self.batch["spans"] = [self.span]
+        attributes = {"wide": ["\u00e9" * 4096] * 63, "tail": ""}
+        self.span["attributes"] = attributes
+        # Count the member names and scalar strings outside the wide array.
+        overhead = sum(
+            len(key.encode("utf-8")) + (len(value.encode("utf-8")) if isinstance(value, str) else 0)
+            for obj in (self.batch, self.span, attributes)
+            for key, value in obj.items()
+        )
+        pairs, remainder = divmod(524_288 - overhead - 63 * 8192, 2)
+        attributes["tail"] = "\u00e9" * pairs + "x" * remainder
+        self.assertEqual(self.submit(json.dumps(self.batch, ensure_ascii=False).encode("utf-8"))[0], 200)
+        attributes["tail"] += "x"
+        self.assert_rejected(413, "payload_too_large", json.dumps(self.batch, ensure_ascii=False).encode("utf-8"))
+
+    def test_utf8_media_types_and_identity_encodings(self):
+        for content_type in (
+            "application/json",
+            "Application/JSON",
+            "application/json; charset=utf-8",
+            'application/json; charset="utf-8"',
+            ' APPLICATION/JSON ;\tChArSeT = "UTF-8"\t',
+        ):
+            for content_encoding in (None, "", "identity", " Identity\t"):
+                with self.subTest(content_type=content_type, content_encoding=content_encoding):
+                    self.assertEqual(self.submit(content_type=content_type, content_encoding=content_encoding)[0], 200)
+
     def test_unsupported_representation(self):
-        for headers in ({"content_type": "text/plain"}, {"content_encoding": "gzip"}):
+        for headers in (
+            {"content_type": None},
+            {"content_type": "text/plain"},
+            {"content_type": "application/json; charset=latin1"},
+            {"content_type": 'application/json; charset="utf-8'},
+            {"content_type": "application/json; charset=utf-8; charset=latin1"},
+            {"content_type": "application/json; other=value"},
+            {"content_encoding": "gzip"},
+            {"content_encoding": "identity, gzip"},
+        ):
             with self.subTest(headers=headers):
                 status, body = self.submit(**headers)
                 self.assertEqual(status, 415)

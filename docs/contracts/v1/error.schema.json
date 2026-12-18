@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "error.schema.json",
   "title": "NoinxTrace JSON error v1",
   "type": "object",
   "required": [

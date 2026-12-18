@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify contracts
+        run: |
+          python --version
+          python -B -m unittest discover -s docs/contracts -v
+      - name: Test coordinator scripts
+        run: python -B -m unittest discover -s scripts -v
+
+  python-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.13']
+    defaults:
+      run:
+        working-directory: packages/sdk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          enable-cache: false
+      - name: Install locked dependencies
+        run: |
+          uv --version
+          uv sync --locked --no-editable --python ${{ matrix.python-version }}
+          uv run --no-sync python --version
+      - name: Lint
+        run: uv run --no-sync ruff check .
+      - name: Check formatting
+        run: uv run --no-sync ruff format --check .
+      - name: Test
+        run: uv run --no-sync pytest
+
+  python-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          enable-cache: false
+      - name: Install locked dependencies
+        run: |
+          uv --version
+          uv sync --locked --no-editable --python 3.12
+          uv run --no-sync python --version
+      - name: Lint
+        run: uv run --no-sync ruff check .
+      - name: Check formatting
+        run: uv run --no-sync ruff format --check .
+      - name: Test
+        run: uv run --no-sync pytest
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: apps/web/.nvmrc
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: |
+          node --version
+          npm --version
+          npm ci --ignore-scripts
+      - name: Lint if configured
+        run: npm run lint --if-present
+      - name: Test if configured
+        run: npm test --if-present
+      - name: Check types
+        run: npm run typecheck
+      - name: Build
+        run: npm run build
+
+  ci-ok:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [contracts, python-sdk, python-server, web]
+    if: ${{ always() }}
+    steps:
+      - name: Require every check to succeed
+        env:
+          CONTRACTS_RESULT: ${{ needs.contracts.result }}
+          PYTHON_SDK_RESULT: ${{ needs.python-sdk.result }}
+          PYTHON_SERVER_RESULT: ${{ needs.python-server.result }}
+          WEB_RESULT: ${{ needs.web.result }}
+        run: |
+          printf 'contracts=%s\npython-sdk=%s\npython-server=%s\nweb=%s\n' \
+            "$CONTRACTS_RESULT" "$PYTHON_SDK_RESULT" "$PYTHON_SERVER_RESULT" "$WEB_RESULT"
+          [[ "$CONTRACTS_RESULT" == success && "$PYTHON_SDK_RESULT" == success &&
+             "$PYTHON_SERVER_RESULT" == success && "$WEB_RESULT" == success ]]
