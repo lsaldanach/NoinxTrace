@@ -24,6 +24,8 @@ jobs:
         run: |
           python --version
           python -B -m unittest discover -s docs/contracts -v
+      - name: Test coordinator scripts
+        run: python -B -m unittest discover -s scripts -v
 
   python-sdk:
     runs-on: ubuntu-24.04
