@@ -221,3 +221,23 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Secrets and local data
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql
+*.dump
+*.bak
+pgdata/
+postgres-data/
+coverage/
+node_modules/
+.next/
+*.sqlite
+*.db
+traces-export/
+.DS_Store
