@@ -36,9 +36,16 @@ uv run --project "/path/to/checkout/packages/sdk" --no-sync python -I -c "from i
 This sync uses the SDK's project environment and removes its development tools.
 Run the development sync again to restore them.
 
+## Capture policy
+
+The span builder defaults to metadata only. Opt in separately to input,
+output, span attributes and event attributes. See the
+[capture policy](noinxtrace/README.md#capture-policy) for limits, masking and
+diagnostics before enqueue.
+
 ## Planned contents
 
-Telemetry context, data models and a bounded exporter.
+Telemetry context and a bounded exporter.
 
 ## Review checkpoint
 
