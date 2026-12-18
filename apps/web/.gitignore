@@ -1,0 +1,8 @@
+.next/
+node_modules/
+next-env.d.ts
+*.tsbuildinfo
+
+# Reinclude the TypeScript sources ignored by the root Python rule.
+!/src/lib/
+!/src/lib/*.ts

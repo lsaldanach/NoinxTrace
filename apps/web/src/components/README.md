@@ -1,13 +1,5 @@
-# Inspection views
+# Components
 
-**Planned module** · [Repository map](../../../../docs/STRUCTURE.md)
+The trace table owns local search, outcome filters, pagination, and a keyboard-accessible native dialog. Result states share the route previews and App Router boundaries. The shadcn/ui primitives live in `ui/` and use Tailwind theme tokens.
 
-Present one selected span across the waterfall, graph and comparison views.
-
-## Planned contents
-
-`TraceTimeline.tsx`, `SpanInspector.tsx`, `TraceGraph.tsx` and `PromptDiff.tsx`.
-
-## Review checkpoint
-
-Use escaped text and a keyboard-accessible list. Label dropped, truncated, missing and redacted values distinctly.
+Keep captured content as escaped text. Label dropped, truncated, missing and redacted values distinctly when adding the span inspector.

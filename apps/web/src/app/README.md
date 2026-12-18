@@ -1,13 +1,5 @@
 # Routes
 
-**Planned module** · [Repository map](../../../../docs/STRUCTURE.md)
+The root redirects to `/traces`. The traces segment owns the dashboard layout, loading fallback, and error boundary. `/traces/states` renders stable previews from local data.
 
-Plan sign-in, trace explorer, trace detail, replay and evaluation routes.
-
-## Planned contents
-
-App Router layouts, loading boundaries and route-specific error handling.
-
-## Review checkpoint
-
-Clear project data on logout or scope changes. Support keyboard navigation and avoid prompt content in URLs.
+Future authenticated routes must use server-enforced project scope and same-origin requests. Clear protected state on logout or scope changes and keep captured content out of URLs.
