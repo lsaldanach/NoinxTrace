@@ -39,6 +39,10 @@ with patch(
         "traces",
         "spans",
         "ingest_keys",
+        "principals",
+        "memberships",
+        "sessions",
+        "auth_throttles",
     }
 """,
         ],

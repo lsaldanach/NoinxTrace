@@ -4,9 +4,29 @@
 
 Validate caller, scope, media type and resource limits before passing data to domain services.
 
+## Implemented routes
+
+| Route | Credential | Result |
+| --- | --- | --- |
+| `POST /v1/session` | none, allowed `Origin` | Login. Sets the cookie and returns the principal, memberships and CSRF token. |
+| `GET /v1/session` | cookie | Current principal and a fresh view of its memberships. |
+| `DELETE /v1/session` | cookie, origin, CSRF | Revokes the session and clears the cookie (204). |
+| `GET /v1/projects/{id}` | cookie, viewer or above | Project name and the caller's role. |
+| `/v1/projects/{id}/ingest-keys` (list, create) and `/{public_id}/rotate`, `/revoke` | cookie, administrator; writes need origin and CSRF | Key administration. |
+
+`deps.py` provides `ingest_principal` (bearer key only) for the ingest route to
+come, `dashboard_session` and `project_access(action)`. Every response carries
+`Cache-Control: no-store`, a server-assigned `X-Request-ID` and
+`X-Content-Type-Options: nosniff`. Error bodies are exactly `code` and
+`request_id` from `docs/contracts/v1/error.schema.json`. Missing keys, foreign
+projects and insufficient roles all return `403 forbidden`; a state conflict on a
+key returns `409` with code `forbidden`, and a body that fails validation returns
+`400 malformed_json`. The contract has no `not_found`, `conflict` or
+`invalid_request` code, so these reuse the closest one.
+
 ## Planned contents
 
-`ingest.py`, `traces.py`, `playground.py`, session, dataset and evaluation routes.
+`ingest.py`, `traces.py`, `playground.py`, dataset and evaluation routes.
 
 ## Ingest key routes
 

@@ -4,6 +4,7 @@
 
 Revision `0001_baseline` creates projects, trace summaries and completed spans.
 Revision `0002_ingest_keys` adds project-scoped ingest key digests.
+Revision `0003_sessions` adds principals, memberships, browser sessions and login throttles.
 Run migrations with the designated schema owner. Supply its
 `postgresql+asyncpg` URL through `NOINXTRACE_DATABASE_URL`.
 
@@ -22,7 +23,8 @@ On a disposable database, run `uv run --no-sync alembic downgrade base` and then
 `uv run --no-sync alembic upgrade head` to rehearse a fresh installation. Downgrade
 drops ingest keys, spans, traces and projects with all their data. Downgrading
 only `0002_ingest_keys` deletes every ingest key, so clients must be issued
-new keys.
+new keys. Downgrading only `0003_sessions` deletes every account, membership,
+session and throttle row, so the operator must run the bootstrap command again.
 
 The baseline uses transactional PostgreSQL DDL. If an upgrade fails, keep writers
 stopped, check the current revision, and confirm that the failed revision left

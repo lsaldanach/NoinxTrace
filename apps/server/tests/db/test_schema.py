@@ -15,9 +15,16 @@ from app.db.models import Project, Span, Trace
 
 STARTED_AT = datetime(2025, 1, 1, tzinfo=UTC)
 BASELINE = "0001_baseline"
-HEAD = "0002_ingest_keys"
+INGEST_KEYS = "0002_ingest_keys"
+HEAD = "0003_sessions"
 BASELINE_TABLES = {"projects", "traces", "spans"}
-TABLES = BASELINE_TABLES | {"ingest_keys"}
+INGEST_KEY_TABLES = BASELINE_TABLES | {"ingest_keys"}
+TABLES = INGEST_KEY_TABLES | {
+    "principals",
+    "memberships",
+    "sessions",
+    "auth_throttles",
+}
 
 CONSTRAINTS = sa.text("""
     SELECT conname, pg_get_constraintdef(pg_constraint.oid)
@@ -216,6 +223,22 @@ def test_head_adds_ingest_keys_and_round_trips(
     assert public_tables(fresh_database, db_connect) == {"alembic_version"}
     command.upgrade(alembic_config, "head")
     assert schema_snapshot(fresh_database, db_connect) == original
+    command.check(alembic_config)
+
+
+def test_sessions_revision_round_trips_over_ingest_keys(
+    fresh_database, db_connect, alembic_config
+):
+    command.upgrade(alembic_config, INGEST_KEYS)
+    before = schema_snapshot(fresh_database, db_connect)
+    assert public_tables(fresh_database, db_connect) == INGEST_KEY_TABLES | {
+        "alembic_version"
+    }
+    command.upgrade(alembic_config, "head")
+    assert public_tables(fresh_database, db_connect) == TABLES | {"alembic_version"}
+    command.downgrade(alembic_config, INGEST_KEYS)
+    assert schema_snapshot(fresh_database, db_connect) == before
+    command.upgrade(alembic_config, "head")
     command.check(alembic_config)
 
 

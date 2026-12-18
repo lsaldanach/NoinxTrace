@@ -22,9 +22,36 @@ uv run --no-sync ruff format --check .
 uv run --no-sync pytest
 ```
 
+## Run and bootstrap
+
+`app.main:create_app` is an ASGI factory. It reads and validates every
+server-owned setting before it returns, so an invalid pepper, origin list or
+cookie setting stops the process at startup. Interactive API docs and the
+schema endpoint are off.
+
+```sh
+uv run --no-sync python -m app.cli bootstrap --username <name> --project-name <name> --generate-password
+uv run --no-sync python -m app.cli set-password --username <name> --generate-password
+uv run --no-sync uvicorn app.main:create_app --factory
+```
+
+There is no default account and no HTTP bootstrap route. `bootstrap` runs on
+the host with the schema owner's `NOINXTRACE_DATABASE_URL`, refuses when any
+principal exists, and creates the first project, administrator and membership
+in one transaction. Without `--generate-password` it asks twice on a hidden
+prompt. With it, the password is printed once on standard output and never
+logged, stored or taken from arguments or the environment. `set-password`
+replaces a password and ends every session of that account. The serving process
+uses the runtime role, which cannot create accounts. See
+[Runtime boundaries](app/core/README.md#dashboard-sessions) for settings.
+
+Dependencies added for this: `fastapi` (HTTP framework named by the
+architecture), `argon2-cffi` (Argon2id, which the standard library lacks) and,
+for tests only, `httpx2` (the client Starlette's test client uses).
+
 ## Planned contents
 
-API, evaluation runner, database migrations and container image.
+Evaluation runner and container image.
 
 ## Review checkpoint
 
