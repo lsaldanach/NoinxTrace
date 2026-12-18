@@ -36,9 +36,16 @@ uv run --project "/path/to/checkout/packages/sdk" --no-sync python -I -c "from i
 This sync uses the SDK's project environment and removes its development tools.
 Run the development sync again to restore them.
 
-## Planned contents
+## Context and unsupported boundaries
 
-Telemetry context, data models and a bounded exporter.
+Use `init()` to select a local sink, `@observe()` to trace sync and async
+functions, and `log_event()` to record named events on the current span.
+Async tasks and `asyncio.to_thread` inherit context. Use `submit_with_context()`
+for explicit thread-pool submissions or `bind_context()` for a synchronous
+callable handed to another thread. A raw thread without native inheritance
+starts a new trace. New processes need a separate handoff. Generator and async
+generator decoration raises `TypeError` immediately. See the
+[instrumentation guide](noinxtrace/README.md) for the sink API and examples.
 
 ## Review checkpoint
 
