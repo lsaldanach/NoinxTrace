@@ -1,0 +1,129 @@
+from datetime import datetime
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = sa.MetaData(
+        naming_convention={
+            "pk": "pk_%(table_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_N_name)s_%(referred_table_name)s",
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
+        }
+    )
+
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+
+class Trace(Base):
+    __tablename__ = "traces"
+
+    project_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("projects.id"), primary_key=True
+    )
+    trace_id: Mapped[UUID] = mapped_column(primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    span_count: Mapped[int] = mapped_column(sa.BigInteger, server_default="0")
+    error_count: Mapped[int] = mapped_column(sa.BigInteger, server_default="0")
+    input_tokens: Mapped[int] = mapped_column(sa.BigInteger, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(sa.BigInteger, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.CheckConstraint("span_count >= 0", name="span_count"),
+        sa.CheckConstraint("error_count >= 0", name="error_count"),
+        sa.CheckConstraint("input_tokens >= 0", name="input_tokens"),
+        sa.CheckConstraint("output_tokens >= 0", name="output_tokens"),
+        sa.Index(
+            "ix_traces_project_time", project_id, started_at.desc(), trace_id.desc()
+        ),
+    )
+
+
+class Span(Base):
+    __tablename__ = "spans"
+
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    span_id: Mapped[UUID] = mapped_column(primary_key=True)
+    trace_id: Mapped[UUID]
+    parent_span_id: Mapped[UUID | None]
+    name: Mapped[str] = mapped_column(sa.String(128))
+    kind: Mapped[str] = mapped_column(sa.String(9))
+    status: Mapped[str] = mapped_column(sa.String(9))
+    started_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    duration_ns: Mapped[int] = mapped_column(sa.BigInteger)
+    provider: Mapped[str | None] = mapped_column(sa.String(64))
+    model: Mapped[str | None] = mapped_column(sa.String(128))
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    attributes: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    events: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))
+    input: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    output: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    error: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    capture_policy_version: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.UniqueConstraint("project_id", "span_id"),
+        sa.ForeignKeyConstraint(
+            ["project_id", "trace_id"], ["traces.project_id", "traces.trace_id"]
+        ),
+        sa.CheckConstraint(
+            "parent_span_id IS NULL OR parent_span_id <> span_id", name="parent"
+        ),
+        sa.CheckConstraint("char_length(name) BETWEEN 1 AND 128", name="name"),
+        sa.CheckConstraint(
+            "kind IN ('agent', 'model', 'tool', 'retrieval', 'custom')", name="kind"
+        ),
+        sa.CheckConstraint(
+            "status IN ('success', 'error', 'cancelled')", name="status"
+        ),
+        sa.CheckConstraint(
+            "started_at >= TIMESTAMPTZ '2000-01-01 00:00:00+00' AND "
+            "started_at < TIMESTAMPTZ '2100-01-01 00:00:00+00'",
+            name="started_at",
+        ),
+        sa.CheckConstraint(
+            "duration_ns BETWEEN 0 AND 86400000000000", name="duration_ns"
+        ),
+        sa.CheckConstraint("input_tokens >= 0", name="input_tokens"),
+        sa.CheckConstraint("output_tokens >= 0", name="output_tokens"),
+        sa.CheckConstraint("jsonb_typeof(attributes) = 'object'", name="attributes"),
+        sa.CheckConstraint("jsonb_typeof(events) = 'array'", name="events"),
+        sa.CheckConstraint("jsonb_typeof(input) = 'object'", name="input"),
+        sa.CheckConstraint("jsonb_typeof(output) = 'object'", name="output"),
+        sa.CheckConstraint("jsonb_typeof(error) = 'object'", name="error"),
+        sa.CheckConstraint(
+            "capture_policy_version BETWEEN 1 AND 65535", name="capture_policy_version"
+        ),
+        sa.Index(
+            "ix_spans_project_time", project_id, started_at.desc(), span_id.desc()
+        ),
+        sa.Index(
+            "ix_spans_project_trace_time",
+            "project_id",
+            "trace_id",
+            "started_at",
+            "span_id",
+        ),
+        sa.Index(
+            "ix_spans_project_trace_parent", "project_id", "trace_id", "parent_span_id"
+        ),
+    )
