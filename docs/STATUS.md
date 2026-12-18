@@ -16,11 +16,12 @@ Update this section at the end of every wave. The script output wins if they dis
 
 | Item | State |
 | --- | --- |
-| Phase | Foundations. NT-01, NT-02 and NT-03 merged. |
+| Phase | Foundations. Merged: NT-01–NT-05, NT-07, NT-08, NT-45, NT-46, CI (NT-04) and the status script. |
 | Planning docs | Architecture D1–D8, contracts v1, threat model, operations, scaling, governance and agent workflow are on `main`. |
 | Issues | NT-01 to NT-46. Issue numbers differ from NT IDs after NT-33: NT-34 is #41 and NT-46 is #53. |
-| Ready queue | NT-04 (#4), NT-05 (#5), NT-07 (#7), NT-08 (#8), NT-45 (#52), NT-46 (#53). |
-| CI | None yet. NT-04 adds it. Until then, run module checks locally. |
+| In progress | NT-10 (#10) SDK exporter, branch `nt-10-sdk-exporter`. NT-35 (#42) ingest keys, branch `nt-35-ingest-keys`. NT-34 (#41) in PR #62. |
+| Next | NT-06 (#6) after NT-35. NT-09 (#9) after NT-06. NT-11 after NT-09. |
+| CI | `ci.yml` on every PR: contracts and scripts, SDK on Python 3.10 and 3.13, server with PostgreSQL 16, web typecheck, build and header tests, `ci-ok`. PR #62 adds CodeQL, dependency review, Scorecard and workflow policy. |
 | Dependency PRs | Dependabot PRs #37–#40 are open and unmerged. #39 and #40 are major upgrades and need a compatibility decision. #37 and #38 move ruff past the `<0.17` pin. |
 
 ## Waves
@@ -29,7 +30,10 @@ Update this section at the end of every wave. The script output wins if they dis
 | --- | --- | --- | --- |
 | 1 | NT-04, NT-45, NT-46 and the status script | Separate paths. CI lets later waves verify on GitHub. | Status script, NT-45, NT-46, then NT-04 |
 | 2 | NT-05, NT-07, NT-08 | Need CI. NT-08 needs NT-45 merged. NT-07 and NT-08 split SDK files. | NT-07, NT-08, NT-05 |
-| 3 | NT-35, NT-34, NT-06 | Keys before access. Repository checks after CI. | NT-35, NT-06, NT-34 |
+| 3 | NT-35, NT-34, NT-10 | Keys before access. Repository checks after CI. NT-10 needs NT-07 and NT-08. | Any order |
+| 4 | NT-06, then NT-09 | Credentials before ingest. | NT-06, NT-09 |
+
+Waves 1 and 2 are merged.
 
 Later waves follow the roadmap dependencies.
 
@@ -45,9 +49,14 @@ Later waves follow the roadmap dependencies.
 
 | Decision | Owner | Status |
 | --- | --- | --- |
-| Enable private vulnerability reporting, a ruleset on `main` (required checks, code owner review, no force push), Dependabot security updates and branch deletion on merge | Maintainer | Proposed. Not applied. |
+| Enable private vulnerability reporting, the dependency graph, a ruleset on `main` (see [REPO-SETTINGS](REPO-SETTINGS.md) once PR #62 merges), Dependabot security updates and branch deletion on merge | Maintainer | Proposed. Not applied. The dependency review check in PR #62 fails until the dependency graph is on. |
+| SDK transport | Coordinator | Decided: standard library `http.client` behind a pluggable transport; no runtime dependencies. |
 | Accept or close the major dependency upgrades in #39 and #40 | Maintainer | Open |
 | Reserve the `noinxtrace` package name on PyPI before advertising installation | Maintainer | Open, tracked by NT-33 |
+
+## Running agents
+
+Coding agents run first on the preferred model until its quota is spent, then on the fallback model. Each run gets the issue body, its brief comment and a fixed preamble (no network, no git history commands, no secrets, report at the end). Agents run without network, so the coordinator installs dependencies and resolves action SHAs before a run. When an agent reports a scope block, the coordinator records the decision in the brief and runs it again.
 
 ## Local tooling
 
