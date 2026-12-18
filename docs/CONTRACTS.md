@@ -29,11 +29,11 @@ From the repository root, run `python -B -m unittest discover -s docs/contracts 
 
 ### Representation and validation
 
-- Accept UTF-8 JSON with `Content-Type: application/json` and optional UTF-8 charset. Accept absent or identity `Content-Encoding`.
+- Accept UTF-8 JSON with `Content-Type: application/json` and at most one parameter, `charset=utf-8`. The media type, charset parameter name and charset value are case-insensitive. The charset value may be quoted. Accept absent, empty or case-insensitive `identity` as `Content-Encoding`. Space and horizontal tab are permitted around the media type, parameter separators and content encoding.
 - Cap the request body at 1 MiB (1,048,576 bytes) while reading it. Cap nesting at 16 JSON objects or arrays along any path, counting the batch object as depth 1. Bound nesting before recursive decoding. After decoding, cap the sum of UTF-8 bytes in object member names and string values at 512 KiB (524,288 bytes), counting each occurrence.
 - Reject invalid UTF-8, malformed JSON, duplicate member names after decoding escapes and non-JSON tokens such as `NaN`. Reject decoded strings containing U+0000 or unpaired surrogates. The decoded form must be representable as PostgreSQL JSONB and as Unicode text in consumers.
 - Fields declared as integers use integer JSON tokens. All numbers are finite and within ±9,007,199,254,740,991. Treat fractional telemetry values as IEEE 754 binary64. Use 1 to 100 span entries per batch, up to 32 events per span, 32 members per telemetry object and 64 elements per telemetry array. The schemas bound names and strings by Unicode code points.
-- Reject unknown properties on the request envelope, spans and other protocol records. The span schema reserves project, tenant, principal, actor, permission, price, budget and job-state keys recursively in telemetry objects. Use telemetry values only as captured content. Derive identity, access, pricing and job state separately on the server.
+- Reject unknown properties on the request envelope, spans and other protocol records. Apply a reserved-key denylist to every object in span attributes, event attributes and captured `input` and `output` values, including objects in arrays. Apply Unicode case folding and remove underscores and hyphens before matching. Reject keys whose normalized form starts with `project`, `tenant`, `principal`, `actor`, `permission`, `price`, `cost`, `budget` or `job`, and reject the exact normalized key `isadmin`. Use telemetry values only as captured content. Derive identity, access, pricing and job state separately on the server.
 - Dispatch on `schema_version` after bounded decoding and before applying span rules. Reject every unrecognized major. Keep v1 request shapes stable and add compatibility fixtures for extensions. Allow readers to ignore additive response fields. The ingestion response contract is selected by `/v1/ingest`.
 
 ### Span fields
@@ -44,11 +44,13 @@ From the repository root, run `python -B -m unittest discover -s docs/contracts 
 | `name`, `kind`, `status` | Required operation label of 1–128 code points, kind from `agent`, `model`, `tool`, `retrieval`, `custom`, and status from `success`, `error`, `cancelled`. |
 | `started_at`, `duration_ns` | Required UTC wall-clock start as `YYYY-MM-DDTHH:MM:SS.ffffffZ`, with a valid Gregorian calendar date in 2000–2099 and seconds in 00–59. Record elapsed monotonic nanoseconds from 0 through 86,400,000,000,000. Overlapping spans can share elapsed time. |
 | `provider`, `model`, `usage` | Optional provider and model labels limited to 64 and 128 code points respectively. Optional `input_tokens` and `output_tokens` each range from 0 through 2,147,483,647. Absent means unknown. |
-| `attributes` | Optional object of allowlisted telemetry. Keys span 1–64 code points and strings up to 4,096 code points. |
+| `attributes` | Optional telemetry object subject to the reserved-key denylist. Keys span 1–64 code points and string values span up to 4,096 code points at any depth. |
 | `events` | Optional ordered list. Each event has a required name and integer `offset_ns` measured on the span's monotonic clock, plus optional attributes. Bounds are 0 through the span duration inclusive. The offsets must be nondecreasing. Preserve original array order at equal offsets. |
-| `input`, `output` | Optional capture envelopes. `captured` and `truncated` require a `value` (which can be JSON null). `omitted` and `masked` carry only the state. A missing envelope means capture was not reported. |
+| `input`, `output` | Optional capture envelopes. `captured` and `truncated` require a `value` (which can be JSON null). Each string value, including strings nested in a captured array or object, has the same 4,096-code-point limit as attribute strings. The batch-wide decoded text limit also applies. `omitted` and `masked` carry only the state. A missing envelope means capture was not reported. |
 | `error` | Optional object with at least one of `class` or `code`. Use safe identifiers and exclude raw exception messages and stack traces. |
 | `capture_policy_version` | Required integer from 1 through 65,535 identifying the capture policy applied by the producer. The server may restrict the snapshot further. |
+
+Control characters U+0000 through U+001F and U+007F are forbidden in span `name`, `provider`, `model` and event names. The `started_at` schema pattern checks component ranges. Validate the Gregorian date separately.
 
 Preserve trace links when spans arrive in any order. Missing parents may arrive later. If a link is missing, cyclic or to another scope, show the graph as incomplete and avoid recursive expansion. Use `started_at` and span ID to break ordering ties when displaying completed spans. Event order comes from the original array.
 
