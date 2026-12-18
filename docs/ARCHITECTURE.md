@@ -67,47 +67,47 @@ Next.js App Router, TypeScript, Tailwind CSS, shadcn/ui and React Flow share one
 
 A replay creates a new record tied to one source span. It cannot rewind external systems. Store the permitted input snapshot, model version when available, settings, actor, policy, timestamps, result and cost provenance. Model output can vary between attempts. A regression run fixes the dataset, candidate outputs, evaluator settings and baseline. Default checks run offline. A model judge requires a separate opt-in and budget.
 
-### D6 · Interoperate with OpenTelemetry instead of competing
+### D6 · Interoperate with OpenTelemetry
 
-The native v1 contract stays the primary SDK wire format. It carries the capture policy, deduplication identity and cost provenance that the SDK controls. Plan an optional [OTLP/HTTP](https://opentelemetry.io/docs/specs/otlp/) ingest adapter that accepts protobuf and JSON payloads and maps them into v1 spans. This lets operators reuse existing instrumentations and avoids lock-in to one SDK.
+The [v1 ingestion contract](CONTRACTS.md#ingestion) is the primary SDK wire format. It carries stable IDs, a capture policy version and optional usage. The server derives cost and records price provenance. An optional [OTLP/HTTP](https://opentelemetry.io/docs/specs/otlp/) adapter could map protobuf and JSON payloads into v1 batches.
 
-The adapter is a translation layer, not a second trust path. It must follow these rules:
+The adapter follows the same trust rules as native ingestion.
 
-- Map the [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) (`gen_ai.*` attributes) defensively. They are still marked Development, so names and shapes can change. Pin one convention version per adapter release, ignore unknown attributes and record the pinned version in the mapped span.
-- Apply the same validation, size and nesting limits, project scope and capture policy as `POST /v1/ingest`. Run the mapped span through the same code path, not a copy of it.
-- Never trust identity or price fields from attributes. The project comes from the ingest key. Cost comes from the server price table with its provenance, not from a `gen_ai.*` or vendor attribute.
-- Derive stable v1 span IDs from OTLP trace and span IDs so retries deduplicate. Document the mapping in the contract before building it.
-- Defer the export path. Emitting OTLP from NoinxTrace needs its own decision once there is demand.
+- Pin a [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) version per adapter release. Ignore unknown attributes. Record the pinned version only in allowlisted telemetry.
+- Authenticate and bound the adapter request before decoding. Pass mapped batches through the shared v1 validation and write path. Apply the v1 size, nesting and field limits, project scope and capture policy. The native endpoint still accepts only its documented JSON representation.
+- Derive the project from the ingest key. Derive costs from accepted usage and the server price table. Ignore client-supplied identity and price claims.
+- Map trace, span and non-null parent IDs to stable lowercase, hyphenated UUIDs. Preserve parent links and deduplicate by `(project, span_id)`. Document the mapping in the contract before implementation.
+- Defer OTLP export to a separate decision.
 
-The trade-off is a second input format to test and keep current. Keep it optional and behind its own flag. A release may ship without it.
+Keep the adapter optional. It has no required milestone in the [roadmap](ROADMAP.md).
 
 ### D7 · Credentials and secrets at rest
 
 | Secret | Storage rule | Verification |
 | --- | --- | --- |
-| Ingest key | Format `nxt_<public id>_<secret>`. The public id is a short random lookup value. The secret has at least 128 bits from a cryptographic random source. Store only a keyed hash, HMAC-SHA-256 with a server-side pepper, or another strong one-way digest. Compare in constant time. Show the full key once at creation. | Database dump and logs contain no usable key. A wrong secret with a valid public id fails in the same path as an unknown id. |
+| Ingest key | Proposed format `nxt_<public id>_<secret>`, specified in [NT-35](https://github.com/lsaldanach/NoinxTrace/issues/42). Use a random lookup ID and a secret with at least 128 bits from a cryptographic random source. Store the lookup ID and a keyed digest of the secret with a server-side pepper. Compare digests in constant time. Show the full key once at creation. | Database dump and logs contain no usable key. Both an incorrect secret and an unknown ID return `401 unauthenticated`. |
 | Dashboard password | Argon2id through a maintained library, with parameters set from the [OWASP guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Rehash on login when parameters change. | Parameters are configuration, not code. A test confirms rehash on upgrade. |
 | Session token | Random opaque value. Store only a digest server-side. | Revoked and expired sessions fail on the next request. |
 | Provider API key | Server environment or secret files only. Never in a database row the API query paths can read. Never in captured data, logs, error text or replay records. | Marker-key test across traces, jobs, audit rows and logs. |
-| Captured content | Optional application-level envelope encryption of content columns. A data key per project is wrapped by a key-encryption key held outside the database, from an operator-supplied key file or a KMS. Disk encryption is recommended in all cases. | Restore test with and without the key. Backups alone reveal no content. |
+| Captured content | Optional application-level envelope encryption of content columns. Wrap each project's data key with a key held outside the database. Follow the [backup encryption and key custody plan](OPERATIONS.md#lifecycle-and-recovery) in either mode. | Restore encrypted content with the separately held key. Confirm that the restored database alone cannot decrypt those fields. |
 
 A high-entropy random secret does not need a slow password hash. The keyed hash keeps lookup fast on the ingest hot path. The pepper lives in server secret storage, never in the database. It carries a version number so a new pepper can verify alongside the old one. A hash cannot be recomputed without the secret, so a pepper change is complete only when old keys are re-issued or retired.
 
-Envelope encryption has a real cost. Encrypted fields cannot use the JSONB and full-text indexes from D2. A search projection of the same text puts plaintext back in the database. Make it a per-project choice. State it plainly in the operator guide: searchable content or encrypted content, not both for the same field. Store a key id with each encrypted value. Rotation re-wraps data keys without rewriting content, and a full re-encryption is a separate, rate-limited job.
+Encrypted fields cannot use the JSONB and full-text indexes from D2. Exclude these fields from plaintext search projections. Document the per-project choice in the operator guide. Store a key ID with each encrypted value. Rewrap data keys when the wrapping key rotates. Use a separate, rate-limited job for full re-encryption.
 
-Rotation story: a project may hold two active ingest keys so a client can switch without a gap. Revocation takes effect on the next request and is audited. Pepper, key-encryption key and provider key rotation each have a documented, tested procedure before release.
+Allow overlapping ingest keys during rotation so clients can switch without a gap. Audit revocation and enforce it on the next request. Document and test pepper, key-encryption key and provider key rotation before release.
 
-A later option is to register the `nxt_` prefix with the [GitHub secret scanning partner program](https://docs.github.com/en/code-security/secret-scanning/secret-scanning-partner-program). That needs a stable, unique format first, so do not change the key format after release without a migration plan.
+Consider the [GitHub secret scanning partner program](https://docs.github.com/en/code-security/secret-scanning/secret-scanning-partner-program) once the format is stable. A format change after release needs a migration plan.
 
 ### D8 · Stateless API replicas
 
-Any API replica must be able to serve any request. Keep request state in PostgreSQL, or in signed or opaque server-side session rows. Do not keep sessions, counters or job claims in process memory. This makes Tier 1 in the [scaling path](SCALING.md) a configuration change.
+Any ready API replica must be able to serve any request. Store session digests, shared counters and job claims in PostgreSQL. Tier 1 in the [scaling path](SCALING.md) uses that shared state.
 
-- **Rate limits and quotas** must stay correct with N replicas. Use PostgreSQL-backed counters for project and key quotas. A per-replica limit is acceptable only when documented as divided across replicas, and then the effective ceiling is N times the setting. Test the limit with two replicas under load.
+- **Rate limits and quotas** for a project or key apply across all replicas. Enforce them with PostgreSQL-backed counters. Use per-process limits to bound local work. Test shared quotas under load with two replicas.
 - **Job runner** runs from the same image with a different command. It needs no HTTP port and uses the lease and fencing rules from D3.
 - **Pooling** — asyncpg caches prepared statements per connection. Behind PgBouncer in transaction mode this can fail. Set `statement_cache_size=0` in the asyncpg connection, and set the SQLAlchemy dialect option `prepared_statement_cache_size=0` as well. Alternatively use session pooling. Newer PgBouncer releases can track protocol-level prepared statements through [max_prepared_statements](https://www.pgbouncer.org/config.html#max_prepared_statements). Verify the exact version before relying on it. See the [SQLAlchemy asyncpg notes](https://docs.sqlalchemy.org/en/20/dialects/postgresql.html#module-sqlalchemy.dialects.postgresql.asyncpg).
 - **Health and readiness** are separate endpoints. Liveness answers from the process alone and never touches the database. Readiness checks the database, the schema revision and migration state, and returns only a minimal status to anonymous callers. A replica that fails readiness leaves the proxy pool but is not restarted for it.
-- **Graceful shutdown** drains in-flight requests and stops accepting new batches. Unacknowledged SDK batches retry safely because ingest is idempotent.
+- **Graceful shutdown** stops accepting new batches and drains in-flight requests. SDK retries of unacknowledged batches follow the [v1 retry rules](CONTRACTS.md#atomic-batch-outcomes), including the age and attempt budget.
 
 ## Design review
 

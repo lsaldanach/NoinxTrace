@@ -38,5 +38,8 @@ The local target is `docker compose up` for PostgreSQL, FastAPI and the dashboar
 | Integrate the SDK or API | [Proposed v1 contracts](docs/CONTRACTS.md) |
 | Evaluate privacy and outbound calls | [Threat model](docs/THREAT-MODEL.md) and [security reporting](SECURITY.md) |
 | Plan capacity, recovery and maintenance | [Operations and sustainability](docs/OPERATIONS.md) |
+| Decide when and how to scale | [Scaling path](docs/SCALING.md) |
+| Coordinate agents and contributors in parallel | [Agent workflow](docs/AGENT-WORKFLOW.md) |
+| Understand project decisions and conduct | [Governance](GOVERNANCE.md) and [code of conduct](CODE_OF_CONDUCT.md) |
 
 The SDK targets bounded overhead and best-effort delivery. A full queue can lose spans. Raw prompts and responses require explicit capture permission. See the [measurement plan](docs/OPERATIONS.md) before making performance claims.

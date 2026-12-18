@@ -13,7 +13,7 @@ The coordinator prepares work and keeps it safe to run in parallel.
 - Write a brief for each task using the [development task template](../.github/ISSUE_TEMPLATE/agent-task.md).
 - Hand out one issue per agent. Do not hand out overlapping paths.
 - Collect results, run the gates and report blockers on the owning issue.
-- Never merge its own sensitive work. A maintainer merges after an independent review.
+- Leave approval and merge decisions to the roles defined in [governance](../GOVERNANCE.md#roles).
 
 ## Brief
 
@@ -74,7 +74,7 @@ Commits are authored by the human maintainer or contributor who submits them. No
 
 ## Parallelism table
 
-These issues are ready and can run at the same time. They own different paths, with the notes below.
+These issues can proceed in parallel once their roadmap prerequisites are merged and verified. Confirm live status on each issue before assigning it.
 
 | Issue | Area | Main paths | Shared-file notes |
 | --- | --- | --- | --- |

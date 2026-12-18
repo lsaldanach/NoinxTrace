@@ -1,11 +1,17 @@
 # Repository map
 
-Only documentation occupies these directories today. Paths in the tree below describe the intended layout. Each linked module identifies its responsibilities and a review checkpoint.
+The tree shows the intended layout. It includes planning documents, configuration and future paths. Each linked module describes its responsibilities and a review checkpoint.
 
 ```text
 NoinxTrace/
 ├── .github/
+│   ├── CODEOWNERS
+│   ├── dependabot.yml
 │   ├── ISSUE_TEMPLATE/
+│   │   ├── agent-task.md
+│   │   ├── bug.md
+│   │   ├── config.yml
+│   │   └── feature.md
 │   ├── pull_request_template.md
 │   └── workflows/
 │       ├── ci.yml
@@ -45,14 +51,29 @@ NoinxTrace/
 │       │       └── PromptDiff.tsx
 │       └── Dockerfile
 ├── docs/
+│   ├── AGENT-WORKFLOW.md
+│   ├── ARCHITECTURE.md
+│   ├── CONTRACTS.md
+│   ├── OPERATIONS.md
+│   ├── ROADMAP.md
+│   ├── SCALING.md
+│   ├── STRUCTURE.md
+│   ├── THREAT-MODEL.md
+│   └── contracts/v1/
 ├── examples/
-│   ├── 01_basic_openai.py
 │   ├── 02_async_agent_tools.py
 │   └── 03_rag_pipeline.py
 ├── docker-compose.yml
 ├── Makefile
+├── AGENTS.md
+├── CHANGELOG.md
+├── CODE_OF_CONDUCT.md
+├── CONTRIBUTING.md
+├── GOVERNANCE.md
 ├── LICENSE
-└── README.md
+├── README.md
+├── SECURITY.md
+└── SUPPORT.md
 ```
 
 ## Where to work
@@ -77,4 +98,4 @@ NoinxTrace/
 - The SDK and web app depend on published HTTP contracts. Neither imports server internals.
 - API handlers resolve permissions and validate requests. Services own transactions. Evaluators receive bounded data through a narrow interface.
 - Reserve shared files, schema revisions and lockfiles in the issue before parallel work. Coordinate one migration head per merge.
-- A future CI workflow will validate contributions. The separate release workflow requires explicit maintainer setup. No executable workflow belongs in the planning skeleton.
+- A future CI workflow will validate contributions. The separate release workflow requires explicit maintainer setup. No executable workflow belongs in the planning skeleton. `CODEOWNERS`, `dependabot.yml` and issue template settings are configuration.

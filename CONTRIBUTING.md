@@ -10,6 +10,8 @@ This is the planning phase. Design feedback is welcome. Implementation starts wh
 
 ## Parallel work
 
+See the [agent workflow](docs/AGENT-WORKFLOW.md) for coordination and [governance](GOVERNANCE.md) for project roles.
+
 The coordinator verifies blockers, allocates one owner per issue and records shared-file ownership. After a prerequisite merges, check its actual contract and tests before changing dependent labels. If a dependency changes, pause affected tasks and update both issues. Use [the roadmap](docs/ROADMAP.md) for stable IDs.
 
 For assisted contributions, review every change and confirm that it can be shared publicly. Never include private prompts, account details, local paths or unreviewed external content.
