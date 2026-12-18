@@ -9,6 +9,7 @@ from app.core.settings import (
     SettingsError,
     load_auth_settings,
     load_password_settings,
+    normalize_host,
     normalize_origin,
 )
 from app.main import create_app
@@ -159,3 +160,58 @@ def test_create_app_fails_fast_on_bad_configuration(monkeypatch):
     monkeypatch.setenv(PEPPER, GOOD_PEPPER)
     with pytest.raises(RuntimeError, match="NOINXTRACE_DATABASE_URL"):
         create_app()
+
+
+HOSTS = "NOINXTRACE_ALLOWED_HOSTS"
+
+
+def test_allowed_hosts_default_to_the_origin_hosts():
+    settings = load_auth_settings(
+        {ORIGINS: "https://dashboard.test:8443,http://localhost:3000"}
+    )
+    assert settings.allowed_hosts == frozenset()
+    assert settings.trusted_hosts == {"dashboard.test", "localhost"}
+
+
+def test_explicit_allowed_hosts_replace_the_default():
+    settings = load_auth_settings(
+        {
+            ORIGINS: "https://dashboard.test",
+            HOSTS: " API.Dashboard.test , 127.0.0.1,::1,,",
+        }
+    )
+    assert settings.trusted_hosts == {"api.dashboard.test", "127.0.0.1", "::1"}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "*",
+        "*.dashboard.test",
+        "https://dashboard.test",
+        "dashboard.test:8443",
+        "dashboard.test/path",
+        "dash board.test",
+        "dashboard..test",
+        "-dashboard.test",
+        "dashboard.test.",
+        "dashboard.tést",
+        "[::1]",
+        "x" * 300,
+    ],
+)
+def test_invalid_allowed_hosts_stop_startup_without_echo(value):
+    with pytest.raises(SettingsError) as raised:
+        load_auth_settings({ORIGINS: "https://dashboard.test", HOSTS: value})
+    assert value not in str(raised.value)
+    assert HOSTS in str(raised.value)
+
+
+def test_direct_construction_validates_hosts():
+    with pytest.raises(SettingsError):
+        AuthSettings(
+            allowed_origins=frozenset({"https://dashboard.test"}),
+            allowed_hosts=frozenset({"*"}),
+        )
+    assert normalize_host("Dashboard.TEST") == "dashboard.test"
+    assert normalize_host(None) is None

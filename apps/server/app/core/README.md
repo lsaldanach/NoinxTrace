@@ -65,10 +65,22 @@ other surface returns the same `401 unauthenticated` body as no credential.
   and never stored. Login checks the origin only.
 - **Login limits.** Attempts are counted in `auth_throttles` before the password
   is checked, so parallel guesses cannot exceed the limit. One key per username
-  (cleared on success) and one per address (IPv6 grouped by /64). Both hold
-  digests only. A locked key returns `429 rate_limited` with `Retry-After`.
+  (cleared on success) and one per address (IPv6 grouped by /64; a successful
+  login still counts against it). Both hold digests only. Rows idle for two days
+  are pruned, a bounded batch per attempt. A locked key returns `429 rate_limited` with `Retry-After`.
   Unknown accounts throttle exactly like known ones. The address comes from the
-  ASGI client address, so configure the server's proxy-header trust deliberately.
+  ASGI client address; the app never reads `X-Forwarded-For`. See
+  [Behind a proxy](../../README.md#behind-a-reverse-proxy).
+- **Login and password reset.** The session is created in a transaction that
+  locks the principal row (`SELECT ... FOR UPDATE`, as `set-password` does). If
+  the password hash changed after it was verified, or the account was disabled,
+  the login ends as the same `401`.
+- **Host check.** Requests whose `Host` is not in the allowed set get the
+  contract's `403 forbidden`. The set is `NOINXTRACE_ALLOWED_HOSTS` or, if unset,
+  the hosts of the allowed origins.
+- **Unexpected errors.** An outermost ASGI middleware answers `500
+  temporarily_unavailable` with the contract body, logs only the exception type
+  and request ID, and never re-raises, so no traceback reaches the server log.
 - **Authorization.** `authorization.py` holds the action matrix from
   `docs/THREAT-MODEL.md` as data and denies by default. Conditional actions stay
   denied until the caller proves the condition. The project role is read from
@@ -78,6 +90,7 @@ other surface returns the same `401 unauthenticated` body as no credential.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `NOINXTRACE_ALLOWED_ORIGINS` | required | Comma-separated dashboard origins. Non-loopback origins must be `https`. |
+| `NOINXTRACE_ALLOWED_HOSTS` | hosts of the allowed origins | Comma-separated `Host` names (no port, scheme or wildcard) the server answers to. Set it when the API host differs from the dashboard host. |
 | `NOINXTRACE_COOKIE_SECURE` | `true` | `true` or `false` only. |
 | `NOINXTRACE_SESSION_IDLE_SECONDS` | 1800 | 60 to 86400. |
 | `NOINXTRACE_SESSION_ABSOLUTE_SECONDS` | 28800 | 300 to 604800, at least the idle limit. |

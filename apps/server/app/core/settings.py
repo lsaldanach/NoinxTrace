@@ -6,11 +6,13 @@ never echo its value.
 
 import ipaddress
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 ALLOWED_ORIGINS_ENV = "NOINXTRACE_ALLOWED_ORIGINS"
+ALLOWED_HOSTS_ENV = "NOINXTRACE_ALLOWED_HOSTS"
 COOKIE_SECURE_ENV = "NOINXTRACE_COOKIE_SECURE"
 SESSION_IDLE_ENV = "NOINXTRACE_SESSION_IDLE_SECONDS"
 SESSION_ABSOLUTE_ENV = "NOINXTRACE_SESSION_ABSOLUTE_SECONDS"
@@ -84,6 +86,30 @@ def origin_host(origin: str) -> str:
     return host
 
 
+_HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def normalize_host(value: object) -> str | None:
+    """Return a lowercase host name or IP literal, or None if it is not one.
+
+    A host has no scheme, port, path, wildcard, whitespace or non-ASCII byte.
+    IPv6 literals are written without brackets.
+    """
+    if not isinstance(value, str) or not value or len(value) > 253:
+        return None
+    if not value.isascii():
+        return None
+    host = value.lower()
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    labels = host.split(".")
+    if all(_HOST_LABEL.fullmatch(label) for label in labels):
+        return host
+    return None
+
+
 def _check_range(name: str, value: int, low: int, high: int) -> None:
     if not low <= value <= high:
         raise SettingsError(f"{name} must be between {low} and {high}")
@@ -119,6 +145,7 @@ class PasswordSettings:
 @dataclass(frozen=True, slots=True)
 class AuthSettings:
     allowed_origins: frozenset[str]
+    allowed_hosts: frozenset[str] = frozenset()
     cookie_secure: bool = True
     session_idle_seconds: int = 1800
     session_absolute_seconds: int = 28800
@@ -141,6 +168,9 @@ class AuthSettings:
                 raise SettingsError(
                     f"{ALLOWED_ORIGINS_ENV} requires https outside loopback hosts"
                 )
+        for host in self.allowed_hosts:
+            if normalize_host(host) != host:
+                raise SettingsError(f"{ALLOWED_HOSTS_ENV} holds an invalid host")
         if not self.cookie_secure and not all(
             is_loopback_host(origin_host(origin)) for origin in self.allowed_origins
         ):
@@ -161,6 +191,13 @@ class AuthSettings:
         )
         _check_range(LOGIN_WINDOW_ENV, self.login_window_seconds, 60, 86400)
         _check_range(LOGIN_LOCKOUT_ENV, self.login_lockout_seconds, 60, 86400)
+
+    @property
+    def trusted_hosts(self) -> frozenset[str]:
+        """Hosts the server answers to: the explicit list, else the origins' hosts."""
+        if self.allowed_hosts:
+            return self.allowed_hosts
+        return frozenset(origin_host(origin) for origin in self.allowed_origins)
 
     @property
     def session_cookie_name(self) -> str:
@@ -206,9 +243,19 @@ def load_auth_settings(environ: Mapping[str, str] | None = None) -> AuthSettings
         origins.add(origin)
     if not origins:
         raise SettingsError(f"Set {ALLOWED_ORIGINS_ENV} to the dashboard origin")
+    hosts: set[str] = set()
+    for item in environ.get(ALLOWED_HOSTS_ENV, "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        host = normalize_host(item)
+        if host is None:
+            raise SettingsError(f"{ALLOWED_HOSTS_ENV} holds an invalid host")
+        hosts.add(host)
     defaults = AuthSettings.__dataclass_fields__
     return AuthSettings(
         allowed_origins=frozenset(origins),
+        allowed_hosts=frozenset(hosts),
         cookie_secure=_read_bool(environ, COOKIE_SECURE_ENV, True),
         session_idle_seconds=_read_int(
             environ, SESSION_IDLE_ENV, defaults["session_idle_seconds"].default

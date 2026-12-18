@@ -11,7 +11,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.api.http import RequestContextMiddleware, install_error_handlers
+from app.api.http import (
+    ContractTrustedHostMiddleware,
+    RequestContextMiddleware,
+    UnhandledErrorMiddleware,
+    install_error_handlers,
+)
 from app.api.v1 import ingest_keys, projects, sessions
 from app.api.v1.deps import AppContext
 from app.core.ingest_keys import (
@@ -68,6 +73,12 @@ def create_app(
         openapi_url=None,
     )
     app.state.context = context
+    # The last middleware added is the outermost. The request context stamps every
+    # response, including the 500 and the host rejection built inside it.
+    app.add_middleware(UnhandledErrorMiddleware)
+    app.add_middleware(
+        ContractTrustedHostMiddleware, allowed_hosts=sorted(settings.trusted_hosts)
+    )
     app.add_middleware(RequestContextMiddleware)
     install_error_handlers(app)
     app.include_router(sessions.router)

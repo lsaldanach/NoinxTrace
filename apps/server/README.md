@@ -45,6 +45,40 @@ replaces a password and ends every session of that account. The serving process
 uses the runtime role, which cannot create accounts. See
 [Runtime boundaries](app/core/README.md#dashboard-sessions) for settings.
 
+## Behind a reverse proxy
+
+The app trusts no forwarded header. It takes the client address from the ASGI
+connection and checks `Host` against `NOINXTRACE_ALLOWED_HOSTS` (default: the
+hosts of `NOINXTRACE_ALLOWED_ORIGINS`; set it when the API is served on another
+host name). A request with another `Host` gets `403 forbidden`.
+
+Behind a proxy, every connection comes from the proxy's address unless uvicorn
+is told to trust it:
+
+```sh
+uvicorn app.main:create_app --factory --proxy-headers --forwarded-allow-ips=<proxy IP>
+```
+
+- Without `--proxy-headers`, all clients share one per-address login budget, so
+  one abusive client can lock out everyone behind that proxy.
+- With `--forwarded-allow-ips=*`, or a list that includes untrusted senders,
+  any client can forge `X-Forwarded-For` and pick its own address, which
+  defeats the per-address limit. List only the proxy's IP, and have the proxy
+  overwrite (not append to) the header. Never expose the app port directly.
+
+## Operational notes
+
+- The per-account lock (5 failures in 15 minutes by default) means anyone who
+  knows a username can keep that account locked by failing on purpose. The
+  per-address limit slows one source but not a distributed one. To recover, an
+  operator on the host runs `set-password` for the account: it replaces the
+  password, ends its sessions and clears that account's lockout. Without it,
+  a lockout ends on its own after `NOINXTRACE_LOGIN_LOCKOUT_SECONDS`.
+- `--generate-password` prints the password once on standard output. Do not run
+  it with output redirected to a file or a log, in CI, or in a recorded or
+  shared terminal. Store the password in a password manager at once, and if
+  it was exposed, replace it with `set-password`.
+
 Dependencies added for this: `fastapi` (HTTP framework named by the
 architecture), `argon2-cffi` (Argon2id, which the standard library lacks) and,
 for tests only, `httpx2` (the client Starlette's test client uses).

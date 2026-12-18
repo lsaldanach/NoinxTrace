@@ -17,8 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.authorization import Role
 from app.core.passwords import PasswordService
-from app.core.sessions import USERNAME_PATTERN, normalize_username
-from app.db.models import BrowserSession, Membership, Principal, Project
+from app.core.sessions import (
+    THROTTLE_USER_CONTEXT,
+    USERNAME_PATTERN,
+    normalize_username,
+    throttle_key,
+)
+from app.db.models import AuthThrottle, BrowserSession, Membership, Principal, Project
 
 # Fixed key for pg_advisory_xact_lock; serializes concurrent bootstrap runs.
 _BOOTSTRAP_LOCK = 0x4E54_0006
@@ -104,12 +109,19 @@ async def set_password(
     password: str,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> None:
-    """Replace a password and end every session of that principal."""
+    """Replace a password, end every session and clear the login lockout of the account.
+
+    The row stays locked until commit, so a login that verified the old password
+    either finishes first (its session is revoked below) or sees the new hash and
+    is rejected.
+    """
     normalized = _check_username(username)
     password_hash = await passwords.hash(password)
     async with session_factory() as db, db.begin():
         principal_id = await db.scalar(
-            sa.select(Principal.id).where(Principal.username == normalized)
+            sa.select(Principal.id)
+            .where(Principal.username == normalized)
+            .with_for_update()
         )
         if principal_id is None:
             raise BootstrapError("No such principal")
@@ -125,4 +137,11 @@ async def set_password(
                 BrowserSession.revoked_at.is_(None),
             )
             .values(revoked_at=clock())
+        )
+        # Recovery also lifts a lockout an attacker may have provoked on this account.
+        await db.execute(
+            sa.delete(AuthThrottle).where(
+                AuthThrottle.key_digest
+                == throttle_key(THROTTLE_USER_CONTEXT, normalized)
+            )
         )

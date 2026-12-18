@@ -40,7 +40,7 @@ def client_for(migrated_database, probe_app):
     app = probe_app(engine=create_database_engine())
     return TestClient(
         app,
-        base_url="https://testserver",
+        base_url="https://dashboard.test",
         raise_server_exceptions=False,
         client=("203.0.113.9", 50000),
     )
@@ -199,6 +199,12 @@ def test_set_password_replaces_it_and_ends_every_session(
     with client_for(migrated_database, probe_app) as client:
         assert login(client, "first-admin", old).status_code == 200
         assert client.get("/v1/session").status_code == 200
+        for _ in range(5):
+            assert (
+                login(client, "first-admin", "synthetic-wrong-attempt-0002").status_code
+                == 401
+            )
+        assert login(client, "first-admin", old).status_code == 429
 
         assert (
             cli.main(

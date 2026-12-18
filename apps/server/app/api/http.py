@@ -8,7 +8,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import InterfaceError, OperationalError
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger("noinxtrace.http")
@@ -81,6 +82,76 @@ class RequestContextMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+class UnhandledErrorMiddleware:
+    """Turn any uncaught exception into the contract's 500, and never re-raise.
+
+    Starlette's own outermost handler re-raises after it answers, so the ASGI
+    server would log a traceback whose text can carry request values. This
+    middleware logs only the exception type and the request ID. If the response
+    has already started it sends nothing more and simply returns, which closes
+    the exchange without a second response.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started = False
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracking_send)
+        except Exception as error:  # noqa: BLE001 - nothing may escape with its text
+            request = Request(scope)
+            logger.error(
+                "unhandled error request_id=%s type=%s",
+                request_id_of(request),
+                type(error).__name__,
+            )
+            if started:
+                return
+            response = error_response(request, ApiError(500, "temporarily_unavailable"))
+            await response(scope, receive, send)
+
+
+class ContractTrustedHostMiddleware(TrustedHostMiddleware):
+    """Reject a ``Host`` header outside the allowed set with the contract's 403.
+
+    Matching is exact on the lowercase host name (a port is ignored and IPv6
+    literals are compared without brackets). It never reads ``X-Forwarded-*``.
+    """
+
+    def __init__(self, app: ASGIApp, allowed_hosts: list[str]) -> None:
+        super().__init__(app, allowed_hosts=allowed_hosts)
+        self.exact_hosts = frozenset(host.lower() for host in allowed_hosts)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        host = Headers(scope=scope).get("host", "").strip().lower()
+        if host.startswith("["):
+            host = host[1:].split("]", 1)[0]
+        else:
+            host = host.split(":", 1)[0]
+        if host in self.exact_hosts:
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "http":
+            response = error_response(Request(scope), forbidden())
+            await response(scope, receive, send)
+        else:
+            await send({"type": "websocket.close", "code": 1008})
+
+
 async def read_json[Model: BaseModel](
     request: Request, model: type[Model], *, allow_empty: bool = False
 ) -> Model:
@@ -131,13 +202,3 @@ def install_error_handlers(app: FastAPI) -> None:
             request,
             ApiError(503, "temporarily_unavailable", headers={"Retry-After": "5"}),
         )
-
-    @app.exception_handler(Exception)
-    async def handle_unexpected(request: Request, error: Exception):
-        # No traceback: exception text can carry request values.
-        logger.error(
-            "unhandled error request_id=%s type=%s",
-            request_id_of(request),
-            type(error).__name__,
-        )
-        return error_response(request, ApiError(500, "temporarily_unavailable"))

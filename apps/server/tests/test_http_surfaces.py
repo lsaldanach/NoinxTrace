@@ -1,6 +1,7 @@
 """Boundary checks that must pass without touching the database."""
 
 import json
+import logging
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -34,7 +35,7 @@ def assert_uniform_unauthenticated(response):
 def client(probe_app, stub_session_factory):
     app = probe_app(session_factory=stub_session_factory)
     with TestClient(
-        app, base_url="https://testserver", raise_server_exceptions=False
+        app, base_url="https://dashboard.test", raise_server_exceptions=False
     ) as client:
         yield client
 
@@ -207,3 +208,100 @@ def test_csrf_token_for_a_foreign_session_is_not_accepted_format_wise(client):
         headers={"Origin": ORIGIN, "X-CSRF-Token": csrf_token(new_token())},
     )
     assert_uniform_unauthenticated(response)
+
+
+SECRET = "synthetic-secret-value-in-exception"
+
+
+def test_unexpected_error_returns_the_contract_500_without_leaking(
+    probe_app, stub_session_factory, caplog, capfd
+):
+    app = probe_app(session_factory=stub_session_factory)
+
+    async def boom():
+        raise RuntimeError(SECRET)
+
+    app.add_api_route("/v1/_probe/boom", boom, methods=["GET"])
+    caplog.set_level(logging.DEBUG)
+    with TestClient(app, base_url="https://dashboard.test") as client:
+        # The default client re-raises server errors; the middleware must not.
+        response = client.get("/v1/_probe/boom")
+    assert response.status_code == 500
+    body = response.json()
+    assert set(body) == {"code", "request_id"}
+    assert body["code"] == "temporarily_unavailable"
+    assert body["request_id"] == response.headers["x-request-id"]
+    UUID(body["request_id"])
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    captured = capfd.readouterr()
+    for text in (caplog.text, captured.out, captured.err):
+        assert SECRET not in text
+        assert "Traceback" not in text
+    assert "type=RuntimeError" in caplog.text
+    assert body["request_id"] in caplog.text
+
+
+def test_error_after_the_response_started_is_closed_without_a_second_response():
+    import asyncio
+
+    from app.api.http import UnhandledErrorMiddleware
+
+    async def failing(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise RuntimeError(SECRET)
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "headers": [], "state": {"request_id": str(uuid4())}}
+    asyncio.run(UnhandledErrorMiddleware(failing)(scope, None, send))
+    assert [message["type"] for message in sent] == ["http.response.start"]
+
+
+def test_trusted_host_is_enforced_with_the_contract_body(client):
+    for host in (
+        "attacker.test",
+        "dashboard.test.attacker.test",
+        "",
+        "dashboard.test@attacker.test",
+    ):
+        response = client.get("/v1/session", headers={"Host": host})
+        assert response.status_code == 403
+        body = response.json()
+        assert set(body) == {"code", "request_id"}
+        assert body["code"] == "forbidden"
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["x-request-id"] == body["request_id"]
+    # An allowed host, with any case or port, reaches the application.
+    for host in ("dashboard.test", "Dashboard.TEST", "dashboard.test:8443"):
+        response = client.get("/v1/session", headers={"Host": host})
+        assert response.status_code == 401
+
+
+def test_forwarded_headers_do_not_change_the_checked_host(client):
+    response = client.get(
+        "/v1/session",
+        headers={
+            "Host": "attacker.test",
+            "X-Forwarded-Host": "dashboard.test",
+            "Forwarded": "host=dashboard.test",
+        },
+    )
+    assert response.status_code == 403
+
+
+def test_explicit_allowed_hosts_are_used(
+    probe_app, auth_settings, stub_session_factory
+):
+    settings = auth_settings(allowed_hosts=frozenset({"api.dashboard.test", "::1"}))
+    app = probe_app(settings=settings, session_factory=stub_session_factory)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        ok = client.get("/v1/session", headers={"Host": "api.dashboard.test"})
+        assert ok.status_code == 401
+        ipv6 = client.get("/v1/session", headers={"Host": "[::1]:8000"})
+        assert ipv6.status_code == 401
+        refused = client.get("/v1/session", headers={"Host": "dashboard.test"})
+        assert refused.status_code == 403

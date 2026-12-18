@@ -6,6 +6,7 @@ connection as the schema owner seeds data and inspects what was stored.
 
 import asyncio
 import logging
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -201,7 +202,7 @@ def make_client(auth_database, probe_app, auth_settings):
         return stack.enter_context(
             TestClient(
                 app,
-                base_url="https://testserver",
+                base_url="https://dashboard.test",
                 raise_server_exceptions=False,
                 client=(address, 50000),
             )
@@ -552,11 +553,90 @@ def test_one_address_cannot_spray_many_accounts(make_client, world):
     assert locked == [(True,)]
 
 
-def test_successful_logins_do_not_exhaust_the_address_budget(make_client, world):
+def test_a_successful_login_still_counts_against_the_address_budget(make_client, world):
     address = f"198.51.100.{next(_addresses)}"
     client = make_client(address=address, login_max_failures_per_address=3)
-    for _ in range(8):
+    for _ in range(3):
         assert login(client, world.users["viewer-a"]).status_code == 200
+    assert login(client, world.users["viewer-a"]).status_code == 429
+    key = throttle_key(THROTTLE_ADDRESS_CONTEXT, address_scope(address))
+    assert world.query(
+        "SELECT failures FROM auth_throttles WHERE key_digest = :k", k=key
+    ) == [(4,)]
+
+
+def test_stale_throttle_rows_are_pruned_by_failed_logins_too(make_client, world):
+    stale, fresh = os.urandom(32), os.urandom(32)
+    for key, age in ((stale, "3 days"), (fresh, "1 hour")):
+        world.execute(
+            "INSERT INTO auth_throttles (key_digest, failures, window_started_at,"
+            " updated_at) VALUES (:k, 1, now(), now() - CAST(:a AS interval))",
+            k=key,
+            a=age,
+        )
+    client = make_client()
+    assert login(client, world.users["admin-a"], WRONG).status_code == 401
+    left = {
+        row[0]
+        for row in world.query(
+            "SELECT key_digest FROM auth_throttles WHERE key_digest IN (:a, :b)",
+            a=stale,
+            b=fresh,
+        )
+    }
+    assert left == {fresh}
+
+
+def _after_verify(client, action):
+    """Run ``action`` once, right after the next password check succeeds."""
+    passwords = client.app.state.context.passwords
+    verify = passwords.verify
+
+    async def hooked(stored, password):
+        outcome = await verify(stored, password)
+        passwords.verify = verify
+        await asyncio.to_thread(action)
+        return outcome
+
+    passwords.verify = hooked
+
+
+def _session_count(world, name):
+    return world.query(
+        "SELECT count(*) FROM sessions s JOIN principals p ON p.id = s.principal_id"
+        " WHERE p.username = :u",
+        u=name,
+    )[0][0]
+
+
+def test_a_password_reset_during_login_cancels_the_new_session(make_client, world):
+    client = make_client()
+    name = world.users["viewer-a"]
+    _after_verify(
+        client,
+        lambda: world.execute(
+            "UPDATE principals SET password_hash = :h WHERE username = :u",
+            h=HASHER.hash("synthetic-replacement-0003"),
+            u=name,
+        ),
+    )
+    response = login(client, name)
+    assert unauthenticated_body(response)
+    assert "set-cookie" not in response.headers
+    assert _session_count(world, name) == 0
+
+
+def test_disabling_an_account_during_login_cancels_the_new_session(make_client, world):
+    client = make_client()
+    name = world.users["viewer-a"]
+    _after_verify(
+        client,
+        lambda: world.execute(
+            "UPDATE principals SET disabled_at = now() WHERE username = :u", u=name
+        ),
+    )
+    assert unauthenticated_body(login(client, name))
+    assert _session_count(world, name) == 0
 
 
 def test_parallel_guesses_cannot_exceed_the_limit(make_client, world):

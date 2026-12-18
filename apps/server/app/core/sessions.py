@@ -39,6 +39,7 @@ MAX_USERNAME_INPUT = 256
 LAST_SEEN_INTERVAL = timedelta(seconds=30)
 PRUNE_AFTER = timedelta(days=1)
 THROTTLE_PRUNE_AFTER = timedelta(days=2)
+THROTTLE_PRUNE_BATCH = 50
 
 _SESSION_CONTEXT = b"noinxtrace.session.v1\0"
 _CSRF_CONTEXT = b"noinxtrace.csrf.v1"
@@ -199,17 +200,34 @@ class SessionService:
             return LoginRejected()
 
         async with self._factory() as db, db.begin():
-            await self._settle_success(db, user_key, address_key)
-            if check.rehash is not None:
-                await db.execute(
-                    sa.update(Principal)
-                    .where(
-                        Principal.id == account.id,
-                        Principal.password_hash == account.password_hash,
+            # Lock the row set_password also locks, so a reset that commits first
+            # is seen here and one that waits ends the session this login opens.
+            current = await db.execute(
+                sa.select(Principal.password_hash, Principal.disabled_at)
+                .where(Principal.id == account.id)
+                .with_for_update()
+            )
+            row = current.first()
+            stale = (
+                row is None
+                or row.disabled_at is not None
+                or row.password_hash != account.password_hash
+            )
+            if not stale:
+                await self._settle_success(db, user_key)
+                if check.rehash is not None:
+                    await db.execute(
+                        sa.update(Principal)
+                        .where(
+                            Principal.id == account.id,
+                            Principal.password_hash == account.password_hash,
+                        )
+                        .values(password_hash=check.rehash)
                     )
-                    .values(password_hash=check.rehash)
-                )
-            issued = await self._open(db, account.id, replacing_token)
+                issued = await self._open(db, account.id, replacing_token)
+        if stale:
+            logger.info("login rejected request_id=%s", request_id or "-")
+            return LoginRejected()
         logger.info(
             "login succeeded principal=%s request_id=%s", account.id, request_id or "-"
         )
@@ -353,11 +371,6 @@ class SessionService:
                 )
             )
         )
-        await db.execute(
-            sa.delete(AuthThrottle).where(
-                AuthThrottle.updated_at < now - THROTTLE_PRUNE_AFTER
-            )
-        )
         return IssuedSession(principal_id, expires_at, token)
 
     async def _reserve(
@@ -370,12 +383,31 @@ class SessionService:
             address_key: self._settings.login_max_failures_per_address,
         }
         waits: list[int] = []
+        await self._prune_throttles(db, now)
         # A stable lock order keeps concurrent logins from deadlocking.
         for key in sorted(limits):
             wait = await self._count_attempt(db, key, limits[key], now)
             if wait is not None:
                 waits.append(wait)
         return max(waits) if waits else None
+
+    async def _prune_throttles(self, db: AsyncSession, now: datetime) -> None:
+        """Drop a bounded batch of rows past their use, skipping rows others hold.
+
+        Throttle rows are written on every attempt, so pruning here keeps the table
+        small even when no login ever succeeds. The cost per attempt is one index
+        range scan limited to ``THROTTLE_PRUNE_BATCH`` rows.
+        """
+        stale = (
+            sa.select(AuthThrottle.key_digest)
+            .where(AuthThrottle.updated_at < now - THROTTLE_PRUNE_AFTER)
+            .order_by(AuthThrottle.updated_at)
+            .limit(THROTTLE_PRUNE_BATCH)
+            .with_for_update(skip_locked=True)
+        )
+        await db.execute(
+            sa.delete(AuthThrottle).where(AuthThrottle.key_digest.in_(stale))
+        )
 
     async def _count_attempt(
         self, db: AsyncSession, key: bytes, limit: int, now: datetime
@@ -424,23 +456,14 @@ class SessionService:
         )
         return wait
 
-    async def _settle_success(
-        self, db: AsyncSession, user_key: bytes, address_key: bytes
-    ) -> None:
-        """A correct password clears the account counter and refunds its attempt."""
-        now = self._clock()
+    async def _settle_success(self, db: AsyncSession, user_key: bytes) -> None:
+        """A correct password clears the account counter, and only that counter.
+
+        The address counter keeps every attempt, so one address cannot make
+        unlimited guesses against other accounts by interleaving a login it owns.
+        """
         await db.execute(
             sa.delete(AuthThrottle).where(AuthThrottle.key_digest == user_key)
-        )
-        await db.execute(
-            sa.update(AuthThrottle)
-            .where(
-                AuthThrottle.key_digest == address_key,
-                AuthThrottle.locked_until.is_(None),
-            )
-            .values(
-                failures=sa.func.greatest(AuthThrottle.failures - 1, 0), updated_at=now
-            )
         )
 
 
