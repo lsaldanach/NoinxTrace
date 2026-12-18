@@ -11,6 +11,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
+from datetime import timedelta
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
@@ -567,10 +568,10 @@ def test_a_successful_login_still_counts_against_the_address_budget(make_client,
 
 def test_stale_throttle_rows_are_pruned_by_failed_logins_too(make_client, world):
     stale, fresh = os.urandom(32), os.urandom(32)
-    for key, age in ((stale, "3 days"), (fresh, "1 hour")):
+    for key, age in ((stale, timedelta(days=3)), (fresh, timedelta(hours=1))):
         world.execute(
             "INSERT INTO auth_throttles (key_digest, failures, window_started_at,"
-            " updated_at) VALUES (:k, 1, now(), now() - CAST(:a AS interval))",
+            " updated_at) VALUES (:k, 1, now(), now() - :a)",
             k=key,
             a=age,
         )
