@@ -24,7 +24,7 @@ export function TraceTable({ traces }: { traces: Trace[] }) {
   const query = search.trim().toLowerCase();
   const matching = traces.filter((trace) => (
     (status === "all" || trace.status === status)
-    && [trace.operation, trace.service, trace.id].some((field) => field.includes(query))
+    && [trace.operation, trace.service, trace.id].some((field) => field.toLowerCase().includes(query))
   ));
   const first = page * PAGE_SIZE;
   const visible = matching.slice(first, first + PAGE_SIZE);
