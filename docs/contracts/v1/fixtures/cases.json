@@ -1,0 +1,94 @@
+{
+  "request_id": "00000000-0000-4000-8000-000000000099",
+  "cases": [
+    {
+      "name": "valid nested trace",
+      "request": "valid-nested.json",
+      "expected": {
+        "status": 200,
+        "body": {
+          "batch_id": "00000000-0000-4000-8000-000000000010",
+          "accepted": 2,
+          "duplicates": 0
+        }
+      },
+      "stored": 2
+    },
+    {
+      "name": "identical retry",
+      "request": "valid-nested.json",
+      "expected": {
+        "status": 200,
+        "body": {
+          "batch_id": "00000000-0000-4000-8000-000000000010",
+          "accepted": 0,
+          "duplicates": 2
+        }
+      },
+      "stored": 2
+    },
+    {
+      "name": "redacted span",
+      "request": "redacted.json",
+      "expected": {
+        "status": 200,
+        "body": {
+          "batch_id": "00000000-0000-4000-8000-000000000011",
+          "accepted": 1,
+          "duplicates": 0
+        }
+      },
+      "stored": 3
+    },
+    {
+      "name": "malformed JSON",
+      "request": "malformed.txt",
+      "expected": {
+        "status": 400,
+        "body": {
+          "code": "malformed_json",
+          "request_id": "00000000-0000-4000-8000-000000000099"
+        }
+      },
+      "stored": 3
+    },
+    {
+      "name": "conflicting retry rolls back a staged span",
+      "request": "conflict.json",
+      "expected": {
+        "status": 409,
+        "body": {
+          "code": "span_conflict",
+          "request_id": "00000000-0000-4000-8000-000000000099",
+          "pointer": "/spans/1"
+        }
+      },
+      "stored": 3
+    },
+    {
+      "name": "unknown major",
+      "request": "unsupported-major.json",
+      "expected": {
+        "status": 422,
+        "body": {
+          "code": "unsupported_schema_version",
+          "request_id": "00000000-0000-4000-8000-000000000099",
+          "pointer": "/schema_version"
+        }
+      },
+      "stored": 3
+    },
+    {
+      "name": "caller supplied project",
+      "request": "privileged-field.json",
+      "expected": {
+        "status": 422,
+        "body": {
+          "code": "invalid_batch",
+          "request_id": "00000000-0000-4000-8000-000000000099"
+        }
+      },
+      "stored": 3
+    }
+  ]
+}

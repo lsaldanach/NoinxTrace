@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "batch_id": "00000000-0000-4000-8000-000000000011",
+  "spans": [
+    {
+      "trace_id": "00000000-0000-4000-8000-000000000004",
+      "span_id": "00000000-0000-4000-8000-000000000005",
+      "parent_span_id": null,
+      "name": "Run sample tool",
+      "kind": "tool",
+      "status": "error",
+      "started_at": "2026-01-05T17:32:01.123456Z",
+      "duration_ns": 7000000,
+      "capture_policy_version": 1,
+      "input": {
+        "state": "masked"
+      },
+      "output": {
+        "state": "truncated",
+        "value": {
+          "summary": "A synthetic preview"
+        }
+      },
+      "error": {
+        "class": "ToolError",
+        "code": "example_failure"
+      }
+    }
+  ]
+}

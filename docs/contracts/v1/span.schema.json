@@ -1,0 +1,261 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NoinxTrace span v1",
+  "type": "object",
+  "required": [
+    "trace_id",
+    "span_id",
+    "parent_span_id",
+    "name",
+    "kind",
+    "status",
+    "started_at",
+    "duration_ns",
+    "capture_policy_version"
+  ],
+  "properties": {
+    "trace_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "span_id": {
+      "$ref": "#/$defs/uuid"
+    },
+    "parent_span_id": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+(?![\\s\\S])"
+    },
+    "kind": {
+      "enum": [
+        "agent",
+        "model",
+        "tool",
+        "retrieval",
+        "custom"
+      ]
+    },
+    "status": {
+      "enum": [
+        "success",
+        "error",
+        "cancelled"
+      ]
+    },
+    "started_at": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 27,
+      "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z(?![\\s\\S])"
+    },
+    "duration_ns": {
+      "$ref": "#/$defs/elapsedNs"
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+(?![\\s\\S])"
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+(?![\\s\\S])"
+    },
+    "usage": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "additionalProperties": false
+    },
+    "attributes": {
+      "$ref": "#/$defs/attributes"
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/event"
+      },
+      "maxItems": 32
+    },
+    "input": {
+      "$ref": "#/$defs/capture"
+    },
+    "output": {
+      "$ref": "#/$defs/capture"
+    },
+    "error": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/errorIdentifier"
+        },
+        "code": {
+          "$ref": "#/$defs/errorIdentifier"
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "capture_policy_version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])"
+    },
+    "elapsedNs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400000000000
+    },
+    "errorIdentifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*(?![\\s\\S])"
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "name",
+        "offset_ns"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+(?![\\s\\S])"
+        },
+        "offset_ns": {
+          "$ref": "#/$defs/elapsedNs"
+        },
+        "attributes": {
+          "$ref": "#/$defs/attributes"
+        }
+      },
+      "additionalProperties": false
+    },
+    "capture": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "value"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "captured",
+                "truncated"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/value"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "omitted",
+                "masked"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "attributes": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "$ref": "#/$defs/telemetryKey"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/value"
+      }
+    },
+    "value": {
+      "type": [
+        "null",
+        "boolean",
+        "number",
+        "string",
+        "array",
+        "object"
+      ],
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991,
+      "maxLength": 4096,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/value"
+      },
+      "maxProperties": 32,
+      "propertyNames": {
+        "$ref": "#/$defs/telemetryKey"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/value"
+      }
+    },
+    "telemetryKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "not": {
+        "enum": [
+          "project_id",
+          "tenant_id",
+          "principal_id",
+          "actor_id",
+          "permissions",
+          "is_admin",
+          "price",
+          "budget",
+          "job_state"
+        ]
+      }
+    }
+  }
+}

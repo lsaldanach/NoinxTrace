@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "batch_id": "00000000-0000-4000-8000-000000000010",
+  "spans": [
+    {
+      "trace_id": "00000000-0000-4000-8000-000000000001",
+      "span_id": "00000000-0000-4000-8000-000000000003",
+      "parent_span_id": "00000000-0000-4000-8000-000000000002",
+      "name": "Generate sample answer",
+      "kind": "model",
+      "status": "success",
+      "started_at": "2026-01-05T17:32:01.124456Z",
+      "duration_ns": 2000000,
+      "capture_policy_version": 1,
+      "provider": "offline-provider",
+      "model": "example-model",
+      "usage": {
+        "input_tokens": 31,
+        "output_tokens": 12
+      },
+      "attributes": {
+        "sample": {
+          "mode": "dry-run",
+          "ratios": [
+            0,
+            0.5,
+            1
+          ]
+        }
+      },
+      "events": [
+        {
+          "name": "Queued",
+          "offset_ns": 0
+        },
+        {
+          "name": "Started",
+          "offset_ns": 0
+        },
+        {
+          "name": "Finished",
+          "offset_ns": 2000000
+        }
+      ]
+    },
+    {
+      "trace_id": "00000000-0000-4000-8000-000000000001",
+      "span_id": "00000000-0000-4000-8000-000000000002",
+      "parent_span_id": null,
+      "name": "Answer normally",
+      "kind": "agent",
+      "status": "success",
+      "started_at": "2026-01-05T17:32:01.123456Z",
+      "duration_ns": 7000000,
+      "capture_policy_version": 1
+    }
+  ]
+}
