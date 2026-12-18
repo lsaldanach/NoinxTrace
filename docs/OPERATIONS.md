@@ -48,6 +48,8 @@ The operator owns backup frequency, protected off-host storage, separate key cus
 
 ## Maintaining the project
 
+See [repository settings](REPO-SETTINGS.md) for required checks, review rules and maintainer security settings.
+
 - **Each PR** — Review dependency provenance, license, lockfile changes, migrations and resource impact. Keep vendor SDKs optional. Test the lowest advertised SDK compatibility target and maintained versions. Run the service on supported runtimes.
 - **Monthly proposal** — Maintainers triage vulnerabilities, outdated actions, provider API drift, pricing provenance and unresolved user reports. Prioritize urgent exposure immediately. Retire integrations lacking a maintainer or reproducible tests through a documented deprecation.
 - **Each release** — Publish compatibility notes for SDK, API, schema and providers. Follow semantic versioning for the SDK. Announce breaking changes with migration examples and a supported transition window. Test both a fresh install and upgrade before tagging.

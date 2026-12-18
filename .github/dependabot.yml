@@ -1,6 +1,7 @@
 # Dependabot version updates.
 # The cooldown delays updates to freshly published versions to reduce the
 # risk from malicious releases. Security updates are not delayed by it.
+# Python updates use uv for the two directories with a uv.lock.
 version: 2
 updates:
   - package-ecosystem: "github-actions"

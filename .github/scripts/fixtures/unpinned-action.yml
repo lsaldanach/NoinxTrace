@@ -1,0 +1,8 @@
+name: Unpinned action fixture
+on: pull_request
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: example/check@v1 # v1.0.0

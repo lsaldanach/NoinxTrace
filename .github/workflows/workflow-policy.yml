@@ -1,0 +1,24 @@
+name: Workflow policy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check repository workflows
+        run: python -B .github/scripts/check_workflows.py .github/workflows
+      - name: Test workflow policy
+        run: python -B -m unittest discover -s .github/scripts/fixtures -v

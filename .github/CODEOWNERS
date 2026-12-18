@@ -15,11 +15,18 @@
 
 # Security-sensitive paths
 /.github/                               @lsaldanach
+/.github/workflows/                     @lsaldanach
 /docs/contracts/                        @lsaldanach
 /docs/THREAT-MODEL.md                   @lsaldanach
 /SECURITY.md                            @lsaldanach
+# Credential configuration and authorization
 /apps/server/app/core/                  @lsaldanach
+/apps/server/app/api/v1/                @lsaldanach
+# Schema and migrations
+/apps/server/app/db/models.py           @lsaldanach
 /apps/server/app/db/migrations/         @lsaldanach
+# SDK capture and sanitization
+/packages/sdk/noinxtrace/               @lsaldanach
 
 # Lockfiles
 **/uv.lock                              @lsaldanach
