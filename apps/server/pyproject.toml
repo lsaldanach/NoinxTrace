@@ -1,0 +1,29 @@
+[build-system]
+requires = ["uv_build==0.14.0"]
+build-backend = "uv_build"
+
+[project]
+name = "noinxtrace-server"
+version = "0.0.0"
+description = "Server and job runner for NoinxTrace"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=9.2,<10", "ruff>=0.15,<0.17"]
+
+[tool.uv.build-backend]
+module-name = "app"
+module-root = ""
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+extend-select = ["I", "UP"]
+
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib"
+testpaths = ["tests"]
