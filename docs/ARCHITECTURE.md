@@ -1,6 +1,6 @@
 # Architecture and decisions
 
-[Project](../README.md) / [Map](STRUCTURE.md) / [Contracts](CONTRACTS.md) / [Risks](THREAT-MODEL.md)
+[Project](../README.md) / [Map](STRUCTURE.md) / [Contracts](CONTRACTS.md) / [Risks](THREAT-MODEL.md) / [Scaling](SCALING.md)
 
 **Status** — Proposed for the first self-hosted release. These decisions guide implementation and require evidence before release.
 
@@ -67,6 +67,48 @@ Next.js App Router, TypeScript, Tailwind CSS, shadcn/ui and React Flow share one
 
 A replay creates a new record tied to one source span. It cannot rewind external systems. Store the permitted input snapshot, model version when available, settings, actor, policy, timestamps, result and cost provenance. Model output can vary between attempts. A regression run fixes the dataset, candidate outputs, evaluator settings and baseline. Default checks run offline. A model judge requires a separate opt-in and budget.
 
+### D6 · Interoperate with OpenTelemetry instead of competing
+
+The native v1 contract stays the primary SDK wire format. It carries the capture policy, deduplication identity and cost provenance that the SDK controls. Plan an optional [OTLP/HTTP](https://opentelemetry.io/docs/specs/otlp/) ingest adapter that accepts protobuf and JSON payloads and maps them into v1 spans. This lets operators reuse existing instrumentations and avoids lock-in to one SDK.
+
+The adapter is a translation layer, not a second trust path. It must follow these rules:
+
+- Map the [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) (`gen_ai.*` attributes) defensively. They are still marked Development, so names and shapes can change. Pin one convention version per adapter release, ignore unknown attributes and record the pinned version in the mapped span.
+- Apply the same validation, size and nesting limits, project scope and capture policy as `POST /v1/ingest`. Run the mapped span through the same code path, not a copy of it.
+- Never trust identity or price fields from attributes. The project comes from the ingest key. Cost comes from the server price table with its provenance, not from a `gen_ai.*` or vendor attribute.
+- Derive stable v1 span IDs from OTLP trace and span IDs so retries deduplicate. Document the mapping in the contract before building it.
+- Defer the export path. Emitting OTLP from NoinxTrace needs its own decision once there is demand.
+
+The trade-off is a second input format to test and keep current. Keep it optional and behind its own flag. A release may ship without it.
+
+### D7 · Credentials and secrets at rest
+
+| Secret | Storage rule | Verification |
+| --- | --- | --- |
+| Ingest key | Format `nxt_<public id>_<secret>`. The public id is a short random lookup value. The secret has at least 128 bits from a cryptographic random source. Store only a keyed hash, HMAC-SHA-256 with a server-side pepper, or another strong one-way digest. Compare in constant time. Show the full key once at creation. | Database dump and logs contain no usable key. A wrong secret with a valid public id fails in the same path as an unknown id. |
+| Dashboard password | Argon2id through a maintained library, with parameters set from the [OWASP guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Rehash on login when parameters change. | Parameters are configuration, not code. A test confirms rehash on upgrade. |
+| Session token | Random opaque value. Store only a digest server-side. | Revoked and expired sessions fail on the next request. |
+| Provider API key | Server environment or secret files only. Never in a database row the API query paths can read. Never in captured data, logs, error text or replay records. | Marker-key test across traces, jobs, audit rows and logs. |
+| Captured content | Optional application-level envelope encryption of content columns. A data key per project is wrapped by a key-encryption key held outside the database, from an operator-supplied key file or a KMS. Disk encryption is recommended in all cases. | Restore test with and without the key. Backups alone reveal no content. |
+
+A high-entropy random secret does not need a slow password hash. The keyed hash keeps lookup fast on the ingest hot path. The pepper lives in server secret storage, never in the database. It carries a version number so a new pepper can verify alongside the old one. A hash cannot be recomputed without the secret, so a pepper change is complete only when old keys are re-issued or retired.
+
+Envelope encryption has a real cost. Encrypted fields cannot use the JSONB and full-text indexes from D2. A search projection of the same text puts plaintext back in the database. Make it a per-project choice. State it plainly in the operator guide: searchable content or encrypted content, not both for the same field. Store a key id with each encrypted value. Rotation re-wraps data keys without rewriting content, and a full re-encryption is a separate, rate-limited job.
+
+Rotation story: a project may hold two active ingest keys so a client can switch without a gap. Revocation takes effect on the next request and is audited. Pepper, key-encryption key and provider key rotation each have a documented, tested procedure before release.
+
+A later option is to register the `nxt_` prefix with the [GitHub secret scanning partner program](https://docs.github.com/en/code-security/secret-scanning/secret-scanning-partner-program). That needs a stable, unique format first, so do not change the key format after release without a migration plan.
+
+### D8 · Stateless API replicas
+
+Any API replica must be able to serve any request. Keep request state in PostgreSQL, or in signed or opaque server-side session rows. Do not keep sessions, counters or job claims in process memory. This makes Tier 1 in the [scaling path](SCALING.md) a configuration change.
+
+- **Rate limits and quotas** must stay correct with N replicas. Use PostgreSQL-backed counters for project and key quotas. A per-replica limit is acceptable only when documented as divided across replicas, and then the effective ceiling is N times the setting. Test the limit with two replicas under load.
+- **Job runner** runs from the same image with a different command. It needs no HTTP port and uses the lease and fencing rules from D3.
+- **Pooling** — asyncpg caches prepared statements per connection. Behind PgBouncer in transaction mode this can fail. Set `statement_cache_size=0` in the asyncpg connection, and set the SQLAlchemy dialect option `prepared_statement_cache_size=0` as well. Alternatively use session pooling. Newer PgBouncer releases can track protocol-level prepared statements through [max_prepared_statements](https://www.pgbouncer.org/config.html#max_prepared_statements). Verify the exact version before relying on it. See the [SQLAlchemy asyncpg notes](https://docs.sqlalchemy.org/en/20/dialects/postgresql.html#module-sqlalchemy.dialects.postgresql.asyncpg).
+- **Health and readiness** are separate endpoints. Liveness answers from the process alone and never touches the database. Readiness checks the database, the schema revision and migration state, and returns only a minimal status to anonymous callers. A replica that fails readiness leaves the proxy pool but is not restarted for it.
+- **Graceful shutdown** drains in-flight requests and stops accepting new batches. Unacknowledged SDK batches retry safely because ingest is idempotent.
+
 ## Design review
 
 | Scenario | Desired behavior | Evidence needed |
@@ -76,5 +118,8 @@ A replay creates a new record tied to one source span. It cannot rewind external
 | Session revoked while a job waits | No newly authorized dispatch | Queue race test and minimal audit event |
 | Provider completes while the worker dies | No blind repeat | Dispatch failure injection and reconciliation drill |
 | Operator restores an old backup | Deleted data and obsolete rights stay quarantined | Isolated recovery rehearsal |
+| Two API replicas serve one project | Quotas and dedup hold across replicas | Two-replica load test with a shared project quota |
+| OTLP payload carries forged identity or price attributes | Ignored. Project and cost come from the server | Fixture with spoofed `gen_ai.*` and vendor attributes |
+| Database dump leaks | No usable ingest key or provider key in the dump | Dump inspection with marker keys |
 
 Open decisions include the tested deployment profile, supported provider versions, numeric resource limits and recovery objectives. Record material changes with alternatives, risks, reviewer and validation evidence in the relevant issue and this document.

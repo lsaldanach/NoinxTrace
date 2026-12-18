@@ -1,6 +1,6 @@
 # Security and privacy design
 
-[Report a concern](../SECURITY.md) · [Contracts](CONTRACTS.md) · [Recovery](OPERATIONS.md)
+[Report a concern](../SECURITY.md) · [Contracts](CONTRACTS.md) · [Recovery](OPERATIONS.md) · [Scaling](SCALING.md)
 
 **Planned controls** — Verify these against the integrated release candidate. The host administrator and database operator are trusted. A compromised host can read stored content. Separate deployments are preferable for mutually distrustful operators.
 
@@ -31,6 +31,28 @@ Server-owned configuration restricts model destinations, maximum quotas and boot
 | Replay sends content to an unintended service | Server-owned provider IDs, HTTPS by default, validated destinations and resolved addresses, egress restrictions and redirects disabled. Local Ollama requires a specific operator-configured exception. | Reject arbitrary URLs, metadata targets, changed destinations and redirect responses using a controlled transport. |
 | Duplicate spend or judge manipulation | Per-job and project ceilings, global concurrency cap, preview confirmation, durable intent, strict judge schema and no tools. | Concurrent submissions, hostile instructions, ambiguous replies and expired grants must not trigger an extra call. |
 | Untrusted PR receives release access | Read-only checks, verified action SHAs, isolated builds, protected publish context and digest verification. | Confirm a fork or changed artifact cannot publish. |
+| Stored prompt injection | Captured prompts and responses are attacker-controllable. In replay or model judging, frame them as quoted data. The judge gets no tools and no network. Validate its structured output against a strict schema. A verdict never changes permissions, grants, budgets or triggers an action. See [OWASP LLM01](https://genai.owasp.org/llm-top-10/). | Capture a span that says to approve itself, raise a budget or call a tool. Confirm the verdict is data only and no permission, job or call results from it. |
+| Ingest key leaked from a client app | The key is write-only, scoped to one project, revocable and rate-limited. With it an attacker can only append junk. Per-key quotas, key and batch identifiers on stored spans and a purge by key or batch limit the damage. | Use a revoked key and an over-quota key. Purge by key and confirm other keys and projects are untouched. |
+| Data poisoning of datasets and baselines | Ingested spans never enter a dataset automatically. Only an operator role creates a dataset revision from reviewed spans. A baseline is a fixed revision. | Ingest spans that mimic a dataset item. Confirm datasets and baselines stay unchanged until an operator acts. |
+| Denial of service through expensive queries | Cap search term length, time window, page size, graph nodes and nesting depth. Set statement timeouts. Give each project a read concurrency share. | Run a wide-window search, a very long term and a deep graph. Confirm early rejection and that a quiet project stays responsive. |
+| Denial of service through many tiny traces | Per-project and per-key limits on spans and traces per minute, a minimum useful batch policy, bounded work per request and backoff hints to the SDK. | Send many one-span batches and many one-span traces. Confirm shedding with a safe reason and no impact on another project. |
+
+### Supply chain and repository
+
+This project is public. Attackers can read every workflow and every issue. Treat the repository, the package name and the release pipeline as part of the attack surface.
+
+| Risk | Required control | Verification |
+| --- | --- | --- |
+| Dependency confusion or typosquatting on the `noinxtrace` package name | Reserve the name on the package index before advertising installation, for example with a reviewed first release. Document the exact name and the official source. Consider reserving close variants. | Search the index for the name and common variants before each announcement. |
+| Malicious or compromised dependency update | Commit lockfiles. Review dependency diffs and new transitive packages. Use a cooldown on automated update PRs, so brand-new releases wait before merge. [Dependabot options](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference) include a cooldown setting. Keep vendor SDKs optional. | A PR that adds a dependency shows the lockfile diff and a license and provenance note. |
+| Compromised GitHub Action | Pin third-party actions by full commit SHA. Give the default token read-only permissions and raise them per job. Never use `pull_request_target` with a checkout of PR code, since it runs with repository secrets and a write token. See [GitHub Security Lab](https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/). | Workflow lint in CI rejects unpinned actions and risky triggers. A fork PR cannot read a secret. |
+| Tampered base image or build | Pin container base images by digest. Rebuild on a schedule to pick up fixes through a reviewed change. | The compose file and Dockerfiles reference digests. |
+| Unverifiable release | Publish an SBOM and build provenance attestations with each release, and record artifact digests. See [SLSA](https://slsa.dev/) and [GitHub artifact attestations](https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds). Publish through [Trusted Publishing](https://docs.pypi.org/trusted-publishers/) from a protected environment. | A consumer can verify the wheel digest and provenance against the tagged revision. |
+| Secret committed to the repository | Keep [push protection](https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection) and secret scanning on. Use only synthetic keys in fixtures. If a real secret leaks, revoke it first, then clean history. | Scan fixtures, examples and docs for key-shaped strings before each release. |
+| Real customer traces in issues, screenshots or fixtures | Issue templates ask for synthetic data and warn against pasting traces. Maintainers remove sensitive content quickly and point the reporter to private reporting. Demo data is generated, never exported. | Review templates. Search fixtures and images for real identifiers. |
+| Malicious PR changes workflows or ownership files | Require review from CODEOWNERS for `.github/`, release and security paths. Protect the default branch. Do not let a PR change CODEOWNERS or its own required checks without maintainer review. | A test PR touching `.github/workflows` cannot merge without the owner review. |
+
+The package name check is a precondition for the first announcement. A pending Trusted Publisher configuration alone may not hold the name, so confirm how the index treats it before relying on it.
 
 ## Data path
 
