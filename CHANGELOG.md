@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project will follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once a first release exists.
+
+There are no releases yet. Everything below is unreleased.
+
+## [Unreleased]
+
+### Added
+
+- v1 ingestion contracts: JSON Schemas for spans, batches, acknowledgements and errors, with synthetic fixtures and a contract check in `docs/contracts/` (NT-01).
+- Independent Python workspaces for the SDK (`packages/sdk`) and the server (`apps/server`), each with its own `pyproject.toml`, lockfile and tests (NT-02).
+- Dashboard shell in `apps/web` using Next.js, React and Tailwind CSS, bound to loopback in development (NT-03).
+- Planning documents: roadmap, architecture decisions, repository map, proposed contracts, threat model and operations plan in `docs/`.
+- Contributor guides: `README.md`, `CONTRIBUTING.md`, `AGENTS.md` and `SECURITY.md`.
+- Issue templates for bugs and feature proposals, and a pull request template.
+- Apache 2.0 license.
+- Governance and repository files: `CODE_OF_CONDUCT.md`, `GOVERNANCE.md`, `SUPPORT.md`, this changelog, `.github/CODEOWNERS`, Dependabot configuration, issue template configuration, a development task template and `docs/AGENT-WORKFLOW.md`.
+
+### Changed
+
+- Nothing yet.
+
+### Security
+
+- Documented the security policy and threat model before any runnable stack exists. See [SECURITY.md](SECURITY.md) and [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/lsaldanach/NoinxTrace/security/advisories/new
+    about: Report vulnerabilities privately here. Never post vulnerabilities, credentials, real traces or exploit details in a public issue.
+  - name: Ask a question
+    url: https://github.com/lsaldanach/NoinxTrace/issues?q=label%3Aquestion
+    about: Search existing questions first. To ask a new one, open an issue and add the question label. Use synthetic data only.

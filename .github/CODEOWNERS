@@ -1,0 +1,26 @@
+# Code owners for NoinxTrace.
+#
+# Review rules
+# - Every path has an owner. The last matching line wins, so the specific
+#   lines below repeat the owner on purpose.
+# - Paths marked security-sensitive need an independent reviewer. CODEOWNERS
+#   cannot enforce "someone other than the author" with a single owner.
+#   Enforce it with branch protection (required reviews, no self-approval)
+#   and by adding a second owner here when another maintainer joins.
+# - Changes to workflows, contracts, migrations and lockfiles must also follow
+#   the shared-file rules in docs/AGENT-WORKFLOW.md.
+
+# Default owner
+*                                       @lsaldanach
+
+# Security-sensitive paths
+/.github/                               @lsaldanach
+/docs/contracts/                        @lsaldanach
+/docs/THREAT-MODEL.md                   @lsaldanach
+/SECURITY.md                            @lsaldanach
+/apps/server/app/core/                  @lsaldanach
+/apps/server/app/db/migrations/         @lsaldanach
+
+# Lockfiles
+**/uv.lock                              @lsaldanach
+**/package-lock.json                    @lsaldanach
