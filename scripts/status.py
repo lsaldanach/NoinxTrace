@@ -113,8 +113,9 @@ def summarize_checks(runs):
             passed = state == "success"
             name = run["context"]
         else:
-            pending = run["status"].lower() != "completed"
-            passed = (run.get("conclusion") or "").lower() in PASS_CONCLUSIONS
+            conclusion = run.get("conclusion")
+            pending = conclusion is None and run["status"].lower() != "completed"
+            passed = (conclusion or "").lower() in PASS_CONCLUSIONS
             name = run["name"]
         if pending:
             summary["pending"] += 1
