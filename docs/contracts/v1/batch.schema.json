@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NoinxTrace ingest batch v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "batch_id",
+    "spans"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "batch_id": {
+      "$ref": "span.schema.json#/$defs/uuid"
+    },
+    "spans": {
+      "type": "array",
+      "items": {
+        "$ref": "span.schema.json"
+      },
+      "maxItems": 100,
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false
+}

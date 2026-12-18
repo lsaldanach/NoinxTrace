@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NoinxTrace ingest acknowledgement v1",
+  "type": "object",
+  "required": [
+    "batch_id",
+    "accepted",
+    "duplicates"
+  ],
+  "properties": {
+    "batch_id": {
+      "$ref": "span.schema.json#/$defs/uuid"
+    },
+    "accepted": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "duplicates": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    }
+  }
+}

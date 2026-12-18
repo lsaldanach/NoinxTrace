@@ -1,8 +1,18 @@
-# Proposed v1 contracts
+# NoinxTrace contracts
 
 [Architecture](ARCHITECTURE.md) / [Threat model](THREAT-MODEL.md) / [Roadmap](ROADMAP.md)
 
-This is the design baseline for shared fixtures. No endpoints exist yet. Freeze exact schemas and limit values in NT-01 before independent implementations rely on them.
+The v1 ingestion contract is shared by the SDK, API and dashboard. The executable artifacts under [docs/contracts/v1](contracts/v1/) are independent of package versions and the HTTP route version. The Python integration and read surfaces below are design baselines for later issues.
+
+| Artifact | Purpose |
+| --- | --- |
+| [Span schema](contracts/v1/span.schema.json) | Completed span, capture states and event shape |
+| [Batch schema](contracts/v1/batch.schema.json) | Ingestion envelope with integer `schema_version: 1` |
+| [Acknowledgement schema](contracts/v1/ack.schema.json) | Committed batch ID and counts |
+| [Error schema](contracts/v1/error.schema.json) | Stable codes, opaque request ID and optional safe pointer |
+| [Fixture outcomes](contracts/v1/fixtures/cases.json) | Ordered requests with exact status codes and response bodies |
+
+From the repository root, run `python -B -m unittest discover -s docs/contracts -v` with Python 3.10 or later. The offline verifier exercises the schemas, additional wire rules and a synthetic in-memory model of batch outcomes. Consumers can load the Draft 2020-12 schemas with local references resolved relative to each schema file. Shape validation covers only the decoded JSON values. The wire and semantic checks described below are also required.
 
 ## Python surface
 
@@ -15,20 +25,54 @@ This is the design baseline for shared fixtures. No endpoints exist yet. Freeze 
 
 ## Ingestion
 
-`POST /v1/ingest` accepts JSON with a major schema version, batch ID and a nonempty array of completed spans. Derive the project solely from the ingestion key. Use UUIDs for batch, trace, span and optional parent identifiers. A batch ID correlates delivery attempts. Span identity controls deduplication.
+`POST /v1/ingest` accepts a batch of completed spans. Derive the project solely from the ingestion key. Batch, trace, span and non-null parent identifiers are lowercase, hyphenated UUID strings. A batch ID correlates delivery attempts. The span ID controls deduplication within the authenticated project.
+
+### Representation and validation
+
+- Accept UTF-8 JSON with `Content-Type: application/json` and optional UTF-8 charset. Accept absent or identity `Content-Encoding`.
+- Cap the request body at 1 MiB (1,048,576 bytes) while reading it. Cap nesting at 16 JSON objects or arrays along any path, counting the batch object as depth 1. Bound nesting before recursive decoding. After decoding, cap the sum of UTF-8 bytes in object member names and string values at 512 KiB (524,288 bytes), counting each occurrence.
+- Reject invalid UTF-8, malformed JSON, duplicate member names after decoding escapes and non-JSON tokens such as `NaN`. Reject decoded strings containing U+0000 or unpaired surrogates. The decoded form must be representable as PostgreSQL JSONB and as Unicode text in consumers.
+- Fields declared as integers use integer JSON tokens. All numbers are finite and within ±9,007,199,254,740,991. Treat fractional telemetry values as IEEE 754 binary64. Use 1 to 100 span entries per batch, up to 32 events per span, 32 members per telemetry object and 64 elements per telemetry array. The schemas bound names and strings by Unicode code points.
+- Reject unknown properties on the request envelope, spans and other protocol records. The span schema reserves project, tenant, principal, actor, permission, price, budget and job-state keys recursively in telemetry objects. Use telemetry values only as captured content. Derive identity, access, pricing and job state separately on the server.
+- Dispatch on `schema_version` after bounded decoding and before applying span rules. Reject every unrecognized major. Keep v1 request shapes stable and add compatibility fixtures for extensions. Allow readers to ignore additive response fields. The ingestion response contract is selected by `/v1/ingest`.
+
+### Span fields
 
 | Span fields | Rules |
 | --- | --- |
-| `trace_id`, `span_id`, `parent_span_id` | Stable across retries. Root has a null parent. Reject self-parenting. Never resolve another trace or project's parent. |
-| `name`, `kind`, `status` | Bounded operation label, agent/model/tool/retrieval/custom kind, and success/error/cancelled status. |
-| `started_at`, `duration_ns` | UTC timestamp and nonnegative bounded integer duration. Do not sum overlapping spans to estimate wall time. |
-| `provider`, `model`, `usage` | Optional bounded identifiers and nonnegative input/output token counts. Absent means unknown. |
-| `attributes`, `events`, `input`, `output`, `error` | Allowlisted JSON only. Track omitted, masked and truncated states. Default error capture keeps a safe class or code. |
-| `capture_policy_version` | Explain the policy applied to this snapshot. The server may restrict it further. |
+| `trace_id`, `span_id`, `parent_span_id` | Required and stable across retries. Send a null parent for a root span. Reject self-parenting. Resolve a parent only within the same project and trace. |
+| `name`, `kind`, `status` | Required operation label of 1–128 code points, kind from `agent`, `model`, `tool`, `retrieval`, `custom`, and status from `success`, `error`, `cancelled`. |
+| `started_at`, `duration_ns` | Required UTC wall-clock start as `YYYY-MM-DDTHH:MM:SS.ffffffZ`, with a valid Gregorian calendar date in 2000–2099 and seconds in 00–59. Record elapsed monotonic nanoseconds from 0 through 86,400,000,000,000. Overlapping spans can share elapsed time. |
+| `provider`, `model`, `usage` | Optional provider and model labels limited to 64 and 128 code points respectively. Optional `input_tokens` and `output_tokens` each range from 0 through 2,147,483,647. Absent means unknown. |
+| `attributes` | Optional object of allowlisted telemetry. Keys span 1–64 code points and strings up to 4,096 code points. |
+| `events` | Optional ordered list. Each event has a required name and integer `offset_ns` measured on the span's monotonic clock, plus optional attributes. Bounds are 0 through the span duration inclusive. The offsets must be nondecreasing. Preserve original array order at equal offsets. |
+| `input`, `output` | Optional capture envelopes. `captured` and `truncated` require a `value` (which can be JSON null). `omitted` and `masked` carry only the state. A missing envelope means capture was not reported. |
+| `error` | Optional object with at least one of `class` or `code`. Use safe identifiers and exclude raw exception messages and stack traces. |
+| `capture_policy_version` | Required integer from 1 through 65,535 identifying the capture policy applied by the producer. The server may restrict the snapshot further. |
 
-Bound body bytes before parsing, decoded bytes, nesting, spans, events, string sizes and time range. Disallow unsupported encodings. Reject privileged fields and unsupported major versions. Version additions require compatibility fixtures. Keep additive response fields optional for old clients.
+Preserve trace links when spans arrive in any order. Missing parents may arrive later. If a link is missing, cyclic or to another scope, show the graph as incomplete and avoid recursive expansion. Use `started_at` and span ID to break ordering ties when displaying completed spans. Event order comes from the original array.
 
-**Atomic batch rule** — Validate every item, deduplicate within the batch and insert new spans under a project-scoped uniqueness constraint. Compare stable canonical content excluding transport metadata. Reject conflicting reuse of an ID with no partial write. Create trace shells as needed and update aggregates only for new rows in the same transaction. Lock affected trace rows in stable order. Missing parents remain unresolved. Mark graphs incomplete where necessary.
+### Atomic batch outcomes
+
+Validate the whole batch before comparing or writing spans. Deduplicate by `(project, span_id)` within the batch and against committed spans. Compare the full validated submitted span. Ignore JSON object member order and transport metadata such as the batch ID. Preserve string contents, array order, booleans and omission of optional fields. Numerically equal values compare equal, including signed zero. A changed trace ID or payload is a conflict even if the batch ID changes. Reject conflicts with no partial write. Insert new spans under a project-scoped uniqueness constraint, create trace shells as needed and update aggregates only for new rows in the same transaction. Lock affected trace rows in stable order. Apply the server's storage policy before persisting captured content.
+
+A 200 acknowledges the committed batch. The `accepted` count is the number of new spans and `duplicates` is the number of identical entries already represented. Their sum equals the number of entries submitted. The [published examples](contracts/v1/fixtures/cases.json) cover a nested trace sent child-first, an identical retry, a masked and truncated span, malformed JSON, an atomic conflict and rejected version and privilege claims.
+
+| HTTP status | Code | Condition |
+| --- | --- | --- |
+| 200 | — | Batch committed. An all-duplicate batch returns `accepted: 0`. |
+| 400 | `malformed_json` | The body cannot be decoded as strict UTF-8 JSON with unique members. |
+| 401 | `unauthenticated` | Ingestion credentials are missing, invalid or revoked. |
+| 403 | `forbidden` | The authenticated credential class or scope disallows ingestion. |
+| 409 | `span_conflict` | A project-scoped span ID is reused with different content. |
+| 413 | `payload_too_large` | Body, decoded text or container depth exceeds its bound. |
+| 415 | `unsupported_media_type` | Media type, charset or content encoding is unsupported. |
+| 422 | `unsupported_schema_version` | The integer major is unrecognized. |
+| 422 | `invalid_batch` | Structure, type, field semantics or a field bound is invalid. |
+| 429 | `rate_limited` | The current ingestion quota is exhausted. |
+| 503 | `temporarily_unavailable` | The service cannot commit or acknowledge the batch at present. |
+
+Authenticate and apply transport gates before decoding. A parser may stop at the first malformed or oversized input encountered. The optional error `pointer` identifies a public schema location from the [error schema](contracts/v1/error.schema.json) using zero-based indices. Generate the request ID server-side. Omit raw input values, unknown property names, credentials and captured content from errors and logs.
 
 | Outcome | SDK behavior |
 | --- | --- |
@@ -36,8 +80,6 @@ Bound body bytes before parsing, decoded bytes, nesting, spans, events, string s
 | 400, 401, 403, 409, 413, 415 or 422 | Stop retrying the unchanged request. Count a safe reason. Suspend export on invalid credentials. |
 | 429 or transient 5xx, timeout or response loss | Retry identical spans within the age and attempt budget. Respect bounded Retry-After, use jitter, then count loss. |
 | Redirect or malformed success | Do not forward credentials. Record a protocol failure and stop within the delivery budget. |
-
-Errors contain a stable code, safe field pointer if applicable and request ID. No raw input echoes.
 
 ## Read, replay and evaluation surface
 
