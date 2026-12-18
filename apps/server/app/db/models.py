@@ -27,6 +27,27 @@ class Project(Base):
     )
 
 
+class IngestKey(Base):
+    __tablename__ = "ingest_keys"
+
+    public_id: Mapped[str] = mapped_column(sa.String(32), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(sa.ForeignKey("projects.id"))
+    digest: Mapped[bytes] = mapped_column(sa.LargeBinary)
+    pepper_version: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    rotated_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+    __table_args__ = (
+        sa.CheckConstraint("public_id ~ '^[0-9a-f]{32}$'", name="public_id"),
+        sa.CheckConstraint("octet_length(digest) = 32", name="digest"),
+        sa.CheckConstraint("pepper_version BETWEEN 1 AND 65535", name="pepper_version"),
+        sa.Index("ix_ingest_keys_project_id", project_id),
+    )
+
+
 class Trace(Base):
     __tablename__ = "traces"
 

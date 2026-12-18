@@ -3,6 +3,7 @@
 [Repository map](../../../../../docs/STRUCTURE.md) · [Runtime grants](../README.md#runtime-grants)
 
 Revision `0001_baseline` creates projects, trace summaries and completed spans.
+Revision `0002_ingest_keys` adds project-scoped ingest key digests.
 Run migrations with the designated schema owner. Supply its
 `postgresql+asyncpg` URL through `NOINXTRACE_DATABASE_URL`.
 
@@ -19,7 +20,9 @@ uv run --no-sync alembic check
 
 On a disposable database, run `uv run --no-sync alembic downgrade base` and then
 `uv run --no-sync alembic upgrade head` to rehearse a fresh installation. Downgrade
-drops spans, traces and projects with all their data.
+drops ingest keys, spans, traces and projects with all their data. Downgrading
+only `0002_ingest_keys` deletes every ingest key, so clients must be issued
+new keys.
 
 The baseline uses transactional PostgreSQL DDL. If an upgrade fails, keep writers
 stopped, check the current revision, and confirm that the failed revision left

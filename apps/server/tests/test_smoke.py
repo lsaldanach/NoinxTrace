@@ -34,7 +34,12 @@ with patch(
     import app.db
     from app.db import models
 
-    assert set(models.Base.metadata.tables) == {"projects", "traces", "spans"}
+    assert set(models.Base.metadata.tables) == {
+        "projects",
+        "traces",
+        "spans",
+        "ingest_keys",
+    }
 """,
         ],
         check=True,
