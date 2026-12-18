@@ -1,0 +1,9 @@
+name: Forbidden trigger fixture
+on:
+  pull_request_target:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: python --version
