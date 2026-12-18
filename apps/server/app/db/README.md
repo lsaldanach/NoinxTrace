@@ -26,6 +26,13 @@ immutable for the application.
 keyed digest, the pepper version and lifecycle timestamps. It never holds a
 secret. See [Ingest keys](../core/README.md#ingest-keys).
 
+## Accounts and sessions
+
+`principals` (Argon2id password hash, optional `disabled_at`), `memberships`
+(role per principal and project: viewer, operator or admin), `sessions` (token
+digest, never the token) and `auth_throttles` (digest keys, failure counts and
+lockout end). See [Dashboard sessions](../core/README.md#dashboard-sessions).
+
 ## Runtime grants
 
 Use a dedicated database and a runtime role that owns no objects and inherits
@@ -41,10 +48,17 @@ GRANT USAGE ON SCHEMA public TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.traces TO noinxtrace_runtime;
 GRANT SELECT, INSERT ON public.spans TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime;
+GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime;
+GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions TO noinxtrace_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.auth_throttles TO noinxtrace_runtime;
 ```
 
 The migration owner manages the schema and project records. The runtime role
 has no DDL, span update or delete privileges and cannot delete ingest keys; a
-key ends by revocation or expiry. Retention will use a separate
+key ends by revocation or expiry. It cannot create, rename or delete accounts or
+memberships and can change only a password hash, so a compromised server process
+cannot grant itself a role; the host-side bootstrap command does that as the
+owner. Retention will use a separate
 role. The runtime grants cover both tables across all projects. The application
 must authorize the project and scope every query to it.

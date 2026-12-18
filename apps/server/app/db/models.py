@@ -48,6 +48,78 @@ class IngestKey(Base):
     )
 
 
+class Principal(Base):
+    __tablename__ = "principals"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(sa.String(64), unique=True)
+    password_hash: Mapped[str] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    disabled_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+    __table_args__ = (
+        sa.CheckConstraint(
+            "username ~ '^[a-z0-9][a-z0-9._@+-]{2,63}$'", name="username"
+        ),
+        sa.CheckConstraint(
+            "password_hash LIKE '$argon2id$%' AND char_length(password_hash) <= 255",
+            name="password_hash",
+        ),
+    )
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+
+    principal_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("principals.id"), primary_key=True
+    )
+    project_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("projects.id"), primary_key=True
+    )
+    role: Mapped[str] = mapped_column(sa.String(8))
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+    __table_args__ = (
+        sa.CheckConstraint("role IN ('viewer', 'operator', 'admin')", name="role"),
+        sa.Index("ix_memberships_project_id", project_id),
+    )
+
+
+class BrowserSession(Base):
+    __tablename__ = "sessions"
+
+    token_digest: Mapped[bytes] = mapped_column(sa.LargeBinary, primary_key=True)
+    principal_id: Mapped[UUID] = mapped_column(sa.ForeignKey("principals.id"))
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+    __table_args__ = (
+        sa.CheckConstraint("octet_length(token_digest) = 32", name="token_digest"),
+        sa.CheckConstraint("expires_at > created_at", name="expires_at"),
+        sa.Index("ix_sessions_principal_id", principal_id),
+        sa.Index("ix_sessions_expires_at", expires_at),
+    )
+
+
+class AuthThrottle(Base):
+    __tablename__ = "auth_throttles"
+
+    key_digest: Mapped[bytes] = mapped_column(sa.LargeBinary, primary_key=True)
+    failures: Mapped[int]
+    window_started_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    locked_until: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+    __table_args__ = (
+        sa.CheckConstraint("octet_length(key_digest) = 32", name="key_digest"),
+        sa.CheckConstraint("failures >= 0", name="failures"),
+        sa.Index("ix_auth_throttles_updated_at", updated_at),
+    )
+
+
 class Trace(Base):
     __tablename__ = "traces"
 

@@ -38,9 +38,73 @@ The pepper never lives in the database or in source. Call `load_peppers()` once 
 
 To change the pepper, set a new value and version and move the old one to the previous variables. Rotate every key so its successor uses the new pepper, then remove the previous pepper. Keys that depend on a removed pepper stop authenticating, because a digest cannot be recomputed without the secret.
 
+## Dashboard sessions
+
+Ingest keys and browser sessions are separate credentials on separate
+surfaces. A key (`Authorization: Bearer`) is accepted only by ingest routes. A
+session cookie is accepted only by dashboard routes. Presenting either on the
+other surface returns the same `401 unauthenticated` body as no credential.
+
+- **Passwords.** `passwords.py` hashes with Argon2id, floors the memory and time
+  cost at the OWASP baseline, hashes outside the event loop behind a semaphore,
+  compares against a dummy hash for unknown accounts, caps input at 256
+  characters and rehashes at login when parameters change. The policy requires
+  12 to 256 characters with at least five distinct characters.
+- **Sessions.** `sessions.py` issues a 256-bit random token. The database keeps
+  only a domain-separated SHA-256 digest, so a database read cannot replay a
+  session. A session ends at the idle limit, the absolute limit, logout,
+  password reset, account disabling or the per-account cap. Every check reads
+  the database. Logout and revocation apply to the next request.
+- **Cookie.** `__Host-noinxtrace_session` with `HttpOnly`, `Secure`,
+  `SameSite=Strict`, `Path=/`, no `Domain` and a `Max-Age` equal to the absolute
+  limit. `NOINXTRACE_COOKIE_SECURE=false` is accepted only when every allowed
+  origin is loopback; the cookie then drops the `__Host-` prefix.
+- **CSRF.** Safe methods need only the cookie. Every other dashboard method
+  needs an `Origin` equal to an allowed origin and an `X-CSRF-Token` header. The
+  token is an HMAC of the session token, returned by login and `GET /v1/session`
+  and never stored. Login checks the origin only.
+- **Login limits.** Attempts are counted in `auth_throttles` before the password
+  is checked, so parallel guesses cannot exceed the limit. One key per username
+  (cleared on success) and one per address (IPv6 grouped by /64; a successful
+  login still counts against it). Both hold digests only. Rows idle for two days
+  are pruned, a bounded batch per attempt. A locked key returns `429 rate_limited` with `Retry-After`.
+  Unknown accounts throttle exactly like known ones. The address comes from the
+  ASGI client address; the app never reads `X-Forwarded-For`. See
+  [Behind a proxy](../../README.md#behind-a-reverse-proxy).
+- **Login and password reset.** The session is created in a transaction that
+  locks the principal row (`SELECT ... FOR UPDATE`, as `set-password` does). If
+  the password hash changed after it was verified, or the account was disabled,
+  the login ends as the same `401`.
+- **Host check.** Requests whose `Host` is not in the allowed set get the
+  contract's `403 forbidden`. The set is `NOINXTRACE_ALLOWED_HOSTS` or, if unset,
+  the hosts of the allowed origins.
+- **Unexpected errors.** An outermost ASGI middleware answers `500
+  temporarily_unavailable` with the contract body, logs only the exception type
+  and request ID, and never re-raises, so no traceback reaches the server log.
+- **Authorization.** `authorization.py` holds the action matrix from
+  `docs/THREAT-MODEL.md` as data and denies by default. Conditional actions stay
+  denied until the caller proves the condition. The project role is read from
+  `memberships` on each request. A non-member, an unknown project and an invalid
+  ID all return the same `403 forbidden`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NOINXTRACE_ALLOWED_ORIGINS` | required | Comma-separated dashboard origins. Non-loopback origins must be `https`. |
+| `NOINXTRACE_ALLOWED_HOSTS` | hosts of the allowed origins | Comma-separated `Host` names (no port, scheme or wildcard) the server answers to. Set it when the API host differs from the dashboard host. |
+| `NOINXTRACE_COOKIE_SECURE` | `true` | `true` or `false` only. |
+| `NOINXTRACE_SESSION_IDLE_SECONDS` | 1800 | 60 to 86400. |
+| `NOINXTRACE_SESSION_ABSOLUTE_SECONDS` | 28800 | 300 to 604800, at least the idle limit. |
+| `NOINXTRACE_SESSION_MAX_ACTIVE` | 10 | Live sessions per account. |
+| `NOINXTRACE_LOGIN_MAX_FAILURES` | 5 | Per username in the window. |
+| `NOINXTRACE_LOGIN_MAX_FAILURES_PER_ADDRESS` | 20 | Per address in the window. |
+| `NOINXTRACE_LOGIN_WINDOW_SECONDS` / `NOINXTRACE_LOGIN_LOCKOUT_SECONDS` | 900 / 900 | Counting window and lockout. |
+| `NOINXTRACE_ARGON2_MEMORY_KIB`, `_TIME_COST`, `_PARALLELISM`, `_CONCURRENCY` | 19456, 2, 1, 4 | Values below the baseline are refused. |
+
+Startup refuses an invalid value without echoing it.
+
 ## Planned contents
 
-Configuration, principal resolution, authorization and provider registry modules.
+Quotas, safe outbound policy and provider registry modules.
 
 ## Review checkpoint
 
