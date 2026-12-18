@@ -1,4 +1,5 @@
 import asyncio
+import sys
 
 import pytest
 
@@ -30,15 +31,20 @@ def test_nested_cancellation_preserves_exception_and_restores_each_scope(
     during_finally,
 ):
     sink = init()
-    observed_errors = []
 
     async def run():
         entered = asyncio.Event()
         never = asyncio.Event()
+        observed_errors = []
+        cancellation_message = "synthetic cancellation"
 
         async def pause():
             entered.set()
-            await never.wait()
+            try:
+                await never.wait()
+            except asyncio.CancelledError as error:
+                observed_errors.append(error)
+                raise
 
         @observe("inner")
         async def inner():
@@ -56,7 +62,7 @@ def test_nested_cancellation_preserves_exception_and_restores_each_scope(
                 await inner()
             except asyncio.CancelledError as error:
                 assert context._current_scope.get() is active
-                observed_errors.append(error)
+                assert error is observed_errors[0]
                 raise
 
         @observe("canceller")
@@ -67,15 +73,21 @@ def test_nested_cancellation_preserves_exception_and_restores_each_scope(
                 assert context._current_scope.get() is active
                 try:
                     await outer()
+                except asyncio.CancelledError as error:
+                    assert error is observed_errors[0]
+                    raise
                 finally:
                     assert context._current_scope.get() is active
 
             task = asyncio.create_task(run_observed())
             await asyncio.wait_for(entered.wait(), timeout=10)
-            task.cancel("synthetic cancellation")
+            task.cancel(cancellation_message)
             with pytest.raises(asyncio.CancelledError) as raised:
                 await task
-            assert raised.value is observed_errors[0]
+            # Python 3.10 can recreate the error when awaiting a cancelled task.
+            if sys.version_info >= (3, 11):
+                assert raised.value is observed_errors[0]
+                assert str(raised.value) == cancellation_message
             assert task.cancelled()
             assert context._current_scope.get() is active
 
