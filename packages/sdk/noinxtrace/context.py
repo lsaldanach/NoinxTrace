@@ -1,5 +1,6 @@
 """Observation scopes and explicit thread context propagation."""
 
+import os
 import re
 from asyncio import CancelledError
 from collections.abc import Callable, Coroutine
@@ -29,6 +30,16 @@ _R = TypeVar("_R")
 _state_lock = Lock()
 _sink: Sink = InMemorySink()
 _diagnostics = {"dropped_events": 0, "sink_failures": 0}
+
+
+def _renew_state_lock() -> None:
+    # A forked child inherits the lock as another thread left it. Replace it.
+    global _state_lock
+    _state_lock = Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_renew_state_lock)
 
 
 def init(sink: Sink | None = None) -> Sink:

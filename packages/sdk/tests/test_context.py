@@ -1,4 +1,5 @@
 import json
+import os
 import runpy
 from itertools import pairwise
 from pathlib import Path
@@ -256,3 +257,20 @@ def test_generators_are_rejected_at_decoration_time():
     for fn in (sync_generator, async_generator):
         with pytest.raises(TypeError, match="generator functions"):
             observe()(fn)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="fork is unavailable")
+def test_state_lock_is_recreated_in_a_forked_child():
+    assert context._state_lock.acquire(timeout=5)
+    try:
+        pid = os.fork()
+        if pid == 0:
+            acquired = False
+            try:
+                acquired = context._state_lock.acquire(blocking=False)
+            finally:
+                os._exit(0 if acquired else 1)
+        _, status = os.waitpid(pid, 0)
+    finally:
+        context._state_lock.release()
+    assert status == 0

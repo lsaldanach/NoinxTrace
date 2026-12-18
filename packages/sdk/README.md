@@ -51,7 +51,10 @@ dependencies: the default `HttpTransport` uses only the standard library
 (`http.client` with `ssl.create_default_context()`, certificate and hostname
 verification on, and explicit timeouts). The transport is a small `Transport`
 protocol, so an optional transport built on another HTTP client can be added
-later without changing the exporter. See the
+later without changing the exporter. Pass `ssl_context=` to `HttpTransport`
+to trust a private certificate authority. Plain HTTP is accepted only for
+`localhost`, `127.0.0.1` and `::1`, unless `allow_insecure=True` is set (that
+emits a `RuntimeWarning`). See the
 [instrumentation guide](noinxtrace/README.md#export-spans) for limits,
 retries, lifecycle and diagnostics.
 

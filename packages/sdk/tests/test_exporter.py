@@ -8,6 +8,8 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
+import warnings
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -283,7 +285,10 @@ def test_unsafe_endpoints_are_rejected_without_echo(endpoint):
 
 
 def test_insecure_remote_http_needs_explicit_flag():
-    transport = HttpTransport("http://ingest.example.test/", KEY, allow_insecure=True)
+    with pytest.warns(RuntimeWarning):
+        transport = HttpTransport(
+            "http://ingest.example.test/", KEY, allow_insecure=True
+        )
     assert repr(transport) == "HttpTransport(http://ingest.example.test:80)"
 
 
@@ -1228,3 +1233,198 @@ def test_invalid_timeouts_are_rejected():
         with pytest.raises(ValueError, match="invalid timeout"):
             exporter.flush(value)
     exporter.shutdown(0)
+
+
+# -- transport hardening ---------------------------------------------------------
+
+
+class RawServer:
+    """Loopback TCP double that reads one request, then replies as scripted."""
+
+    def __init__(self, behavior):
+        self.behavior = behavior
+        self.accepted = threading.Event()
+        self.stop = threading.Event()
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(4)
+        self.port = self.listener.getsockname()[1]
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    @property
+    def endpoint(self):
+        return f"http://127.0.0.1:{self.port}/v1/ingest"
+
+    def _serve(self):
+        try:
+            conn, _ = self.listener.accept()
+        except OSError:
+            return
+        with conn:
+            conn.settimeout(5)
+            try:
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    data += conn.recv(4096)
+                self.accepted.set()
+                self.behavior(conn, self.stop)
+            except OSError:
+                pass
+
+    def close(self):
+        self.stop.set()
+        self.listener.close()
+        self.thread.join(5)
+
+
+def drip(conn, stop):
+    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+    for _ in range(100):
+        if stop.wait(0.1):
+            return
+        conn.sendall(b"x")
+
+
+def hang(conn, stop):
+    stop.wait(10)
+
+
+def test_attempt_deadline_is_total_even_when_the_reply_drips():
+    server = RawServer(drip)
+    transport = HttpTransport(server.endpoint, KEY)
+    started = time.monotonic()
+    try:
+        with pytest.raises(TransportError) as raised:
+            transport.send(b"{}", 0.5)
+    finally:
+        server.close()
+    elapsed = time.monotonic() - started
+    assert raised.value.kind == "timeout"
+    assert 0.4 <= elapsed < 1.5
+
+
+def test_transport_close_aborts_an_attempt_in_flight():
+    server = RawServer(hang)
+    transport = HttpTransport(server.endpoint, KEY)
+    outcome = []
+
+    def attempt():
+        try:
+            transport.send(b"{}", 10)
+        except TransportError as error:
+            outcome.append(error.kind)
+
+    worker = threading.Thread(target=attempt, daemon=True)
+    started = time.monotonic()
+    try:
+        worker.start()
+        assert server.accepted.wait(5)
+        transport.close()
+        worker.join(5)
+    finally:
+        server.close()
+    assert not worker.is_alive()
+    assert outcome and time.monotonic() - started < 5
+
+
+def test_shutdown_aborts_the_connection_of_a_stuck_attempt():
+    server = RawServer(hang)
+    exporter = BatchExporter(
+        HttpTransport(server.endpoint, KEY),
+        ExporterConfig(max_batch_age=0.01, request_timeout=10.0),
+    )
+    try:
+        exporter.emit(span(1))
+        assert server.accepted.wait(5)
+        started = time.monotonic()
+        exporter.shutdown(0.2)
+        exporter._thread.join(5)
+        assert not exporter._thread.is_alive()
+        assert time.monotonic() - started < 3
+    finally:
+        server.close()
+
+
+def test_non_ascii_endpoint_path_is_rejected_without_echo():
+    with pytest.raises(ValueError) as raised:
+        HttpTransport("https://ingest.example.test/v1/ingest/caf\u00e9", KEY)
+    text = str(raised.value) + repr(raised.value)
+    assert "caf" not in text and "example.test" not in text
+
+
+def test_unexpected_encoding_error_becomes_a_transport_error():
+    ingest = FakeIngest()
+    transport = HttpTransport(ingest.endpoint, KEY)
+    transport._path = "/v1/ingest/caf\u00e9"
+    try:
+        with pytest.raises(TransportError) as raised:
+            transport.send(b"{}", 2)
+    finally:
+        ingest.close()
+    assert raised.value.kind == "transport"
+    assert raised.value.__suppress_context__ and raised.value.__cause__ is None
+
+
+def test_custom_ssl_context_is_used_instead_of_the_default():
+    context = ssl.create_default_context()
+    transport = HttpTransport(
+        "https://ingest.example.test/v1/ingest", KEY, ssl_context=context
+    )
+    assert transport._context is context
+    assert transport._connection(1.0)._context is context
+    with pytest.raises(ValueError, match="invalid ssl context"):
+        HttpTransport("https://ingest.example.test/", KEY, ssl_context=object())
+
+
+def test_insecure_remote_http_warns_once_without_host_or_key():
+    with pytest.warns(RuntimeWarning) as caught:
+        HttpTransport("http://ingest.example.test/", KEY, allow_insecure=True)
+    assert len(caught) == 1
+    text = str(caught[0].message)
+    assert "example.test" not in text and KEY not in text
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["http://127.0.0.1:9/", "http://localhost:9/", "http://[::1]:9/"],
+)
+def test_loopback_http_emits_no_warning(endpoint):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        HttpTransport(endpoint, KEY, allow_insecure=True)
+        HttpTransport(endpoint, KEY)
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://127.0.0.2/",
+        "http://0.0.0.0/",
+        "http://127.1/",
+        "http://[::ffff:127.0.0.1]/",
+        "http://[::2]/",
+        "http://localhost.example.test/",
+    ],
+)
+def test_only_literal_loopback_addresses_allow_plain_http(endpoint):
+    with pytest.raises(ValueError, match="https is required"):
+        HttpTransport(endpoint, KEY)
+
+
+def test_worker_pauses_after_a_persistent_loop_failure():
+    exporter, _ = make(RecordingTransport())
+
+    def broken():
+        raise RuntimeError("boom")
+
+    exporter._next_batch = broken
+    with exporter._cv:
+        assert exporter._ensure_thread_locked()
+    time.sleep(0.5)
+    started = time.monotonic()
+    diagnostics = exporter.shutdown(2)
+    assert time.monotonic() - started < 1.0
+    assert 1 <= diagnostics.internal_errors <= 8
+    exporter._thread.join(5)
+    assert not exporter._thread.is_alive()

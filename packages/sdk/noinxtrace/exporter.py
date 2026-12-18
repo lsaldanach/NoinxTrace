@@ -9,14 +9,18 @@ into the observed call. There is no disk spool and no delivery guarantee.
 import atexit
 import contextlib
 import http.client
+import io
+import ipaddress
 import json
 import math
 import os
 import random
 import re
+import socket
 import ssl
 import threading
 import time
+import warnings
 import weakref
 from collections import deque
 from collections.abc import Callable
@@ -34,7 +38,14 @@ DEFAULT_INGEST_PATH = "/v1/ingest"
 _MAX_BATCH_BYTES_LIMIT = 500_000
 _MAX_BATCH_SPANS_LIMIT = 100
 _MAX_ACK_BYTES = 16 * 1024
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_LOOPBACK_ADDRESSES = frozenset(
+    {ipaddress.IPv4Address("127.0.0.1"), ipaddress.IPv6Address("::1")}
+)
+_SEND_CHUNK = 64 * 1024
+# Pause of the worker after an unexpected crash of one loop iteration. It doubles
+# up to the cap and restarts after a good iteration.
+_CRASH_PAUSE_MIN = 0.05
+_CRASH_PAUSE_MAX = 1.0
 _INGEST_KEY = re.compile(r"[\x21-\x7e]{1,256}")
 _ADDRESS_CHARS = re.compile(r"[\x00-\x20\x7f]")
 _RETRY_AFTER = re.compile(r"[0-9]{1,6}")
@@ -62,19 +73,92 @@ class Transport(Protocol):
 
         Raise any exception for a failed attempt. Never follow redirects and
         never include credentials in an exception message.
+
+        A transport may also define ``close()``. ``BatchExporter.shutdown``
+        calls it to abort an attempt that is still in flight.
         """
 
 
+def _is_loopback(host: str) -> bool:
+    """True for the literal addresses 127.0.0.1 and ::1, or the name localhost."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host) in _LOOPBACK_ADDRESSES
+    except ValueError:
+        return False
+
+
+class _DeadlineSocket:
+    """Socket wrapper that enforces one total deadline over every operation.
+
+    Before each send or receive the remaining time is recomputed and applied to
+    the socket, so a peer that answers a few bytes at a time cannot extend an
+    attempt past the deadline.
+    """
+
+    def __init__(self, sock: socket.socket, deadline: float) -> None:
+        self._sock = sock
+        self._deadline = deadline
+
+    def _arm(self) -> None:
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        self._sock.settimeout(remaining)
+
+    def sendall(self, data: bytes) -> None:
+        view = memoryview(data)
+        while view:
+            self._arm()
+            view = view[self._sock.send(view[:_SEND_CHUNK]) :]
+
+    def makefile(self, mode: str = "rb", buffering: int | None = None):
+        return io.BufferedReader(_DeadlineReader(self))
+
+    def recv_into(self, buffer) -> int:
+        self._arm()
+        return self._sock.recv_into(buffer)
+
+    def close(self) -> None:
+        # http.client closes the connection before it has read the body. The
+        # owner closes the real socket once the attempt is over.
+        pass
+
+
+class _DeadlineReader(io.RawIOBase):
+    def __init__(self, sock: _DeadlineSocket) -> None:
+        self._owner = sock
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        return self._owner.recv_into(buffer)
+
+
 class HttpTransport:
-    """Standard-library HTTP(S) transport for one configured endpoint."""
+    """Standard-library HTTP(S) transport for one configured endpoint.
+
+    ``ssl_context`` replaces the default verifying context, for example to trust
+    a private certificate authority. Plain HTTP is allowed only for loopback
+    unless ``allow_insecure`` is set.
+    """
 
     def __init__(
-        self, endpoint: str, ingest_key: str, *, allow_insecure: bool = False
+        self,
+        endpoint: str,
+        ingest_key: str,
+        *,
+        allow_insecure: bool = False,
+        ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         if type(ingest_key) is not str or not _INGEST_KEY.fullmatch(ingest_key):
             raise ValueError("invalid ingest key")
         if type(endpoint) is not str or _ADDRESS_CHARS.search(endpoint):
             raise ValueError("invalid endpoint")
+        if ssl_context is not None and not isinstance(ssl_context, ssl.SSLContext):
+            raise ValueError("invalid ssl context")
         try:
             parts = urlsplit(endpoint)
             port = parts.port
@@ -86,6 +170,7 @@ class HttpTransport:
             scheme not in ("http", "https")
             or not host
             or not host.isascii()
+            or not parts.path.isascii()
             or parts.username is not None
             or parts.password is not None
             or parts.query
@@ -94,14 +179,28 @@ class HttpTransport:
             or "#" in endpoint
         ):
             raise ValueError("invalid endpoint")
-        if scheme == "http" and host not in _LOOPBACK_HOSTS and not allow_insecure:
-            raise ValueError("https is required for a non-loopback endpoint")
+        loopback = _is_loopback(host)
+        if scheme == "http" and not loopback:
+            if not allow_insecure:
+                raise ValueError("https is required for a non-loopback endpoint")
+            warnings.warn(
+                "HttpTransport sends the ingest key over plain HTTP to a "
+                "non-loopback endpoint",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         self._tls = scheme == "https"
         self._host = host
         self._port = port if port is not None else (443 if self._tls else 80)
         self._path = parts.path if parts.path not in ("", "/") else DEFAULT_INGEST_PATH
         self._authorization = f"Bearer {ingest_key}"
-        self._context = ssl.create_default_context() if self._tls else None
+        self._context = (
+            (ssl_context if ssl_context is not None else ssl.create_default_context())
+            if self._tls
+            else None
+        )
+        self._active_lock = threading.Lock()
+        self._active: socket.socket | None = None
 
     def _connection(self, timeout: float) -> http.client.HTTPConnection:
         if self._context is not None:
@@ -110,7 +209,45 @@ class HttpTransport:
             )
         return http.client.HTTPConnection(self._host, self._port, timeout=timeout)
 
+    def _track(self, sock: socket.socket | None) -> None:
+        with self._active_lock:
+            self._active = sock
+
+    def _open(self, deadline: float) -> socket.socket:
+        """Connect (and handshake) without exceeding the total deadline."""
+        error: OSError | None = None
+        for family, kind, proto, _, address in socket.getaddrinfo(
+            self._host, self._port, type=socket.SOCK_STREAM
+        ):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            sock = socket.socket(family, kind, proto)
+            self._track(sock)
+            try:
+                sock.settimeout(remaining)
+                sock.connect(address)
+            except OSError as failure:
+                sock.close()
+                error = failure
+                continue
+            if self._context is None:
+                return sock
+            try:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                sock.settimeout(remaining)
+                wrapped = self._context.wrap_socket(sock, server_hostname=self._host)
+            except BaseException:
+                sock.close()
+                raise
+            self._track(wrapped)
+            return wrapped
+        raise error if error is not None else OSError
+
     def send(self, body: bytes, timeout: float) -> TransportResponse:
+        """POST ``body``. The whole attempt is bounded by ``timeout`` seconds."""
         headers = {
             "Authorization": self._authorization,
             "Content-Type": "application/json; charset=utf-8",
@@ -118,11 +255,15 @@ class HttpTransport:
             "User-Agent": "noinxtrace-python",
             "Connection": "close",
         }
+        deadline = time.monotonic() + timeout
         try:
             connection = self._connection(timeout)
         except Exception:  # noqa: BLE001
             raise TransportError("transport") from None
+        sock: socket.socket | None = None
         try:
+            sock = self._open(deadline)
+            connection.sock = _DeadlineSocket(sock, deadline)  # type: ignore[assignment]
             connection.request("POST", self._path, body=body, headers=headers)
             response = connection.getresponse()
             data = response.read(_MAX_ACK_BYTES + 1)
@@ -135,8 +276,23 @@ class HttpTransport:
             raise TransportError("tls") from None
         except (OSError, http.client.HTTPException):
             raise TransportError("network") from None
+        except ValueError:  # includes UnicodeError
+            raise TransportError("transport") from None
         finally:
             connection.close()
+            self._track(None)
+            if sock is not None:
+                sock.close()
+
+    def close(self) -> None:
+        """Abort the connection of an attempt in flight, if there is one."""
+        with self._active_lock:
+            sock = self._active
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                sock.close()
 
     def __repr__(self) -> str:
         scheme = "https" if self._tls else "http"
@@ -454,6 +610,11 @@ class BatchExporter:
             self._abandon_queue_locked("dropped_shutdown")
             self._cv.notify_all()
             thread = self._thread
+        # Abort an attempt that outlived the drain so the worker can stop.
+        close = getattr(self._transport, "close", None)
+        if callable(close):
+            with contextlib.suppress(Exception):
+                close()
         if thread is not None and thread is not threading.current_thread():
             thread.join(max(0.0, wait - (time.monotonic() - started)))
         return self.diagnostics()
@@ -494,12 +655,14 @@ class BatchExporter:
     # -- Worker ----------------------------------------------------------
 
     def _run(self) -> None:
+        pause = _CRASH_PAUSE_MIN
         while True:
             try:
                 items = self._next_batch()
                 if items is None:
                     return
                 self._deliver(items)
+                pause = _CRASH_PAUSE_MIN
             except BaseException:  # noqa: BLE001
                 with self._cv:
                     self._counters["internal_errors"] += 1
@@ -510,6 +673,12 @@ class BatchExporter:
                     self._cv.notify_all()
                     if self._stopping:
                         return
+                    # A persistent failure must not spin. Waiting on the
+                    # condition keeps shutdown prompt.
+                    self._cv.wait_for(lambda: self._stopping, timeout=pause)
+                    if self._stopping:
+                        return
+                pause = min(pause * 2, _CRASH_PAUSE_MAX)
 
     def _next_batch(self) -> list[bytes] | None:
         config = self._config
