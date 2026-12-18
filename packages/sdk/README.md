@@ -43,9 +43,17 @@ output, span attributes and event attributes. See the
 [capture policy](noinxtrace/README.md#capture-policy) for limits, masking and
 diagnostics before enqueue.
 
-## Planned contents
+## Exporter
 
-Telemetry context and a bounded exporter.
+`noinxtrace.BatchExporter` is a sink that queues completed spans and sends them
+in batches from one background daemon thread. The SDK has zero runtime
+dependencies: the default `HttpTransport` uses only the standard library
+(`http.client` with `ssl.create_default_context()`, certificate and hostname
+verification on, and explicit timeouts). The transport is a small `Transport`
+protocol, so an optional transport built on another HTTP client can be added
+later without changing the exporter. See the
+[instrumentation guide](noinxtrace/README.md#export-spans) for limits,
+retries, lifecycle and diagnostics.
 
 ## Context and unsupported boundaries
 

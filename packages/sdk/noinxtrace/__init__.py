@@ -1,6 +1,28 @@
 """Python SDK for NoinxTrace."""
 
 # NT-07 instrumentation and context propagation.
-from .context import bind_context, init, log_event, observe, submit_with_context
+from .context import (
+    bind_context,
+    flush,
+    init,
+    log_event,
+    observe,
+    shutdown,
+    submit_with_context,
+)
 
-__all__ = ["bind_context", "init", "log_event", "observe", "submit_with_context"]
+# NT-10 bounded background exporter.
+from .exporter import BatchExporter, ExporterConfig, HttpTransport
+
+__all__ = [
+    "BatchExporter",
+    "ExporterConfig",
+    "HttpTransport",
+    "bind_context",
+    "flush",
+    "init",
+    "log_event",
+    "observe",
+    "shutdown",
+    "submit_with_context",
+]

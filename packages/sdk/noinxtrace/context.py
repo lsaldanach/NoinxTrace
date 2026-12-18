@@ -14,6 +14,7 @@ from typing import ParamSpec, TypeVar, cast
 from unicodedata import category
 from uuid import uuid4
 
+from .exporter import ExporterDiagnostics
 from .sink import InMemorySink, Sink
 
 CAPTURE_POLICY_VERSION = 1
@@ -37,6 +38,28 @@ def init(sink: Sink | None = None) -> Sink:
     with _state_lock:
         _sink = selected
     return selected
+
+
+def flush(timeout: float = 5.0) -> ExporterDiagnostics | None:
+    """Ask the current sink to deliver pending spans within ``timeout`` seconds.
+
+    Returns delivery diagnostics, or ``None`` if the sink has no ``flush``.
+    """
+    with _state_lock:
+        sink = _sink
+    method = getattr(sink, "flush", None)
+    return None if method is None else method(timeout)
+
+
+def shutdown(timeout: float = 5.0) -> ExporterDiagnostics | None:
+    """Stop the current sink after a bounded drain and return its diagnostics.
+
+    Returns ``None`` if the sink has no ``shutdown``.
+    """
+    with _state_lock:
+        sink = _sink
+    method = getattr(sink, "shutdown", None)
+    return None if method is None else method(timeout)
 
 
 def _increment(counter: str) -> None:
