@@ -73,6 +73,65 @@ to `build_span`. On an unexpected sanitizer exception, the builder discards
 all captured content in that span and increments `sanitizer_drops` once. The
 counter carries only a number. Use it alongside delivery diagnostics.
 
+## Export spans
+
+```python
+import os
+
+from noinxtrace import BatchExporter, HttpTransport, init
+
+transport = HttpTransport(
+    "https://ingest.example.test/v1/ingest", os.environ["NOINXTRACE_INGEST_KEY"]
+)
+exporter = BatchExporter(transport)
+init(exporter)
+# ... run the application ...
+exporter.shutdown(timeout=5.0)
+```
+
+`BatchExporter` is a `Sink`. `emit` encodes the span, applies the queue bounds
+and returns without network I/O. It never blocks on the transport and never
+raises into the observed call. A single daemon thread forms batches and sends
+`POST /v1/ingest` requests. There is no disk spool and no delivery guarantee:
+a span is lost on queue overflow, an unrecoverable response, an expired retry
+budget or process exit before the final drain.
+
+`ExporterConfig` bounds each stage. Defaults hold at most 2,048 spans and 4 MiB
+in the queue, including the batch in flight. A span above 128 KiB encoded is
+dropped. A batch holds at most 100 spans and 256 KiB of encoded spans, under
+the contract's 1 MiB request and 512 KiB decoded text limits. A partial batch
+is sent after 2 seconds. Each attempt has a 5 second timeout and each batch a
+30 second delivery deadline and 4 attempts.
+
+Outcomes follow the [contract](../../../docs/CONTRACTS.md#atomic-batch-outcomes).
+Only an acknowledgement for the same batch ID with counts that sum to the batch
+size releases spans. A 429, a 5xx, a timeout or a lost reply retries the
+identical batch and span IDs with the same batch ID, after a jittered
+exponential delay that honors a bounded `Retry-After`. A 401 or 403 suspends
+export and drops queued spans. Other 4xx responses, redirects and malformed
+success replies drop the batch without retrying. Redirects are never followed.
+
+`HttpTransport` requires `https` unless the host is `localhost`, `127.0.0.1` or
+`[::1]`. Pass `allow_insecure=True` to permit plain HTTP to another host. The
+endpoint cannot carry credentials, a query or a fragment. The ingest key is sent
+only in the `Authorization` header to the configured endpoint. It never appears
+in `repr`, exceptions, logs or diagnostics, and the transport refuses pickling.
+Load the key from the environment or a secret store, not from source.
+
+`noinxtrace.flush(timeout)` and `noinxtrace.shutdown(timeout)` act on the
+current sink and return `ExporterDiagnostics`, or `None` for a sink without
+them. They wait at most `timeout` seconds and never run on an observed call.
+`shutdown` closes the exporter, drains, and counts what remains as dropped.
+An `atexit` hook calls `shutdown` with `ExporterConfig.shutdown_timeout`
+unless `flush_at_exit` is false. A forked child gets fresh locks, no queue and
+no thread, and starts its own worker on first use. Spans it inherited count as
+`dropped_fork`.
+
+`ExporterDiagnostics` holds only counters and a short error code. Every
+received span is pending, acknowledged or counted under one `dropped_*` field.
+Calling `init` with a new sink does not shut down the previous exporter. Call
+its `shutdown` first.
+
 ## Context and unsupported boundaries
 
 Nested sync and async calls inherit the current trace, and async tasks inherit
