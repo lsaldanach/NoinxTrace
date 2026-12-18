@@ -112,7 +112,7 @@ def build_span(
         raise ValueError("invalid status")
     _validate_text(started_at, "started_at", 27, _START)
     try:
-        datetime.strptime(started_at, "%Y-%m-%dT%H:%M:%S.%fZ")
+        datetime.strptime(started_at, "%Y-%m-%dT%H:%M:%S.%f%z")
     except ValueError:
         raise ValueError("invalid started_at") from None
     _validate_integer(duration_ns, "duration_ns", 0, _MAX_DURATION_NS)
