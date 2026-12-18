@@ -106,12 +106,12 @@ jobs:
           npm ci --ignore-scripts
       - name: Lint if configured
         run: npm run lint --if-present
-      - name: Test if configured
-        run: npm test --if-present
       - name: Check types
         run: npm run typecheck
       - name: Build
         run: npm run build
+      - name: Test if configured
+        run: npm test --if-present
 
   ci-ok:
     runs-on: ubuntu-24.04
