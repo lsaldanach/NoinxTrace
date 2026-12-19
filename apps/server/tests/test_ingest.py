@@ -11,12 +11,13 @@ from fastapi.testclient import TestClient
 from httpx2 import ASGITransport, AsyncClient, ReadError
 from sqlalchemy.exc import OperationalError
 
+from app.api.v1 import ingest as ingest_api
 from app.api.v1.deps import IngestPrincipal, ingest_principal
 from app.api.v1.ingest import get_quota
-from app.core.settings import SettingsError, load_auth_settings
+from app.core.settings import IngestQuotaSettings, SettingsError, load_auth_settings
 from app.ingest import storage
 from app.ingest.decode import MAX_BODY_BYTES, MAX_TEXT_BYTES
-from app.ingest.quota import ProjectTokenBucket
+from app.ingest.quota import IngestQuota
 
 FIXTURES = (
     Path(__file__).resolve().parents[3] / "docs" / "contracts" / "v1" / "fixtures"
@@ -104,7 +105,9 @@ def endpoint(probe_app, monkeypatch):
         project = (
             PROJECT_B if request.headers.get("x-test-project") == "b" else PROJECT_A
         )
-        return IngestPrincipal(project, "synthetic-key-id")
+        return IngestPrincipal(
+            project, request.headers.get("x-test-key", "synthetic-key-id")
+        )
 
     app.dependency_overrides[ingest_principal] = principal
     with TestClient(app, base_url=ORIGIN) as client:
@@ -231,6 +234,114 @@ def test_declared_and_streamed_oversize_stop_reading(endpoint):
 
     asyncio.run(exercise_stream())
     assert db.attempts == 0
+
+
+def test_total_body_deadline_returns_503_and_releases_slot(endpoint):
+    app, _, db = endpoint
+    app.state.context = replace(
+        app.state.context,
+        settings=load_auth_settings(
+            {
+                "NOINXTRACE_ALLOWED_ORIGINS": ORIGIN,
+                "NOINXTRACE_INGEST_BODY_TIMEOUT_SECONDS": "1",
+                "NOINXTRACE_INGEST_MAX_IN_FLIGHT": "1",
+            }
+        ),
+    )
+
+    async def trickle_body():
+        while True:
+            yield b" "
+            await asyncio.sleep(0.05)
+
+    async def exercise():
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url=ORIGIN
+        ) as client:
+            response = await client.post(PATH, content=trickle_body(), headers=HEADERS)
+            assert_error(response, 503, "temporarily_unavailable")
+            assert response.headers["retry-after"] == "5"
+            assert db.attempts == 0
+            retry = await client.post(PATH, content=fixture_bytes(), headers=HEADERS)
+            assert retry.status_code == 200
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
+
+
+def test_in_flight_limit_rejects_before_body_read_and_holds_through_commit(
+    endpoint, monkeypatch
+):
+    app, _, db = endpoint
+    app.state.context = replace(
+        app.state.context,
+        settings=load_auth_settings(
+            {
+                "NOINXTRACE_ALLOWED_ORIGINS": ORIGIN,
+                "NOINXTRACE_INGEST_MAX_IN_FLIGHT": "1",
+            }
+        ),
+    )
+
+    async def exercise():
+        reading = asyncio.Event()
+        finish_reading = asyncio.Event()
+        committing = asyncio.Event()
+        finish_commit = asyncio.Event()
+        begin = db.begin
+
+        @asynccontextmanager
+        async def paused_commit():
+            async with begin():
+                yield
+                committing.set()
+                await finish_commit.wait()
+
+        monkeypatch.setattr(db, "begin", paused_commit)
+
+        async def body():
+            reading.set()
+            await finish_reading.wait()
+            yield fixture_bytes()
+
+        async def unread():
+            raise AssertionError("body read while all ingest slots were busy")
+            yield b""
+
+        other_project = HEADERS | {"X-Test-Project": "b"}
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url=ORIGIN
+        ) as client:
+            first = asyncio.create_task(
+                client.post(PATH, content=body(), headers=HEADERS)
+            )
+            try:
+                await reading.wait()
+                response = await client.post(
+                    PATH, content=unread(), headers=other_project
+                )
+                assert_error(response, 503, "temporarily_unavailable")
+                assert response.headers["retry-after"] == "5"
+                assert db.attempts == 0
+
+                finish_reading.set()
+                await committing.wait()
+                response = await client.post(
+                    PATH, content=unread(), headers=other_project
+                )
+                assert_error(response, 503, "temporarily_unavailable")
+                assert db.attempts == 1 and not db.rows
+
+                finish_commit.set()
+                assert (await first).status_code == 200
+                retry = await client.post(
+                    PATH, content=fixture_bytes(), headers=other_project
+                )
+                assert retry.status_code == 200
+            finally:
+                first.cancel()
+                await asyncio.gather(first, return_exceptions=True)
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
 
 
 def test_depth_limit_counts_containers_and_ignores_quoted_delimiters(endpoint):
@@ -364,18 +475,35 @@ def test_changed_in_batch_duplicate_rolls_back_and_same_id_in_other_project_is_a
     assert (PROJECT_A, UUID(int=42)) not in db.traces
 
 
-def test_quota_is_injectable_scoped_and_refills(endpoint):
+def test_project_and_key_quotas_are_jointly_admitted_scoped_and_refill(endpoint):
     app, client, db = endpoint
     tick = [100.0]
-    bucket = ProjectTokenBucket(1, 1, clock=lambda: tick[0])
-    app.dependency_overrides[get_quota] = lambda: bucket
+    quota = IngestQuota(
+        IngestQuotaSettings(burst=2, per_minute=1, key_burst=1, key_per_minute=1),
+        clock=lambda: tick[0],
+    )
+    app.dependency_overrides[get_quota] = lambda: quota
     assert (
         client.post(PATH, content=fixture_bytes(), headers=HEADERS).status_code == 200
     )
-    rejected = client.post(PATH, content=b"not JSON")
+
+    def unread():
+        raise AssertionError("body read after quota rejection")
+        yield b""
+
+    rejected = client.post(PATH, content=unread(), headers=HEADERS)
     assert_error(rejected, 429, "rate_limited")
     assert rejected.headers["retry-after"] == "60"
     assert db.attempts == 1
+    other_key = HEADERS | {"X-Test-Key": "other-key-id"}
+    assert (
+        client.post(PATH, content=fixture_bytes(), headers=other_key).status_code == 200
+    )
+    third_key = HEADERS | {"X-Test-Key": "third-key-id"}
+    rejected = client.post(PATH, content=unread(), headers=third_key)
+    assert_error(rejected, 429, "rate_limited")
+    assert rejected.headers["retry-after"] == "60"
+    assert db.attempts == 2
     separate = client.post(
         PATH, content=fixture_bytes(), headers=HEADERS | {"X-Test-Project": "b"}
     )
@@ -385,24 +513,62 @@ def test_quota_is_injectable_scoped_and_refills(endpoint):
     assert retry.json()["duplicates"] == 2
 
 
-def test_production_bucket_uses_server_settings(endpoint):
+def test_production_buckets_use_server_settings(endpoint, monkeypatch):
     app, client, _ = endpoint
+    monkeypatch.setattr(
+        ingest_api,
+        "IngestQuota",
+        lambda settings: IngestQuota(settings, clock=lambda: 0),
+    )
     app.state.context = replace(
         app.state.context,
         settings=load_auth_settings(
             {
                 "NOINXTRACE_ALLOWED_ORIGINS": ORIGIN,
-                "NOINXTRACE_INGEST_BURST": "1",
+                "NOINXTRACE_INGEST_BURST": "2",
                 "NOINXTRACE_INGEST_REQUESTS_PER_MINUTE": "1",
+                "NOINXTRACE_INGEST_KEY_BURST": "1",
+                "NOINXTRACE_INGEST_KEY_REQUESTS_PER_MINUTE": "2",
             }
         ),
     )
     assert (
         client.post(PATH, content=fixture_bytes(), headers=HEADERS).status_code == 200
     )
-    assert_error(
-        client.post(PATH, content=fixture_bytes(), headers=HEADERS), 429, "rate_limited"
+    response = client.post(PATH, content=fixture_bytes(), headers=HEADERS)
+    assert_error(response, 429, "rate_limited")
+    assert response.headers["retry-after"] == "30"
+    assert (
+        client.post(
+            PATH,
+            content=fixture_bytes(),
+            headers=HEADERS | {"X-Test-Key": "other-key-id"},
+        ).status_code
+        == 200
     )
+    response = client.post(
+        PATH, content=fixture_bytes(), headers=HEADERS | {"X-Test-Key": "third-key-id"}
+    )
+    assert_error(response, 429, "rate_limited")
+    assert response.headers["retry-after"] == "60"
+
+
+def test_worker_quotas_are_independent(probe_app, auth_settings, stub_session_factory):
+    settings = auth_settings(ingest_quota=IngestQuotaSettings(burst=1))
+
+    async def principal():
+        return IngestPrincipal(PROJECT_A, "synthetic-key-id")
+
+    for _ in range(2):
+        app = probe_app(settings=settings, session_factory=stub_session_factory)
+        app.dependency_overrides[ingest_principal] = principal
+        with TestClient(app, base_url=ORIGIN) as client:
+            assert_error(
+                client.post(PATH, content=b"{", headers=HEADERS), 400, "malformed_json"
+            )
+            assert_error(
+                client.post(PATH, content=b"{", headers=HEADERS), 429, "rate_limited"
+            )
 
 
 @pytest.mark.parametrize(
@@ -410,15 +576,28 @@ def test_production_bucket_uses_server_settings(endpoint):
     [
         ("NOINXTRACE_INGEST_BURST", "0"),
         ("NOINXTRACE_INGEST_REQUESTS_PER_MINUTE", "60001"),
+        ("NOINXTRACE_INGEST_KEY_BURST", "0"),
+        ("NOINXTRACE_INGEST_KEY_REQUESTS_PER_MINUTE", "60001"),
+        ("NOINXTRACE_INGEST_BODY_TIMEOUT_SECONDS", "0"),
+        ("NOINXTRACE_INGEST_MAX_IN_FLIGHT", "1025"),
     ],
 )
-def test_invalid_quota_configuration_refused(name, value):
+def test_invalid_ingest_configuration_refused(name, value):
     with pytest.raises(SettingsError, match=name):
         load_auth_settings({"NOINXTRACE_ALLOWED_ORIGINS": ORIGIN, name: value})
 
 
 def test_commit_outage_has_safe_503_and_rolls_back(endpoint, caplog):
-    _, client, db = endpoint
+    app, client, db = endpoint
+    app.state.context = replace(
+        app.state.context,
+        settings=load_auth_settings(
+            {
+                "NOINXTRACE_ALLOWED_ORIGINS": ORIGIN,
+                "NOINXTRACE_INGEST_MAX_IN_FLIGHT": "1",
+            }
+        ),
+    )
     db.fail_commit = True
     first = client.post(PATH, content=fixture_bytes(), headers=HEADERS)
     assert_error(first, 503, "temporarily_unavailable")
@@ -438,6 +617,11 @@ def test_database_connection_failure_during_authentication(probe_app, caplog):
         yield
 
     app = probe_app(session_factory=unavailable_session)
+
+    def quota_must_not_run():
+        pytest.fail("quota dependency ran before bearer verification")
+
+    app.dependency_overrides[get_quota] = quota_must_not_run
     with TestClient(app, base_url=ORIGIN) as client:
         response = client.post(PATH, headers={"Authorization": "Bearer synthetic"})
     assert_error(response, 503, "temporarily_unavailable")

@@ -1,4 +1,4 @@
-"""Server-owned authentication settings. Invalid values stop startup.
+"""Server-owned authentication and ingest settings. Invalid values stop startup.
 
 Every value comes from the environment. Error messages name the variable and
 never echo its value.
@@ -23,6 +23,10 @@ LOGIN_WINDOW_ENV = "NOINXTRACE_LOGIN_WINDOW_SECONDS"
 LOGIN_LOCKOUT_ENV = "NOINXTRACE_LOGIN_LOCKOUT_SECONDS"
 INGEST_BURST_ENV = "NOINXTRACE_INGEST_BURST"
 INGEST_PER_MINUTE_ENV = "NOINXTRACE_INGEST_REQUESTS_PER_MINUTE"
+INGEST_KEY_BURST_ENV = "NOINXTRACE_INGEST_KEY_BURST"
+INGEST_KEY_PER_MINUTE_ENV = "NOINXTRACE_INGEST_KEY_REQUESTS_PER_MINUTE"
+INGEST_BODY_TIMEOUT_ENV = "NOINXTRACE_INGEST_BODY_TIMEOUT_SECONDS"
+INGEST_MAX_IN_FLIGHT_ENV = "NOINXTRACE_INGEST_MAX_IN_FLIGHT"
 ARGON2_MEMORY_ENV = "NOINXTRACE_ARGON2_MEMORY_KIB"
 ARGON2_TIME_ENV = "NOINXTRACE_ARGON2_TIME_COST"
 ARGON2_PARALLELISM_ENV = "NOINXTRACE_ARGON2_PARALLELISM"
@@ -148,10 +152,24 @@ class PasswordSettings:
 class IngestQuotaSettings:
     burst: int = 20
     per_minute: int = 60
+    key_burst: int = 10
+    key_per_minute: int = 30
 
     def __post_init__(self) -> None:
         _check_range(INGEST_BURST_ENV, self.burst, 1, 1000)
         _check_range(INGEST_PER_MINUTE_ENV, self.per_minute, 1, 60_000)
+        _check_range(INGEST_KEY_BURST_ENV, self.key_burst, 1, 1000)
+        _check_range(INGEST_KEY_PER_MINUTE_ENV, self.key_per_minute, 1, 60_000)
+
+
+@dataclass(frozen=True, slots=True)
+class IngestLimitsSettings:
+    body_timeout_seconds: int = 10
+    max_in_flight: int = 32
+
+    def __post_init__(self) -> None:
+        _check_range(INGEST_BODY_TIMEOUT_ENV, self.body_timeout_seconds, 1, 300)
+        _check_range(INGEST_MAX_IN_FLIGHT_ENV, self.max_in_flight, 1, 1024)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +186,7 @@ class AuthSettings:
     login_lockout_seconds: int = 900
     passwords: PasswordSettings = PasswordSettings()
     ingest_quota: IngestQuotaSettings = IngestQuotaSettings()
+    ingest_limits: IngestLimitsSettings = IngestLimitsSettings()
 
     def __post_init__(self) -> None:
         if not self.allowed_origins:
@@ -267,6 +286,7 @@ def load_auth_settings(environ: Mapping[str, str] | None = None) -> AuthSettings
         hosts.add(host)
     defaults = AuthSettings.__dataclass_fields__
     quota_defaults = IngestQuotaSettings()
+    limit_defaults = IngestLimitsSettings()
     return AuthSettings(
         allowed_origins=frozenset(origins),
         allowed_hosts=frozenset(hosts),
@@ -299,6 +319,20 @@ def load_auth_settings(environ: Mapping[str, str] | None = None) -> AuthSettings
             burst=_read_int(environ, INGEST_BURST_ENV, quota_defaults.burst),
             per_minute=_read_int(
                 environ, INGEST_PER_MINUTE_ENV, quota_defaults.per_minute
+            ),
+            key_burst=_read_int(
+                environ, INGEST_KEY_BURST_ENV, quota_defaults.key_burst
+            ),
+            key_per_minute=_read_int(
+                environ, INGEST_KEY_PER_MINUTE_ENV, quota_defaults.key_per_minute
+            ),
+        ),
+        ingest_limits=IngestLimitsSettings(
+            body_timeout_seconds=_read_int(
+                environ, INGEST_BODY_TIMEOUT_ENV, limit_defaults.body_timeout_seconds
+            ),
+            max_in_flight=_read_int(
+                environ, INGEST_MAX_IN_FLIGHT_ENV, limit_defaults.max_in_flight
             ),
         ),
     )

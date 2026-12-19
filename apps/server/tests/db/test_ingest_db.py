@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from io import StringIO
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -12,10 +13,10 @@ from alembic import command
 from httpx2 import ASGITransport, AsyncClient, ReadError
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.api.v1 import ingest
 from app.core.ingest_keys import IngestKeyService
 from app.db.models import Project, Span, Trace
 from app.db.session import create_session_factory
+from app.ingest import storage
 from app.main import create_app
 
 FIXTURES = (
@@ -27,6 +28,52 @@ ORIGIN = "https://dashboard.test"
 
 def sample(name="valid-nested.json"):
     return (FIXTURES / name).read_bytes()
+
+
+class LockOverlap:
+    """Hold one transaction until PostgreSQL reports it blocking the other."""
+
+    def __init__(self):
+        loop = asyncio.get_running_loop()
+        self.holder_pid = loop.create_future()
+        self.waiter_pid = loop.create_future()
+        self.release = asyncio.Event()
+
+    async def hold(self, db):
+        self.holder_pid.set_result(await db.scalar(sa.select(sa.func.pg_backend_pid())))
+        await self.release.wait()
+
+    async def observe_waiter(self, db):
+        self.waiter_pid.set_result(await db.scalar(sa.select(sa.func.pg_backend_pid())))
+
+    async def post(self, client, sessions, headers, first, second):
+        tasks = []
+
+        async def exercise():
+            tasks.append(
+                asyncio.create_task(client.post(PATH, json=first, headers=headers))
+            )
+            holder = await self.holder_pid
+            tasks.append(
+                asyncio.create_task(client.post(PATH, json=second, headers=headers))
+            )
+            waiter = await self.waiter_pid
+            assert waiter != holder
+            async with sessions() as observer:
+                while holder not in await observer.scalar(
+                    sa.select(sa.func.pg_blocking_pids(waiter))
+                ):
+                    await asyncio.sleep(0.01)
+            self.release.set()
+            return await asyncio.gather(*tasks)
+
+        try:
+            return await asyncio.wait_for(exercise(), timeout=15)
+        finally:
+            self.release.set()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @asynccontextmanager
@@ -158,19 +205,23 @@ def test_pg_races_on_span_uniqueness(
         if changed_trace:
             second["spans"][0]["trace_id"] = str(uuid4())
 
-        real_commit = ingest.commit_batch
-        ready = asyncio.Event()
-        arrivals = 0
+        overlap = LockOverlap()
+        insert_spans = storage._insert_spans
+        lock_trace = storage._lock_trace
 
-        async def synchronized_commit(*args):
-            nonlocal arrivals
-            arrivals += 1
-            if arrivals == 2:
-                ready.set()
-            await asyncio.wait_for(ready.wait(), timeout=10)
-            return await real_commit(*args)
+        async def hold_after_insert(db, *args):
+            result = await insert_spans(db, *args)
+            if not overlap.holder_pid.done():
+                await overlap.hold(db)
+            return result
 
-        monkeypatch.setattr(ingest, "commit_batch", synchronized_commit)
+        async def observe_second_transaction(db, *args):
+            if overlap.holder_pid.done():
+                await overlap.observe_waiter(db)
+            await lock_trace(db, *args)
+
+        monkeypatch.setattr(storage, "_insert_spans", hold_after_insert)
+        monkeypatch.setattr(storage, "_lock_trace", observe_second_transaction)
         async with (
             endpoint(migrated_database, auth_settings(), peppers, [uuid4()]) as (
                 app,
@@ -179,29 +230,19 @@ def test_pg_races_on_span_uniqueness(
             ),
             AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client,
         ):
-            responses = await asyncio.wait_for(
-                asyncio.gather(
-                    client.post(PATH, json=first, headers=headers),
-                    client.post(PATH, json=second, headers=headers),
-                ),
-                timeout=15,
+            original, retry = await overlap.post(
+                client, sessions, headers, first, second
             )
-            assert sorted(response.status_code for response in responses) == [
-                200,
-                409 if changed_trace else 200,
-            ]
-            succeeded = [
-                response.json() for response in responses if response.status_code == 200
-            ]
-            assert sum(body["accepted"] for body in succeeded) == 1
-            assert sum(body["duplicates"] for body in succeeded) == (
-                0 if changed_trace else 1
-            )
+            assert original.status_code == 200
+            assert original.json()["accepted"] == 1
+            assert original.json()["duplicates"] == 0
             if changed_trace:
-                rejected = next(
-                    response for response in responses if response.status_code == 409
-                )
-                assert rejected.json()["code"] == "span_conflict"
+                assert retry.status_code == 409
+                assert retry.json()["code"] == "span_conflict"
+            else:
+                assert retry.status_code == 200
+                assert retry.json()["accepted"] == 0
+                assert retry.json()["duplicates"] == 1
             async with sessions() as db:
                 stored = (await db.scalars(sa.select(Span))).one()
                 trace = (await db.scalars(sa.select(Trace))).one()
@@ -212,6 +253,68 @@ def test_pg_races_on_span_uniqueness(
                     trace.input_tokens,
                     trace.output_tokens,
                 ) == (1, 0, 31, 12)
+
+    asyncio.run(exercise())
+
+
+def test_pg_opposite_trace_order_uses_same_lock_order(
+    migrated_database, auth_settings, peppers, monkeypatch
+):
+    async def exercise():
+        low, high = UUID(int=1), UUID(int=2)
+
+        def batch(trace_ids):
+            payload = json.loads(sample())
+            payload["batch_id"] = str(uuid4())
+            for span, trace_id in zip(payload["spans"], trace_ids):
+                span.update(
+                    span_id=str(uuid4()), trace_id=str(trace_id), parent_span_id=None
+                )
+            return payload
+
+        overlap = LockOverlap()
+        lock_trace = storage._lock_trace
+        first_session = None
+        first_order, second_order = [], []
+
+        async def hold_first_trace(db, project_id, trace_id, start):
+            nonlocal first_session
+            if first_session is None:
+                first_session = db
+            order = first_order if db is first_session else second_order
+            order.append(trace_id)
+            if len(order) == 1 and db is not first_session:
+                await overlap.observe_waiter(db)
+            await lock_trace(db, project_id, trace_id, start)
+            if len(order) == 1 and db is first_session:
+                await overlap.hold(db)
+
+        monkeypatch.setattr(storage, "_lock_trace", hold_first_trace)
+        async with (
+            endpoint(migrated_database, auth_settings(), peppers, [uuid4()]) as (
+                app,
+                sessions,
+                (headers,),
+            ),
+            AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client,
+        ):
+            responses = await overlap.post(
+                client, sessions, headers, batch((low, high)), batch((high, low))
+            )
+            for response in responses:
+                assert response.status_code == 200
+                assert response.json()["accepted"] == 2
+                assert response.json()["duplicates"] == 0
+            assert first_order == second_order == [low, high]
+            async with sessions() as db:
+                traces = (await db.scalars(sa.select(Trace))).all()
+                assert {trace.trace_id: trace.span_count for trace in traces} == {
+                    low: 2,
+                    high: 2,
+                }
+                assert (
+                    await db.scalar(sa.select(sa.func.count()).select_from(Span)) == 4
+                )
 
     asyncio.run(exercise())
 
@@ -259,6 +362,29 @@ def test_pg_response_loss_after_commit_is_retryable(
                 ).one() == before
 
     asyncio.run(exercise())
+
+
+def test_fingerprint_migration_sql_releases_ddl_lock_before_validation(
+    alembic_config, monkeypatch
+):
+    monkeypatch.setenv("NOINXTRACE_DATABASE_URL", "postgresql+asyncpg://localhost/test")
+    output = StringIO()
+    alembic_config.output_buffer = output
+    command.upgrade(alembic_config, "0003_sessions:0004_ingest_fingerprint", sql=True)
+    upgrade = output.getvalue()
+    addition = upgrade.index("ADD CONSTRAINT ck_spans_ingest_fingerprint")
+    not_valid = upgrade.index("NOT VALID;", addition)
+    release = upgrade.index("COMMIT;", not_valid)
+    validation = upgrade.index("VALIDATE CONSTRAINT ck_spans_ingest_fingerprint")
+    assert addition < not_valid < release < validation
+
+    output = StringIO()
+    alembic_config.output_buffer = output
+    command.downgrade(alembic_config, "0004_ingest_fingerprint:0003_sessions", sql=True)
+    downgrade = output.getvalue()
+    assert downgrade.index(
+        "DROP CONSTRAINT ck_spans_ingest_fingerprint"
+    ) < downgrade.index("DROP COLUMN ingest_fingerprint")
 
 
 def test_pg_upgrade_with_legacy_rows_fails_closed_on_retry(
@@ -322,7 +448,33 @@ def test_pg_upgrade_with_legacy_rows_fails_closed_on_retry(
                 stored = (await db.scalars(sa.select(Span))).one()
                 assert stored.ingest_fingerprint is None
                 assert await db.scalar(sa.select(Trace.span_count)) == 1
+                assert (
+                    await db.scalar(
+                        sa.text("""
+                    SELECT convalidated FROM pg_constraint
+                    WHERE conrelid = 'spans'::regclass
+                      AND conname = 'ck_spans_ingest_fingerprint'
+                """)
+                    )
+                    is True
+                )
         finally:
             await engine.dispose()
 
     asyncio.run(exercise())
+    command.downgrade(alembic_config, "0003_sessions")
+
+    async def check_downgrade():
+        async with db_connect(fresh_database) as connection:
+            columns = await connection.run_sync(
+                lambda conn: sa.inspect(conn).get_columns("spans")
+            )
+            assert "ingest_fingerprint" not in {column["name"] for column in columns}
+            constraints = await connection.run_sync(
+                lambda conn: sa.inspect(conn).get_check_constraints("spans")
+            )
+            assert "ck_spans_ingest_fingerprint" not in {
+                constraint["name"] for constraint in constraints
+            }
+
+    asyncio.run(check_downgrade())

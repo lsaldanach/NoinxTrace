@@ -1,5 +1,6 @@
 """HTTP entry point for authenticated, bounded v1 span batches."""
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -13,9 +14,13 @@ from app.api.http import ApiError, request_id_of
 from app.api.v1.deps import IngestPrincipal, get_context, ingest_principal
 from app.ingest.decode import MAX_BODY_BYTES, check_representation, decode
 from app.ingest.errors import IngestError, payload_too_large
-from app.ingest.quota import IngestQuota, ProjectTokenBucket
+from app.ingest.quota import IngestQuota
 from app.ingest.storage import commit_batch
 from app.ingest.validation import Batch, validate_batch
+
+
+def _temporarily_unavailable() -> ApiError:
+    return ApiError(503, "temporarily_unavailable", headers={"Retry-After": "5"})
 
 
 class IngestRoute(APIRoute):
@@ -27,9 +32,7 @@ class IngestRoute(APIRoute):
             try:
                 return await handle(request)
             except (DBAPIError, PoolTimeoutError, OSError):
-                raise ApiError(
-                    503, "temporarily_unavailable", headers={"Retry-After": "5"}
-                ) from None
+                raise _temporarily_unavailable() from None
 
         return handle_outage
 
@@ -38,11 +41,10 @@ router = APIRouter(prefix="/v1", route_class=IngestRoute)
 
 
 async def get_quota(request: Request) -> IngestQuota:
-    # The process owns the bucket. Initialization and consumption do not await.
+    # One app per worker. Initialization and consumption do not await.
     if not hasattr(request.app.state, "ingest_quota"):
-        settings = get_context(request).settings.ingest_quota
-        request.app.state.ingest_quota = ProjectTokenBucket(
-            settings.burst, settings.per_minute
+        request.app.state.ingest_quota = IngestQuota(
+            get_context(request).settings.ingest_quota
         )
     return request.app.state.ingest_quota
 
@@ -78,20 +80,35 @@ async def ingest(
     principal: Annotated[IngestPrincipal, Depends(ingest_principal)],
     quota: Annotated[IngestQuota, Depends(get_quota)],
 ) -> JSONResponse:
-    retry_after = quota.take(principal.project_id)
-    if retry_after is not None:
-        raise ApiError(429, "rate_limited", headers={"Retry-After": str(retry_after)})
-
+    context = get_context(request)
+    limits = context.settings.ingest_limits
+    if not hasattr(request.app.state, "ingest_slots"):
+        request.app.state.ingest_slots = asyncio.Semaphore(limits.max_in_flight)
+    slots = request.app.state.ingest_slots
+    # Reject immediately. An available semaphore acquires without yielding.
+    if slots.locked():
+        raise _temporarily_unavailable()
     try:
-        check_representation(
-            request.headers.getlist("content-type"),
-            request.headers.getlist("content-encoding"),
-        )
-        body = await _read_body(request)
-        batch = await run_in_threadpool(_parse_batch, body)
-        acknowledgement = await commit_batch(
-            get_context(request).session_factory, principal.project_id, batch
-        )
+        async with slots:
+            retry_after = quota.take(principal.project_id, principal.key_id)
+            if retry_after is not None:
+                raise ApiError(
+                    429, "rate_limited", headers={"Retry-After": str(retry_after)}
+                )
+            check_representation(
+                request.headers.getlist("content-type"),
+                request.headers.getlist("content-encoding"),
+            )
+            try:
+                body = await asyncio.wait_for(
+                    _read_body(request), timeout=limits.body_timeout_seconds
+                )
+            except asyncio.TimeoutError:  # noqa: UP041 - distinct on Python 3.10
+                raise _temporarily_unavailable() from None
+            batch = await run_in_threadpool(_parse_batch, body)
+            acknowledgement = await commit_batch(
+                context.session_factory, principal.project_id, batch
+            )
     except IngestError as error:
         if error.pointer is None:
             raise ApiError(error.status, error.code) from None
