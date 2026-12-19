@@ -3,7 +3,7 @@
 import re
 from contextlib import contextmanager, suppress
 from functools import wraps
-from inspect import iscoroutinefunction, unwrap
+from inspect import isawaitable, iscoroutinefunction, unwrap
 from threading import Lock
 
 from ..capture import (
@@ -109,8 +109,11 @@ def _text_parts(content):
 
 
 class _ModelSpan:
-    def __init__(self, policy, diagnostics, arguments):
-        self._scope = _Scope(_NAME, "model")
+    _name = _NAME
+    _provider = "openai"
+
+    def __init__(self, policy, diagnostics, arguments, positional=()):
+        self._scope = _Scope(self._name, "model")
         self._sink = self._scope._sink
         self._policy = policy
         self._diagnostics = diagnostics
@@ -214,9 +217,7 @@ class _ModelSpan:
         if status != "success":
             self._capture.pop("output", None)
         elif self._messages:
-            self._capture["output"] = [
-                self._messages[index] for index in sorted(self._messages)
-            ]
+            self._capture["output"] = self._stream_output()
         self._sink.emit(
             build_span(
                 trace_id=span["trace_id"],
@@ -229,14 +230,21 @@ class _ModelSpan:
                 duration_ns=span["duration_ns"],
                 diagnostics=self._diagnostics,
                 policy=self._policy,
-                provider="openai",
+                provider=self._provider,
                 model=self._model,
                 error_class=span.get("error", {}).get("class"),
                 events=[SpanEvent(**event) for event in span.get("events", ())],
                 **self._usage,
                 **self._capture,
+                **self._adapter_metadata(),
             )
         )
+
+    def _adapter_metadata(self):
+        return {}
+
+    def _stream_output(self):
+        return [self._messages[index] for index in sorted(self._messages)]
 
 
 class _Proxy:
@@ -252,6 +260,7 @@ class _Stream(_Proxy):
         super().__init__(stream)
         self._manager = stream
         self._span = span
+        self._iterator = None
 
     def __iter__(self):
         return self
@@ -267,6 +276,8 @@ class _Stream(_Proxy):
         close = getattr(self._wrapped, "close", None)
         if close is None:
             close = getattr(getattr(self._wrapped, "response", None), "close", None)
+        if close is None:
+            close = getattr(self._iterator, "close", None)
         return close() if close is not None else None
 
     def close(self):
@@ -279,7 +290,10 @@ class _Stream(_Proxy):
         with self._span.active():
             enter = getattr(self._manager, "__enter__", None)
             if enter is not None:
-                self._wrapped = enter()
+                stream = enter()
+                if stream is not self._wrapped:
+                    self._iterator = None
+                self._wrapped = stream
         return self
 
     def __exit__(self, exc_type, error, traceback):
@@ -299,6 +313,7 @@ class _AsyncStream(_Proxy):
         super().__init__(stream)
         self._manager = stream
         self._span = span
+        self._iterator = None
 
     def __aiter__(self):
         return self
@@ -316,7 +331,10 @@ class _AsyncStream(_Proxy):
             close = getattr(self._wrapped, "aclose", None)
         if close is None:
             close = getattr(getattr(self._wrapped, "response", None), "aclose", None)
-        return await close() if close is not None else None
+        if close is None:
+            close = getattr(self._iterator, "aclose", None)
+        result = close() if close is not None else None
+        return await result if isawaitable(result) else result
 
     async def close(self):
         with self._span.active():
@@ -331,7 +349,10 @@ class _AsyncStream(_Proxy):
         with self._span.active():
             enter = getattr(self._manager, "__aenter__", None)
             if enter is not None:
-                self._wrapped = await enter()
+                stream = await enter()
+                if stream is not self._wrapped:
+                    self._iterator = None
+                self._wrapped = stream
         return self
 
     async def __aexit__(self, exc_type, error, traceback):
@@ -346,17 +367,19 @@ class _AsyncStream(_Proxy):
         return suppressed
 
 
-def _instrument(create, policy):
+def _instrument(
+    create, policy, span_type=_ModelSpan, sync_stream=_Stream, async_stream=_AsyncStream
+):
     diagnostics = CaptureDiagnostics()
     if iscoroutinefunction(unwrap(create)):
 
         @wraps(create)
         async def create_async(*args, **kwargs):
-            span = _ModelSpan(policy, diagnostics, kwargs)
+            span = span_type(policy, diagnostics, kwargs, args)
             with span.active():
                 result = await create(*args, **kwargs)
             if kwargs.get("stream") is True:
-                return _AsyncStream(result, span)
+                return async_stream(result, span)
             span.record(result)
             span.finish()
             return result
@@ -365,11 +388,11 @@ def _instrument(create, policy):
 
     @wraps(create)
     def create_sync(*args, **kwargs):
-        span = _ModelSpan(policy, diagnostics, kwargs)
+        span = span_type(policy, diagnostics, kwargs, args)
         with span.active():
             result = create(*args, **kwargs)
         if kwargs.get("stream") is True:
-            return _Stream(result, span)
+            return sync_stream(result, span)
         span.record(result)
         span.finish()
         return result

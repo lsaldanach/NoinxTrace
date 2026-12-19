@@ -57,3 +57,59 @@ The [example](../../../../examples/01_basic_openai.py) makes a live call only
 when run directly with `OPENAI_MODEL`, the optional OpenAI v1 client and your
 own OpenAI environment configuration. It reports metadata from an in-memory
 sink.
+
+## Anthropic and Ollama
+
+| Client | Instrumented calls | Stream fields collected | Unsupported stream fields |
+| --- | --- | --- | --- |
+| Anthropic `Anthropic` and `AsyncAnthropic` | `messages.create(...)`, `messages.create(..., stream=True)`, and `with` or `async with messages.stream(...)` | Model and usage from `message_start`, cumulative usage updates from `message_delta`, text blocks and text deltas, client `tool_use` block names and count | Tool IDs and incremental JSON arguments, server tool calls and results, thinking, signatures, citations, stop reasons, cache usage breakdowns and unknown events |
+| Ollama `Client` and `AsyncClient` | `chat(...)` and `chat(..., stream=True)` yielding dicts or response objects | Model, `message.content` text, `message.tool_calls` names and count, and reported `prompt_eval_count` and `eval_count` | Tool arguments and IDs, thinking, images, timing and load metrics, completion reasons and unknown fields |
+
+Both adapters use duck typing. The compatibility matrix describes interfaces
+replayed by offline doubles. Additional endpoints, raw response helpers and
+client views created by the provider are outside the instrumented surface.
+
+```python
+from noinxtrace.wrappers.anthropic import wrap_anthropic
+from noinxtrace.wrappers.ollama import wrap_ollama
+
+anthropic = wrap_anthropic(configured_anthropic_client)
+ollama = wrap_ollama(configured_ollama_client)
+```
+
+The wrappers preserve request arguments, response objects and yielded
+event or chunk objects. Wrapping the same instrumented view keeps its
+original policy. Both report `input_tokens` and `output_tokens` from valid
+provider counts. Missing and invalid counts stay absent. Anthropic reports
+the latest valid cumulative count for each field. Its cache counters stay
+separate from the reported `input_tokens` value. Ollama typically reports
+usage in its final chunk.
+
+To capture response tool metadata, allowlist `tool_call_count`, `tool_names`,
+or both in `CapturePolicy(attribute_keys=(...))`. The selected fields appear
+under `attributes` when available. Names are unique, ordered by first
+appearance and filtered by a label pattern and the credential sanitizer.
+Counts cover up to 64 observed calls. Anthropic associates calls with the
+first 64 content block indices. Ollama combines repeated stream entries with
+the same `function.index` and counts unindexed entries as separate occurrences.
+Tool arguments stay outside capture under every policy.
+
+Use `CapturePolicy(capture_input=True, capture_output=True)` to opt in to
+message text. Capture supports reusable message lists and tuples, plain text
+and typed text parts. Multipart or streamed text is checked for credential
+patterns after assembly. Request options, top-level Anthropic `system` blocks,
+binary content, client configuration and headers stay outside capture.
+
+Full consumption finishes the span successfully. Closing a partial stream
+or cancelling the task finishes it once as `cancelled`. Partial spans can
+include usage and tool metadata already reported. Output text requires
+successful completion. Provider exceptions propagate unchanged and telemetry
+records only the exception class. A stream left open without consumption or
+cleanup has no completed span.
+
+For Anthropic `messages.stream(...)`, iterate events or use `text_stream`,
+`get_final_message()`, `get_final_text()` or `until_done()`. When a helper
+drains the underlying stream, telemetry uses the final message or the client's
+final message snapshot, if exposed. Exit the context to close an unfinished
+Anthropic stream. For Ollama generators, call `close()` or `await aclose()`
+when stopping before exhaustion.

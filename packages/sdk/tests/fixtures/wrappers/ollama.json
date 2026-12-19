@@ -1,0 +1,26 @@
+{
+  "response": {
+    "model": "fixture-local:1",
+    "message": {
+      "role": "assistant",
+      "content": "Forecast ready",
+      "thinking": "fixture-ollama-thinking",
+      "tool_calls": [
+        {"function": {"name": "forecast", "arguments": {"password": "fixture-ollama-argument"}}},
+        {"function": {"name": "forecast", "arguments": {"location": "fixture-town"}}}
+      ]
+    },
+    "prompt_eval_count": 0,
+    "eval_count": 8,
+    "total_duration": 9999,
+    "headers": {"Authorization": "fixture-ollama-header"}
+  },
+  "stream": [
+    {"model": "fixture-local:1", "message": {"role": "assistant", "content": "Fore"}},
+    {"message": {"role": "assistant", "content": "cast ready", "thinking": "fixture-ollama-thinking"}},
+    {"message": {"tool_calls": [{"function": {"index": 0, "name": "forecast", "arguments": {}}}]}},
+    {"message": {"tool_calls": [{"function": {"index": 0, "arguments": {"password": "fixture-ollama-argument"}}}, {"function": {"index": 1, "name": "forecast"}}]}},
+    {"future": {"eval_count": 99, "content": "fixture-ollama-unknown"}},
+    {"done": true, "prompt_eval_count": 3, "eval_count": 8, "total_duration": 9999}
+  ]
+}
