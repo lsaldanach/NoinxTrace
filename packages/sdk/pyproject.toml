@@ -11,6 +11,15 @@ requires-python = ">=3.10"
 license = "Apache-2.0"
 dependencies = []
 
+[project.optional-dependencies]
+langchain = [
+    "langchain-core>=0.3",
+    "langgraph>=0.2",
+]
+litellm = [
+    "litellm>=1.50",
+]
+
 [dependency-groups]
 dev = ["pytest>=9.2,<10", "ruff>=0.15,<0.17"]
 
