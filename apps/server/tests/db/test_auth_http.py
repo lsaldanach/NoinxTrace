@@ -878,7 +878,7 @@ def test_logs_and_error_bodies_never_carry_credentials(make_client, world, caplo
     secret = issued["key"].rsplit("_", 1)[1]
     sdk = make_client()
     probe(sdk, issued["key"])
-    probe(sdk, issued["key"][:-1] + "0")
+    probe(sdk, issued["key"][:-1] + ("1" if issued["key"].endswith("0") else "0"))
     other.delete("/v1/session", headers=write_headers(csrf))
     markers = (PASSWORD, WRONG, token, csrf, secret, issued["key"], name, target)
     for marker in markers:
