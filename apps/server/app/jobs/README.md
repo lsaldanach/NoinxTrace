@@ -1,0 +1,80 @@
+# Durable jobs
+
+NT-21 provides a PostgreSQL service for replay and evaluation. The replay and
+evaluation callers supply authorized intent, immutable source and grant IDs,
+canonical request digests, and spend ceilings. Keep confirmation, result
+storage, provider transport and worker scheduling at those integration
+boundaries.
+
+## Submission and claims
+
+- The schema owner provisions one `project_job_budgets` row per project with a
+  currency and cumulative spending ceiling in integer minor units. A zero
+  ceiling supports local jobs. The project budget row serializes submissions
+  and settlements. Job creation and reservation commit together.
+- `enqueue(intent, key)` binds the key to the project, actor, operation and
+  canonical request digest. Build the digest on the server from validated
+  intent, including the exact source and material operation inputs. Use bounded
+  opaque keys and avoid credentials. An identical request returns its original
+  handle, including after settlement. Map `IdempotencyConflict` to HTTP 409.
+- Implement the mandatory `authorize(db, intent)` callback as a short
+  database-only check of current policy, grant, exact project and source,
+  approval and revocation. It receives an opaque grant ID and reads the live
+  grant. Resolve session identity and operation permissions at the feature
+  boundary. The service checks active operator or admin membership on
+  submission and claim, and checks it again in the statement that records
+  dispatch intent. That statement observes revocations committed before its
+  PostgreSQL snapshot. A send already authorized by the committed dispatch
+  marker can still finish after revocation. Features that need to order grants
+  against dispatch must serialize grant revocation with the marker commit
+  through the callback's database transaction.
+- `claim(project_id)` uses `FOR UPDATE SKIP LOCKED` and returns a lease and
+  the stored intent. Poll again after an empty result. Each poll examines up to
+  one expired dispatch and claims up to one runnable job. Expiry before dispatch
+  allows reclaim with a new version and the existing reservation. PostgreSQL
+  supplies the clock across workers and expiry is exclusive.
+- After `begin_dispatch(lease)` returns true, make at most one external attempt
+  and disable all automatic transport and provider retries. Keep the call
+  within the lease deadline. A false return, failed commit or lost commit
+  acknowledgement grants zero send attempts. Record durable intent before
+  sending and keep database locks out of external calls. All workers must
+  follow this contract. Bound the number of worker slots at the runner.
+- `complete` settles the current version of a live lease once, converting
+  the reservation to actual usage and releasing the unused amount. A known
+  pre-dispatch failure can complete with `succeeded=False` and zero usage.
+  An offline zero-ceiling evaluation can complete directly. An optional
+  result ID references a durable, project-scoped result managed by the
+  feature caller. `get` filters by project and actor. The API caller must
+  authorize access before reading the handle or resolving its result ID.
+
+## Uncertain outcomes and recovery
+
+After dispatch intent, a timeout or lost response may be marked
+`uncertain` with `mark_uncertain`. The next recovery polls also move expired
+dispatches to this state. The reservation stays held and the job is excluded
+from execution claims. The dispatch timestamp, lease version and handle remain
+available. A paused worker, partial request or provider response loss can all
+produce an uncertain outcome.
+
+Only a trusted reconciliation caller may call `reconcile`. Establish the
+definitive result and billed amount from independent evidence. Before
+settling a confirmed no-effect outcome, establish that the old sender can no
+longer dispatch. Reconciliation is fenced by project, handle and version,
+settles at most once and leaves the job terminal. Keep the reservation when
+evidence is incomplete. A reported cost above the original ceiling requires
+operator investigation. The service rejects that settlement and preserves
+the reservation.
+
+Revision `0005_jobs` is additive. Apply it as schema owner. The worker role
+needs `SELECT, INSERT` on `jobs` and `UPDATE` on its `state`, `lease_version`,
+`lease_until`, `dispatched_at`, `actual_units` and `result_id` columns. Grant
+`SELECT, UPDATE (held_units, spent_units)` on `project_job_budgets` and use
+the server's existing read grants for principals and memberships. Keep
+budget provisioning and ceiling changes with the owner. Restrict callers
+of the service and avoid SQL logging of request fields. Each job's immutable
+ceiling and lifecycle represent its reservation.
+
+Downgrading to `0004_ingest_fingerprint` drops job handles, reservations and
+fencing history. Stop all producers and workers and reconcile possible
+dispatches before considering rollback. Preserve the history and use a
+forward migration for databases with dispatched jobs.

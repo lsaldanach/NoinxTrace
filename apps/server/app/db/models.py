@@ -224,3 +224,101 @@ class Span(Base):
             "ix_spans_project_trace_parent", "project_id", "trace_id", "parent_span_id"
         ),
     )
+
+
+class ProjectJobBudget(Base):
+    __tablename__ = "project_job_budgets"
+
+    project_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("projects.id"), primary_key=True
+    )
+    currency: Mapped[str] = mapped_column(sa.String(3))
+    limit_units: Mapped[int] = mapped_column(sa.BigInteger)
+    held_units: Mapped[int] = mapped_column(sa.BigInteger, server_default="0")
+    spent_units: Mapped[int] = mapped_column(sa.BigInteger, server_default="0")
+
+    __table_args__ = (
+        sa.UniqueConstraint("project_id", "currency"),
+        sa.CheckConstraint("currency ~ '^[A-Z]{3}$'", name="currency"),
+        sa.CheckConstraint(
+            "limit_units >= 0 AND held_units >= 0 AND spent_units >= 0 AND "
+            "spent_units::numeric + held_units <= limit_units",
+            name="ceiling",
+        ),
+    )
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(sa.ForeignKey("principals.id"))
+    operation: Mapped[str] = mapped_column(sa.String(10))
+    source_id: Mapped[UUID]
+    grant_id: Mapped[UUID]
+    idempotency_digest: Mapped[bytes] = mapped_column(sa.LargeBinary)
+    request_digest: Mapped[bytes] = mapped_column(sa.LargeBinary)
+    currency: Mapped[str] = mapped_column(sa.String(3))
+    ceiling_units: Mapped[int] = mapped_column(sa.BigInteger)
+    actual_units: Mapped[int | None] = mapped_column(sa.BigInteger)
+    state: Mapped[str] = mapped_column(sa.String(11))
+    lease_version: Mapped[int] = mapped_column(sa.BigInteger)
+    lease_until: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    dispatched_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    result_id: Mapped[UUID | None]
+    created_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "currency"],
+            ["project_job_budgets.project_id", "project_job_budgets.currency"],
+        ),
+        sa.UniqueConstraint(
+            "project_id", "actor_id", "operation", "idempotency_digest"
+        ),
+        sa.CheckConstraint("operation IN ('replay', 'evaluation')", name="operation"),
+        sa.CheckConstraint(
+            "octet_length(idempotency_digest) = 32 AND octet_length(request_digest) = 32",
+            name="digests",
+        ),
+        sa.CheckConstraint(
+            "ceiling_units >= 0 AND actual_units BETWEEN 0 AND ceiling_units",
+            name="reservation",
+        ),
+        sa.CheckConstraint(
+            "state IN ('queued', 'leased', 'dispatching', 'uncertain', "
+            "'succeeded', 'failed', 'cancelled')",
+            name="state",
+        ),
+        sa.CheckConstraint(
+            "lease_version >= 0 AND "
+            "((state IN ('leased', 'dispatching')) = (lease_until IS NOT NULL))",
+            name="lease",
+        ),
+        sa.CheckConstraint(
+            "(state NOT IN ('dispatching', 'uncertain') OR dispatched_at IS NOT NULL) AND "
+            "(state NOT IN ('queued', 'leased', 'cancelled') OR dispatched_at IS NULL)",
+            name="dispatch",
+        ),
+        sa.CheckConstraint(
+            "((state IN ('succeeded', 'failed', 'cancelled')) = (actual_units IS NOT NULL)) AND "
+            "(result_id IS NULL OR state = 'succeeded')",
+            name="settlement",
+        ),
+        sa.Index(
+            "ix_jobs_queued",
+            project_id,
+            created_at,
+            id,
+            postgresql_where=sa.text("state = 'queued'"),
+        ),
+        sa.Index(
+            "ix_jobs_active_lease",
+            project_id,
+            state,
+            lease_until,
+            id,
+            postgresql_where=sa.text("lease_until IS NOT NULL"),
+        ),
+    )
