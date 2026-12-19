@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.api import health
 from app.api.http import (
     ContractTrustedHostMiddleware,
     RequestContextMiddleware,
@@ -85,4 +86,5 @@ def create_app(
     app.include_router(projects.router)
     app.include_router(ingest_keys.router)
     app.include_router(ingest.router)
+    health.install(app)
     return app

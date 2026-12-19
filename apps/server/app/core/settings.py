@@ -356,3 +356,38 @@ def load_password_settings(
             environ, ARGON2_CONCURRENCY_ENV, defaults["concurrency"].default
         ),
     )
+
+
+METRICS_PORT_ENV = "NOINXTRACE_METRICS_PORT"
+METRICS_HOST_ENV = "NOINXTRACE_METRICS_HOST"
+_METRICS_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(network)
+    for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
+
+
+@dataclass(frozen=True, slots=True)
+class MetricsSettings:
+    port: int | None = None
+    host: str = "127.0.0.1"
+
+
+def load_metrics_settings(environ: Mapping[str, str] | None = None) -> MetricsSettings:
+    environ = os.environ if environ is None else environ
+    if METRICS_PORT_ENV not in environ:
+        return MetricsSettings()
+    port = _read_int(environ, METRICS_PORT_ENV, 0)
+    _check_range(METRICS_PORT_ENV, port, 1, 65535)
+    host = environ.get(METRICS_HOST_ENV, MetricsSettings().host)
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        raise SettingsError(f"{METRICS_HOST_ENV} requires an IP address") from None
+    if "%" in host or not (
+        address.is_loopback
+        or any(address in network for network in _METRICS_PRIVATE_NETWORKS)
+    ):
+        raise SettingsError(
+            f"{METRICS_HOST_ENV} requires a loopback or private address"
+        )
+    return MetricsSettings(port=port, host=str(address))

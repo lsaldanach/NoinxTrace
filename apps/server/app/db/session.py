@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from app.core.metrics import MetricsPool
+
 
 def database_url() -> URL:
     value = os.environ.get("NOINXTRACE_DATABASE_URL")
@@ -26,7 +28,9 @@ def database_url() -> URL:
 
 
 def create_database_engine() -> AsyncEngine:
-    return create_async_engine(database_url(), hide_parameters=True)
+    return create_async_engine(
+        database_url(), hide_parameters=True, poolclass=MetricsPool
+    )
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
