@@ -18,7 +18,7 @@ from app.api.http import (
     UnhandledErrorMiddleware,
     install_error_handlers,
 )
-from app.api.v1 import ingest, ingest_keys, projects, sessions
+from app.api.v1 import ingest, ingest_keys, otlp, projects, sessions
 from app.api.v1.deps import AppContext
 from app.core.ingest_keys import (
     IngestKeyService,
@@ -87,4 +87,6 @@ def create_app(
     app.include_router(ingest_keys.router)
     app.include_router(ingest.router)
     health.install(app)
+    if settings.otlp_enabled:
+        app.include_router(otlp.router)
     return app
