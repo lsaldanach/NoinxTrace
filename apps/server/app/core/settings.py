@@ -187,6 +187,7 @@ class AuthSettings:
     passwords: PasswordSettings = PasswordSettings()
     ingest_quota: IngestQuotaSettings = IngestQuotaSettings()
     ingest_limits: IngestLimitsSettings = IngestLimitsSettings()
+    otlp_enabled: bool = False
 
     def __post_init__(self) -> None:
         if not self.allowed_origins:
@@ -335,6 +336,7 @@ def load_auth_settings(environ: Mapping[str, str] | None = None) -> AuthSettings
                 environ, INGEST_MAX_IN_FLIGHT_ENV, limit_defaults.max_in_flight
             ),
         ),
+        otlp_enabled=_read_bool(environ, "NOINXTRACE_OTLP_ENABLED", False),
     )
 
 
