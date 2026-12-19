@@ -1221,10 +1221,11 @@ def test_sdk_flush_and_shutdown_drive_the_current_exporter():
         init()
 
 
-def test_sdk_flush_without_an_exporter_returns_none():
+def test_sdk_lifecycle_without_an_exporter_returns_diagnostics():
     init()
-    assert noinxtrace.flush(0.1) is None
-    assert noinxtrace.shutdown(0.1) is None
+    snapshot = noinxtrace.diagnostics()
+    assert noinxtrace.flush(0.1) == snapshot
+    assert noinxtrace.shutdown(0.1) == snapshot
 
 
 def test_invalid_timeouts_are_rejected():

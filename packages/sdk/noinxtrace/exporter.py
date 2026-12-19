@@ -29,6 +29,13 @@ from typing import Protocol
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from .diagnostics import (
+    _TERMINAL_REASONS,
+    ExporterDiagnostics,
+    _http_failure,
+    _warn_loss,
+)
+
 SCHEMA_VERSION = 1
 DEFAULT_INGEST_PATH = "/v1/ingest"
 
@@ -355,53 +362,6 @@ class ExporterConfig:
             raise ValueError("invalid exporter config: flush_at_exit")
 
 
-@dataclass(frozen=True)
-class ExporterDiagnostics:
-    """Aggregate counts. Carries no span content, endpoint or credentials.
-
-    ``received_spans`` equals ``pending_spans + acked_spans + dropped_spans``.
-    """
-
-    received_spans: int = 0
-    pending_spans: int = 0
-    pending_bytes: int = 0
-    acked_spans: int = 0
-    duplicate_spans: int = 0
-    acked_batches: int = 0
-    retries: int = 0
-    dropped_queue_full: int = 0
-    dropped_oversized: int = 0
-    dropped_invalid: int = 0
-    dropped_closed: int = 0
-    dropped_suspended: int = 0
-    dropped_rejected: int = 0
-    dropped_protocol: int = 0
-    dropped_retry_exhausted: int = 0
-    dropped_shutdown: int = 0
-    dropped_fork: int = 0
-    dropped_internal: int = 0
-    internal_errors: int = 0
-    suspended: bool = False
-    closed: bool = False
-    last_error: str | None = None
-
-    @property
-    def dropped_spans(self) -> int:
-        return (
-            self.dropped_queue_full
-            + self.dropped_oversized
-            + self.dropped_invalid
-            + self.dropped_closed
-            + self.dropped_suspended
-            + self.dropped_rejected
-            + self.dropped_protocol
-            + self.dropped_retry_exhausted
-            + self.dropped_shutdown
-            + self.dropped_fork
-            + self.dropped_internal
-        )
-
-
 _COUNTERS = (
     "received_spans",
     "acked_spans",
@@ -409,6 +369,8 @@ _COUNTERS = (
     "acked_batches",
     "retries",
     "dropped_queue_full",
+    "dropped_queue_items",
+    "dropped_queue_bytes",
     "dropped_oversized",
     "dropped_invalid",
     "dropped_closed",
@@ -420,6 +382,7 @@ _COUNTERS = (
     "dropped_fork",
     "dropped_internal",
     "internal_errors",
+    *(f"failed_{reason}" for reason in _TERMINAL_REASONS),
 )
 
 _live: "weakref.WeakSet[BatchExporter]" = weakref.WeakSet()
@@ -453,8 +416,10 @@ def _parse_ack(body: bytes, batch_id: str, count: int) -> tuple[int, int] | None
 
 
 def _error_code(error: BaseException) -> str:
-    if isinstance(error, TransportError) and error.kind in _TRANSPORT_ERRORS:
-        return error.kind
+    if isinstance(error, TransportError):
+        kind = error.kind
+        if type(kind) is str and kind in _TRANSPORT_ERRORS:
+            return kind
     if isinstance(error, TimeoutError):
         return "timeout"
     return "transport"
@@ -534,17 +499,23 @@ class BatchExporter:
         if size > self._config.max_span_bytes:
             return self._drop("dropped_oversized")
         with self._cv:
+            items_full = (
+                len(self._queue) + self._in_flight >= self._config.max_queue_spans
+            )
+            bytes_full = (
+                self._queued_bytes + self._in_flight_bytes + size
+                > self._config.max_queue_bytes
+            )
             self._counters["received_spans"] += 1
             if self._closed:
                 self._counters["dropped_closed"] += 1
             elif self._suspended:
                 self._counters["dropped_suspended"] += 1
-            elif (
-                len(self._queue) + self._in_flight >= self._config.max_queue_spans
-                or self._queued_bytes + self._in_flight_bytes + size
-                > self._config.max_queue_bytes
-            ):
+            elif items_full or bytes_full:
                 self._counters["dropped_queue_full"] += 1
+                self._counters["dropped_queue_items"] += int(items_full)
+                self._counters["dropped_queue_bytes"] += int(bytes_full)
+                _warn_loss("queue_full", 1)
             elif not self._ensure_thread_locked():
                 self._counters["dropped_closed"] += 1
             else:
@@ -667,6 +638,9 @@ class BatchExporter:
                 with self._cv:
                     self._counters["internal_errors"] += 1
                     self._counters["dropped_internal"] += self._in_flight
+                    self._counters["failed_internal"] += self._in_flight
+                    if self._in_flight:
+                        _warn_loss("internal", self._in_flight)
                     self._seq_done += self._in_flight
                     self._in_flight = 0
                     self._in_flight_bytes = 0
@@ -716,12 +690,16 @@ class BatchExporter:
         self._in_flight_bytes = total
         return items
 
-    def _finish(self, count: int, counter: str) -> None:
+    def _finish(
+        self, count: int, counter: str, reason: str, request_id: str = "-"
+    ) -> None:
         with self._cv:
             self._counters[counter] += count
+            self._counters[f"failed_{reason}"] += count
             self._in_flight = 0
             self._in_flight_bytes = 0
             self._seq_done += count
+            _warn_loss(reason, count, request_id)
             self._cv.notify_all()
 
     def _deliver(self, items: list[bytes]) -> None:
@@ -737,39 +715,46 @@ class BatchExporter:
         )
         deadline = self._clock() + config.delivery_deadline
         attempt = 0
+        reason, request_id = "timeout", "-"
         while True:
             attempt += 1
             if self._stopping:
-                return self._finish(count, "dropped_shutdown")
+                return self._finish(count, "dropped_shutdown", "shutdown")
             remaining = deadline - self._clock()
             if remaining <= 0:
-                return self._finish(count, "dropped_retry_exhausted")
-            verdict, retry_after = self._attempt(
+                return self._finish(
+                    count, "dropped_retry_exhausted", reason, request_id
+                )
+            verdict, reason, request_id, retry_after = self._attempt(
                 body, batch_id, count, min(config.request_timeout, remaining)
             )
             if verdict == "acked":
                 return
             if verdict == "rejected":
-                return self._finish(count, "dropped_rejected")
+                return self._finish(count, "dropped_rejected", reason, request_id)
             if verdict == "protocol":
-                return self._finish(count, "dropped_protocol")
+                return self._finish(count, "dropped_protocol", reason, request_id)
             if verdict == "suspend":
                 with self._cv:
                     self._suspended = True
                     self._abandon_queue_locked("dropped_suspended")
-                return self._finish(count, "dropped_rejected")
+                return self._finish(count, "dropped_rejected", reason, request_id)
             if attempt >= config.max_attempts:
-                return self._finish(count, "dropped_retry_exhausted")
+                return self._finish(
+                    count, "dropped_retry_exhausted", reason, request_id
+                )
             ceiling = min(config.backoff_cap, config.backoff_base * 2 ** (attempt - 1))
             delay = min(max(self._jitter(), 0.0), 1.0) * ceiling
             if retry_after is not None:
                 delay = max(delay, min(retry_after, config.max_retry_after))
             if self._clock() + delay >= deadline:
-                return self._finish(count, "dropped_retry_exhausted")
+                return self._finish(
+                    count, "dropped_retry_exhausted", reason, request_id
+                )
             with self._cv:
                 self._counters["retries"] += 1
             if not self._pause(delay):
-                return self._finish(count, "dropped_shutdown")
+                return self._finish(count, "dropped_shutdown", "shutdown")
 
     def _pause(self, delay: float) -> bool:
         if self._sleep is not None:
@@ -785,7 +770,7 @@ class BatchExporter:
 
     def _attempt(
         self, body: bytes, batch_id: str, count: int, timeout: float
-    ) -> tuple[str, float | None]:
+    ) -> tuple[str, str, str, float | None]:
         try:
             response = self._transport.send(body, timeout)
             status = response.status
@@ -796,12 +781,12 @@ class BatchExporter:
         except Exception as error:  # noqa: BLE001
             code = _error_code(error)
             self._note(code)
-            return "retry", None
+            return "retry", code, "-", None
         if status == 200:
             ack = _parse_ack(payload, batch_id, count)
             if ack is None:
                 self._note("protocol")
-                return "protocol", None
+                return "protocol", "protocol", "-", None
             with self._cv:
                 self._counters["acked_spans"] += count
                 self._counters["duplicate_spans"] += ack[1]
@@ -810,10 +795,11 @@ class BatchExporter:
                 self._in_flight_bytes = 0
                 self._seq_done += count
                 self._cv.notify_all()
-            return "acked", None
+            return "acked", "", "-", None
+        reason, request_id = _http_failure(status, payload, _MAX_ACK_BYTES)
         if status in (401, 403):
             self._note("unauthenticated")
-            return "suspend", None
+            return "suspend", reason, request_id, None
         if status == 429 or 500 <= status <= 599:
             self._note("rate_limited" if status == 429 else "server_error")
             seconds = None
@@ -821,15 +807,15 @@ class BatchExporter:
                 retry_after.strip()
             ):
                 seconds = float(retry_after.strip())
-            return "retry", seconds
+            return "retry", reason, request_id, seconds
         if 300 <= status <= 399:
             self._note("redirect")
-            return "protocol", None
+            return "protocol", "protocol", "-", None
         if 400 <= status <= 499:
             self._note("rejected")
-            return "rejected", None
+            return "rejected", reason, request_id, None
         self._note("protocol")
-        return "protocol", None
+        return "protocol", "protocol", "-", None
 
 
 def _after_fork_in_child() -> None:

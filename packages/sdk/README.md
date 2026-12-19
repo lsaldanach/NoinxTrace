@@ -55,8 +55,36 @@ later without changing the exporter. Pass `ssl_context=` to `HttpTransport`
 to trust a private certificate authority. Plain HTTP is accepted only for
 `localhost`, `127.0.0.1` and `::1`, unless `allow_insecure=True` is set (that
 emits a `RuntimeWarning`). See the
-[instrumentation guide](noinxtrace/README.md#export-spans) for limits,
-retries, lifecycle and diagnostics.
+[instrumentation guide](noinxtrace/README.md#export-spans) for exporter limits
+and retry behavior.
+
+## Diagnostics
+
+`noinxtrace.diagnostics()` reads an immutable `ExporterDiagnostics` snapshot
+without draining the queue. `flush(timeout)` and `shutdown(timeout)` now
+return that same type even with the default sink, where they previously
+returned `None`. Sinks without an SDK exporter report zero delivery counters.
+
+- Delivery counts belong to the current exporter. `dropped_queue_items` and
+  `dropped_queue_bytes` count spans rejected by each limit. One span can hit
+  both limits and still counts only once in `dropped_queue_full`.
+- `dropped_sanitizer` counts spans whose captured content was discarded on a
+  sanitizer failure. Their safe metadata can still be exported.
+  `dropped_no_scope` counts events attempted without a current scope. These
+  two counters are process-local and persist across calls to `init()`.
+- `retries` counts scheduled retry attempts. The `failed_*` counters classify
+  spans lost after a terminal delivery decision, such as `failed_rate_limited`
+  or `failed_protocol`. They break down existing exporter drop totals.
+  `suspended` indicates export was stopped by a 401 or 403. To resume, shut
+  down that exporter and initialize a new one with valid credentials.
+
+To opt in to warnings, configure a handler for the `noinxtrace` logger and
+call `configure_warnings()` from `noinxtrace.diagnostics`. Warnings are
+best-effort and emitted on a separate worker at most once per reason every 60
+seconds per process. Each record contains a reason, the affected count and
+the opaque request ID when a matching contract error supplied one. Warning
+suppression has no effect on counters. Call `configure_warnings(False)` to
+disable them. In a forked child, enable warnings again if needed.
 
 ## Context and unsupported boundaries
 

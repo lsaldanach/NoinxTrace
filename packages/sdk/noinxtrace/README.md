@@ -119,8 +119,8 @@ in `repr`, exceptions, logs or diagnostics, and the transport refuses pickling.
 Load the key from the environment or a secret store, not from source.
 
 `noinxtrace.flush(timeout)` and `noinxtrace.shutdown(timeout)` act on the
-current sink and return `ExporterDiagnostics`, or `None` for a sink without
-them. They wait at most `timeout` seconds and never run on an observed call.
+current sink and always return an `ExporterDiagnostics` snapshot, even for a
+sink without them. They wait at most `timeout` seconds and never run on an observed call.
 `shutdown` closes the exporter, drains, and counts what remains as dropped.
 An `atexit` hook calls `shutdown` with `ExporterConfig.shutdown_timeout`
 unless `flush_at_exit` is false. A forked child gets fresh locks, no queue and

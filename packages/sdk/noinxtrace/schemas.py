@@ -12,6 +12,7 @@ from .capture import (
     _Sanitizer,
     _text_size,
 )
+from .diagnostics import _record_capture_loss
 
 _UNSET = object()
 _DEFAULT_POLICY = CapturePolicy()
@@ -220,6 +221,7 @@ def _add_capture(
             capture["events"] = captured_events
     except Exception:  # noqa: BLE001 - discard content on every sanitizer failure
         diagnostics._record_drop()
+        _record_capture_loss("sanitizer")
         for key in envelopes:
             span[key] = {"state": "omitted"}
     else:
