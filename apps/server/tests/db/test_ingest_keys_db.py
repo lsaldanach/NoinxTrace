@@ -78,6 +78,31 @@ async def run(env, call, *args, **kwargs):
         return result
 
 
+@asynccontextmanager
+async def blocked_by(holder, waiter, operation):
+    holder_pid = await holder.scalar(sa.text("SELECT pg_backend_pid()"))
+    waiter_pid = await waiter.scalar(sa.text("SELECT pg_backend_pid()"))
+    task = asyncio.create_task(operation())
+
+    async def wait_for_lock_wait():
+        while not task.done():
+            blockers = await holder.scalar(
+                sa.text("SELECT pg_blocking_pids(:pid)"), {"pid": waiter_pid}
+            )
+            if holder_pid in blockers:
+                return
+            await asyncio.sleep(0.01)
+        pytest.fail("Expected the operation to wait for the row lock")
+
+    try:
+        await asyncio.wait_for(wait_for_lock_wait(), timeout=5)
+        yield task
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def new_project(env):
     project_id = uuid4()
     async with env.factory() as session:
@@ -278,6 +303,28 @@ def test_revocation_applies_to_the_next_request(migrated_database):
             again = await run(env, env.service.revoke, project, issued.info.public_id)
             assert again.revoked_at == info.revoked_at
             assert [event.action for event in env.events] == ["issued", "revoked"]
+
+    asyncio.run(exercise())
+
+
+def test_verify_rejects_revocation_committed_while_waiting_for_lock(migrated_database):
+    async def exercise():
+        async with environment() as env:
+            project = await new_project(env)
+            issued = await run(env, env.service.create, project)
+
+            async with env.factory() as revoker, env.factory() as verifier:
+                await env.service.revoke(revoker, project, issued.info.public_id)
+                async with blocked_by(
+                    revoker, verifier, lambda: env.service.verify(verifier, issued.key)
+                ) as verification:
+                    await revoker.commit()
+                    with pytest.raises(InvalidIngestKey):
+                        await asyncio.wait_for(verification, timeout=5)
+
+            (info,) = await run(env, env.service.list_keys, project)
+            assert info.revoked_at == env.clock.now
+            assert info.last_used_at is None
 
     asyncio.run(exercise())
 
@@ -514,6 +561,51 @@ def test_rotation_options_and_refusals(migrated_database):
             env.clock.advance(hours=2)
             with pytest.raises(IngestKeyStateError):
                 await run(env, env.service.rotate, project, expired.info.public_id)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    ("expiring_key", "error"),
+    [("predecessor", IngestKeyStateError), ("successor", ValueError)],
+)
+def test_rotate_rejects_expiry_during_lock_wait(migrated_database, expiring_key, error):
+    async def exercise():
+        async with environment() as env:
+            project = await new_project(env)
+            expires_at = env.clock.now + timedelta(seconds=1)
+            issued = await run(
+                env,
+                env.service.create,
+                project,
+                expires_at=expires_at if expiring_key == "predecessor" else None,
+            )
+            public_id = issued.info.public_id
+
+            async with env.factory() as holder, env.factory() as rotator:
+                await holder.scalar(
+                    sa.select(IngestKey.public_id)
+                    .where(IngestKey.public_id == public_id)
+                    .with_for_update()
+                )
+                async with blocked_by(
+                    holder,
+                    rotator,
+                    lambda: env.service.rotate(
+                        rotator,
+                        project,
+                        public_id,
+                        expires_at=expires_at if expiring_key == "successor" else None,
+                    ),
+                ) as rotation:
+                    env.clock.advance(seconds=1)
+                    await holder.commit()
+                    with pytest.raises(error):
+                        await asyncio.wait_for(rotation, timeout=5)
+                    await rotator.commit()
+
+            assert await run(env, env.service.list_keys, project) == [issued.info]
+            assert [event.action for event in env.events] == ["issued"]
 
     asyncio.run(exercise())
 

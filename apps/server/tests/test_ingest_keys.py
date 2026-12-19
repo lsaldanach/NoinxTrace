@@ -15,6 +15,7 @@ from app.core.ingest_keys import (
     KEY_LENGTH,
     IngestKeyInfo,
     IngestKeyService,
+    IngestKeyStateError,
     InvalidIngestKey,
     IssuedIngestKey,
     ParsedKey,
@@ -306,6 +307,73 @@ def test_last_used_interval_rejects_values_below_one_minute(interval):
 
 def test_last_used_interval_accepts_one_minute():
     IngestKeyService(Peppers(1, {1: PEPPER}), last_used_interval=timedelta(minutes=1))
+
+
+@pytest.mark.parametrize(
+    ("expiring_key", "error", "message"),
+    [
+        ("predecessor", IngestKeyStateError, "Ingest key is not active"),
+        ("successor", ValueError, "expires_at must be in the future"),
+    ],
+)
+def test_rotate_checks_expiry_after_the_locked_load(expiring_key, error, message):
+    now = datetime(2030, 1, 1, tzinfo=timezone(timedelta(hours=1)))
+    expires_at = now + timedelta(seconds=1)
+    service = IngestKeyService(Peppers(1, {1: PEPPER}), clock=lambda: now)
+    row = IngestKey(
+        public_id="a" * 32,
+        project_id=uuid4(),
+        expires_at=expires_at if expiring_key == "predecessor" else None,
+    )
+    session = AsyncMock()
+
+    async def locked_load(statement):
+        nonlocal now
+        assert str(statement).endswith("FOR UPDATE")
+        now = expires_at
+        return row
+
+    session.scalar.side_effect = locked_load
+    with pytest.raises(error, match=message):
+        asyncio.run(
+            service.rotate(
+                session,
+                row.project_id,
+                row.public_id,
+                expires_at=expires_at if expiring_key == "successor" else None,
+            )
+        )
+
+    session.scalar.assert_awaited_once()
+    session.execute.assert_not_called()
+
+
+def test_revoke_timestamps_the_change_after_the_locked_load():
+    now = datetime(2030, 1, 1, tzinfo=timezone(timedelta(0)))
+    after_lock = now + timedelta(seconds=1)
+    events = []
+    service = IngestKeyService(
+        Peppers(1, {1: PEPPER}), clock=lambda: now, audit=events.append
+    )
+    row = IngestKey(public_id="a" * 32, project_id=uuid4())
+    session = AsyncMock()
+
+    async def load(statement):
+        nonlocal now
+        if str(statement).endswith("FOR UPDATE"):
+            now = after_lock
+        return row
+
+    async def update(statement):
+        row.revoked_at = statement.compile().params["revoked_at"]
+
+    session.scalar.side_effect = load
+    session.execute.side_effect = update
+    result = asyncio.run(service.revoke(session, row.project_id, row.public_id))
+
+    assert result.revoked_at == after_lock
+    (event,) = events
+    assert event.at == after_lock
 
 
 @pytest.mark.parametrize("change", ["revoked", "expired"])

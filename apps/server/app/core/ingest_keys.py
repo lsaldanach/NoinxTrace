@@ -434,9 +434,9 @@ class IngestKeyService:
         ``expires_at`` to set one.
         """
         overlap = self._rotation_overlap if overlap is None else check_overlap(overlap)
+        row = await self._load(session, public_id, project_id=project_id, lock=True)
         now = self._now()
         expires_at = self._check_expiry(expires_at, now)
-        row = await self._load(session, public_id, project_id=project_id, lock=True)
         if row is None:
             raise IngestKeyNotFound
         if row.revoked_at is not None or (
@@ -463,11 +463,11 @@ class IngestKeyService:
         self, session: AsyncSession, project_id: UUID, public_id: str
     ) -> IngestKeyInfo:
         """Revoke a key. Repeating the call keeps the first revocation time."""
-        now = self._now()
         row = await self._load(session, public_id, project_id=project_id, lock=True)
         if row is None:
             raise IngestKeyNotFound
         if row.revoked_at is None:
+            now = self._now()
             await session.execute(
                 sa.update(IngestKey)
                 .where(IngestKey.public_id == public_id)
