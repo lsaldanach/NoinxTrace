@@ -21,6 +21,8 @@ LOGIN_MAX_FAILURES_ENV = "NOINXTRACE_LOGIN_MAX_FAILURES"
 LOGIN_MAX_FAILURES_ADDRESS_ENV = "NOINXTRACE_LOGIN_MAX_FAILURES_PER_ADDRESS"
 LOGIN_WINDOW_ENV = "NOINXTRACE_LOGIN_WINDOW_SECONDS"
 LOGIN_LOCKOUT_ENV = "NOINXTRACE_LOGIN_LOCKOUT_SECONDS"
+INGEST_BURST_ENV = "NOINXTRACE_INGEST_BURST"
+INGEST_PER_MINUTE_ENV = "NOINXTRACE_INGEST_REQUESTS_PER_MINUTE"
 ARGON2_MEMORY_ENV = "NOINXTRACE_ARGON2_MEMORY_KIB"
 ARGON2_TIME_ENV = "NOINXTRACE_ARGON2_TIME_COST"
 ARGON2_PARALLELISM_ENV = "NOINXTRACE_ARGON2_PARALLELISM"
@@ -143,6 +145,16 @@ class PasswordSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class IngestQuotaSettings:
+    burst: int = 20
+    per_minute: int = 60
+
+    def __post_init__(self) -> None:
+        _check_range(INGEST_BURST_ENV, self.burst, 1, 1000)
+        _check_range(INGEST_PER_MINUTE_ENV, self.per_minute, 1, 60_000)
+
+
+@dataclass(frozen=True, slots=True)
 class AuthSettings:
     allowed_origins: frozenset[str]
     allowed_hosts: frozenset[str] = frozenset()
@@ -155,6 +167,7 @@ class AuthSettings:
     login_window_seconds: int = 900
     login_lockout_seconds: int = 900
     passwords: PasswordSettings = PasswordSettings()
+    ingest_quota: IngestQuotaSettings = IngestQuotaSettings()
 
     def __post_init__(self) -> None:
         if not self.allowed_origins:
@@ -253,6 +266,7 @@ def load_auth_settings(environ: Mapping[str, str] | None = None) -> AuthSettings
             raise SettingsError(f"{ALLOWED_HOSTS_ENV} holds an invalid host")
         hosts.add(host)
     defaults = AuthSettings.__dataclass_fields__
+    quota_defaults = IngestQuotaSettings()
     return AuthSettings(
         allowed_origins=frozenset(origins),
         allowed_hosts=frozenset(hosts),
@@ -281,6 +295,12 @@ def load_auth_settings(environ: Mapping[str, str] | None = None) -> AuthSettings
             environ, LOGIN_LOCKOUT_ENV, defaults["login_lockout_seconds"].default
         ),
         passwords=load_password_settings(environ),
+        ingest_quota=IngestQuotaSettings(
+            burst=_read_int(environ, INGEST_BURST_ENV, quota_defaults.burst),
+            per_minute=_read_int(
+                environ, INGEST_PER_MINUTE_ENV, quota_defaults.per_minute
+            ),
+        ),
     )
 
 
