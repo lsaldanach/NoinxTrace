@@ -10,6 +10,7 @@ from .context import (
     shutdown,
     submit_with_context,
 )
+from .diagnostics import diagnostics
 
 # NT-10 bounded background exporter.
 from .exporter import BatchExporter, ExporterConfig, HttpTransport
@@ -19,6 +20,7 @@ __all__ = [
     "ExporterConfig",
     "HttpTransport",
     "bind_context",
+    "diagnostics",
     "flush",
     "init",
     "log_event",

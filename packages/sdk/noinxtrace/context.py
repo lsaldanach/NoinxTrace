@@ -15,7 +15,12 @@ from typing import ParamSpec, TypeVar, cast
 from unicodedata import category
 from uuid import uuid4
 
-from .exporter import ExporterDiagnostics
+from .diagnostics import (
+    ExporterDiagnostics,
+    _record_capture_loss,
+    _with_capture_counts,
+)
+from .exporter import BatchExporter
 from .sink import InMemorySink, Sink
 
 CAPTURE_POLICY_VERSION = 1
@@ -51,26 +56,33 @@ def init(sink: Sink | None = None) -> Sink:
     return selected
 
 
-def flush(timeout: float = 5.0) -> ExporterDiagnostics | None:
-    """Ask the current sink to deliver pending spans within ``timeout`` seconds.
-
-    Returns delivery diagnostics, or ``None`` if the sink has no ``flush``.
-    """
+def _current_sink() -> Sink:
     with _state_lock:
-        sink = _sink
-    method = getattr(sink, "flush", None)
-    return None if method is None else method(timeout)
+        return _sink
 
 
-def shutdown(timeout: float = 5.0) -> ExporterDiagnostics | None:
-    """Stop the current sink after a bounded drain and return its diagnostics.
+def _delivery_diagnostics(sink: Sink) -> ExporterDiagnostics:
+    if issubclass(type(sink), BatchExporter):
+        return BatchExporter.diagnostics(cast(BatchExporter, sink))
+    return ExporterDiagnostics()
 
-    Returns ``None`` if the sink has no ``shutdown``.
-    """
-    with _state_lock:
-        sink = _sink
-    method = getattr(sink, "shutdown", None)
-    return None if method is None else method(timeout)
+
+def _run_lifecycle(name: str, timeout: float) -> ExporterDiagnostics:
+    sink = _current_sink()
+    method = getattr(sink, name, None)
+    if method is not None:
+        method(timeout)
+    return _with_capture_counts(_delivery_diagnostics(sink))
+
+
+def flush(timeout: float = 5.0) -> ExporterDiagnostics:
+    """Ask the current sink to deliver pending spans and return diagnostics."""
+    return _run_lifecycle("flush", timeout)
+
+
+def shutdown(timeout: float = 5.0) -> ExporterDiagnostics:
+    """Stop the current sink after a bounded drain and return diagnostics."""
+    return _run_lifecycle("shutdown", timeout)
 
 
 def _increment(counter: str) -> None:
@@ -208,7 +220,10 @@ def observe(
 def log_event(name: str) -> None:
     """Add a named event to the current span if it has room."""
     scope = _current_scope.get()
-    if scope is None or not scope.add_event(name):
+    if scope is None:
+        _increment("dropped_events")
+        _record_capture_loss("no_scope")
+    elif not scope.add_event(name):
         _increment("dropped_events")
 
 
