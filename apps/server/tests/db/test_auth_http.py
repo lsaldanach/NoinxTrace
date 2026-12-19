@@ -877,12 +877,29 @@ def test_logs_and_error_bodies_never_carry_credentials(make_client, world, caplo
     issued = create_key(other, csrf, world.project_a)
     secret = issued["key"].rsplit("_", 1)[1]
     sdk = make_client()
-    probe(sdk, issued["key"])
-    probe(sdk, issued["key"][:-1] + "0")
+    valid_probe = probe(sdk, issued["key"])
+    wrong_key = issued["key"][:-1] + ("1" if issued["key"].endswith("0") else "0")
+    wrong_secret = wrong_key.rsplit("_", 1)[1]
+    invalid_probe = probe(sdk, wrong_key)
     other.delete("/v1/session", headers=write_headers(csrf))
-    markers = (PASSWORD, WRONG, token, csrf, secret, issued["key"], name, target)
+    assert valid_probe.status_code == 200
+    assert invalid_probe.status_code == 401
+    markers = (
+        PASSWORD,
+        WRONG,
+        token,
+        csrf,
+        secret,
+        issued["key"],
+        wrong_secret,
+        wrong_key,
+        name,
+        target,
+    )
     for marker in markers:
         assert marker not in caplog.text
+        assert marker not in valid_probe.text
+        assert marker not in invalid_probe.text
     for response in responses:
         for marker in (PASSWORD, WRONG, target):
             assert marker not in response.text

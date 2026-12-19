@@ -1,8 +1,12 @@
 """Ingest key format, digest and pepper tests that need no database."""
 
+import asyncio
+import logging
 import pickle
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 
@@ -10,6 +14,9 @@ from app.core import ingest_keys
 from app.core.ingest_keys import (
     KEY_LENGTH,
     IngestKeyInfo,
+    IngestKeyService,
+    IngestKeyStateError,
+    InvalidIngestKey,
     IssuedIngestKey,
     ParsedKey,
     PepperConfigError,
@@ -22,6 +29,7 @@ from app.core.ingest_keys import (
     parse_key,
     validate_pepper,
 )
+from app.db.models import IngestKey
 
 # Synthetic values for tests only.
 PEPPER = "k7Qz3vLm9XtR2bWn5HcY8dFg1JsP4aEu6oVi0TyZ"
@@ -100,7 +108,7 @@ def test_secrets_stay_out_of_repr_str_and_pickle():
     )
     issued = IssuedIngestKey(info=info, key=key)
     peppers = Peppers(1, {1: PEPPER})
-    for value in (parts, issued, peppers, ingest_keys.IngestKeyService(peppers)):
+    for value in (parts, issued, peppers, IngestKeyService(peppers)):
         for text in (repr(value), str(value), f"{value}", f"{value!r}"):
             assert parts.secret not in text
             assert key not in text
@@ -159,13 +167,35 @@ def test_pepper_from_environment_and_default_version():
     assert peppers.digest(2, "a" * 32, "b" * 64) is None
 
 
-def test_pepper_from_file_drops_trailing_newline(tmp_path):
+def test_pepper_from_file_uses_the_exact_value(tmp_path):
     path = tmp_path / "pepper"
-    path.write_bytes(PEPPER.encode() + b"\r\n")
+    path.write_bytes(PEPPER.encode())
     peppers = load_peppers({ingest_keys.PEPPER_FILE_ENV: str(path)})
     assert peppers.digest(1, "a" * 32, "b" * 64) == hash_secret(
         PEPPER, "a" * 32, "b" * 64
     )
+
+
+@pytest.mark.parametrize("whitespace", [" ", "\t", "\r\n", "\n", "\u00a0"])
+@pytest.mark.parametrize("before", [True, False], ids=["leading", "trailing"])
+@pytest.mark.parametrize("previous", [False, True], ids=["current", "previous"])
+def test_pepper_file_rejects_surrounding_whitespace(
+    tmp_path, whitespace, before, previous
+):
+    path = tmp_path / "pepper"
+    value = whitespace + PEPPER if before else PEPPER + whitespace
+    path.write_bytes(value.encode())
+    if previous:
+        env = {
+            ingest_keys.PEPPER_ENV: OTHER_PEPPER,
+            ingest_keys.PREVIOUS_PEPPER_FILE_ENV: str(path),
+            ingest_keys.PREVIOUS_PEPPER_VERSION_ENV: "2",
+        }
+    else:
+        env = {ingest_keys.PEPPER_FILE_ENV: str(path)}
+    with pytest.raises(PepperConfigError, match="surrounding whitespace") as error:
+        load_peppers(env)
+    assert PEPPER not in str(error.value)
 
 
 def test_pepper_file_errors_name_the_variable_only(tmp_path):
@@ -256,9 +286,143 @@ def test_rotation_overlap_is_configurable_and_bounded():
         with pytest.raises(ValueError):
             load_rotation_overlap({env: value})
     with pytest.raises(ValueError):
-        ingest_keys.IngestKeyService(
-            Peppers(1, {1: PEPPER}), rotation_overlap=timedelta(days=365)
+        IngestKeyService(Peppers(1, {1: PEPPER}), rotation_overlap=timedelta(days=365))
+
+
+def test_naive_clock_is_rejected_at_construction():
+    naive = datetime(2030, 1, 1, tzinfo=timezone(timedelta(hours=1))).replace(
+        tzinfo=None
+    )
+    with pytest.raises(ValueError, match="clock must be timezone-aware"):
+        IngestKeyService(Peppers(1, {1: PEPPER}), clock=lambda: naive)
+
+
+@pytest.mark.parametrize("interval", [timedelta(seconds=n) for n in (-1, 0, 59)])
+def test_last_used_interval_rejects_values_below_one_minute(interval):
+    with pytest.raises(
+        ValueError, match="last_used_interval must be at least one minute"
+    ):
+        IngestKeyService(Peppers(1, {1: PEPPER}), last_used_interval=interval)
+
+
+def test_last_used_interval_accepts_one_minute():
+    IngestKeyService(Peppers(1, {1: PEPPER}), last_used_interval=timedelta(minutes=1))
+
+
+@pytest.mark.parametrize(
+    ("expiring_key", "error", "message"),
+    [
+        ("predecessor", IngestKeyStateError, "Ingest key is not active"),
+        ("successor", ValueError, "expires_at must be in the future"),
+    ],
+)
+def test_rotate_checks_expiry_after_the_locked_load(expiring_key, error, message):
+    now = datetime(2030, 1, 1, tzinfo=timezone(timedelta(hours=1)))
+    expires_at = now + timedelta(seconds=1)
+    service = IngestKeyService(Peppers(1, {1: PEPPER}), clock=lambda: now)
+    row = IngestKey(
+        public_id="a" * 32,
+        project_id=uuid4(),
+        expires_at=expires_at if expiring_key == "predecessor" else None,
+    )
+    session = AsyncMock()
+
+    async def locked_load(statement):
+        nonlocal now
+        assert str(statement).endswith("FOR UPDATE")
+        now = expires_at
+        return row
+
+    session.scalar.side_effect = locked_load
+    with pytest.raises(error, match=message):
+        asyncio.run(
+            service.rotate(
+                session,
+                row.project_id,
+                row.public_id,
+                expires_at=expires_at if expiring_key == "successor" else None,
+            )
         )
+
+    session.scalar.assert_awaited_once()
+    session.execute.assert_not_called()
+
+
+def test_revoke_timestamps_the_change_after_the_locked_load():
+    now = datetime(2030, 1, 1, tzinfo=timezone(timedelta(0)))
+    after_lock = now + timedelta(seconds=1)
+    events = []
+    service = IngestKeyService(
+        Peppers(1, {1: PEPPER}), clock=lambda: now, audit=events.append
+    )
+    row = IngestKey(public_id="a" * 32, project_id=uuid4())
+    session = AsyncMock()
+
+    async def load(statement):
+        nonlocal now
+        if str(statement).endswith("FOR UPDATE"):
+            now = after_lock
+        return row
+
+    async def update(statement):
+        row.revoked_at = statement.compile().params["revoked_at"]
+
+    session.scalar.side_effect = load
+    session.execute.side_effect = update
+    result = asyncio.run(service.revoke(session, row.project_id, row.public_id))
+
+    assert result.revoked_at == after_lock
+    (event,) = events
+    assert event.at == after_lock
+
+
+@pytest.mark.parametrize("change", ["revoked", "expired"])
+def test_verify_refuses_to_touch_a_key_that_became_inactive(change):
+    now = datetime(2030, 1, 1, tzinfo=timezone(timedelta(hours=1)))
+    expires_at = now + timedelta(seconds=1)
+    after_lock = expires_at if change == "expired" else now
+    readings = iter((now, now, after_lock))
+    peppers = Peppers(1, {1: PEPPER})
+    service = IngestKeyService(peppers, clock=lambda: next(readings))
+    public_id, secret = "a" * 32, "b" * 64
+    fields = {
+        "public_id": public_id,
+        "project_id": uuid4(),
+        "pepper_version": 1,
+        "digest": peppers.digest(1, public_id, secret),
+        "expires_at": expires_at,
+    }
+    first = IngestKey(**fields)
+    refreshed = IngestKey(**fields, revoked_at=now if change == "revoked" else None)
+    session = AsyncMock()
+    session.scalar.side_effect = [first, refreshed]
+
+    with pytest.raises(InvalidIngestKey):
+        asyncio.run(service.verify(session, format_key(public_id, secret)))
+
+    _, lock = session.scalar.await_args_list
+    assert str(lock.args[0]).endswith("FOR UPDATE")
+    session.execute.assert_not_called()
+
+
+def test_malformed_key_is_logged_only_at_debug(caplog):
+    service = IngestKeyService(Peppers(1, {1: PEPPER}))
+    session = AsyncMock()
+    with (
+        caplog.at_level(logging.DEBUG, logger=ingest_keys.logger.name),
+        pytest.raises(InvalidIngestKey),
+    ):
+        asyncio.run(
+            service.verify(session, "synthetic-malformed", request_id="req-test")
+        )
+
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG
+    assert record.getMessage() == (
+        "ingest key rejected reason=malformed key=- request_id=req-test"
+    )
+    session.scalar.assert_not_called()
+    session.execute.assert_not_called()
 
 
 def test_parsed_key_type_is_immutable():
