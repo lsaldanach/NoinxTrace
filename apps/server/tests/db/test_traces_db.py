@@ -48,10 +48,18 @@ async def endpoint(url, settings, peppers):
                     id=actor,
                     username="synthetic-reader",
                     password_hash="$argon2id$fixture",
+                    created_at=now,
                 )
             )
             await db.flush()
-            db.add(Membership(principal_id=actor, project_id=project_a, role="viewer"))
+            db.add(
+                Membership(
+                    principal_id=actor,
+                    project_id=project_a,
+                    role="viewer",
+                    created_at=now,
+                )
+            )
             db.add(
                 BrowserSession(
                     token_digest=session_digest(token),
