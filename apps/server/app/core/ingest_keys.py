@@ -14,7 +14,7 @@ import re
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import NoReturn
 from uuid import UUID
 
@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import IngestKey
 
 logger = logging.getLogger("noinxtrace.ingest_keys")
+UTC = timezone.utc  # noqa: UP017 - Required for Python 3.10 compatibility.
 
 KEY_PREFIX = "nxt"
 PUBLIC_ID_BYTES = 16
@@ -70,6 +71,7 @@ _PLACEHOLDER_FRAGMENTS = (
 
 DEFAULT_ROTATION_OVERLAP = timedelta(days=1)
 MAX_ROTATION_OVERLAP = timedelta(days=30)
+MIN_LAST_USED_INTERVAL = timedelta(minutes=1)
 DEFAULT_LAST_USED_INTERVAL = timedelta(minutes=5)
 
 
@@ -205,9 +207,12 @@ def _read_pepper_source(
         try:
             with open(path, "rb") as handle:
                 raw = handle.read(MAX_PEPPER_BYTES + 1)
-            return raw.decode("utf-8").rstrip("\r\n")
+            value = raw.decode("utf-8")
         except (OSError, UnicodeDecodeError):
             raise PepperConfigError(f"{file_name} cannot be read") from None
+        if value != value.strip():
+            raise PepperConfigError(f"{file_name} contains surrounding whitespace")
+        return value
     return direct or None
 
 
@@ -299,7 +304,7 @@ class VerifiedIngestKey:
 
 @dataclass(frozen=True, slots=True)
 class IngestKeyEvent:
-    """Audit event. ``key_prefix`` is a short slice of the public id."""
+    """Pre-commit audit intent with a short slice of the public id."""
 
     action: str
     project_id: UUID
@@ -335,9 +340,9 @@ class IngestKeyService:
     """Create, verify, rotate and revoke ingest keys.
 
     Every method uses the caller's session and leaves commit and rollback to the
-    caller. Verification reads the database on each call and caches nothing, so a
-    revocation applies to the next request. ``audit`` runs before the caller
-    commits; an exception from it aborts the unit of work.
+    caller. Issuance, rotation and revocation logs and ``audit`` callbacks record
+    pre-commit intents. A later rollback leaves those records in place. An audit
+    callback exception propagates to the caller, who must roll back.
     """
 
     def __init__(
@@ -349,14 +354,20 @@ class IngestKeyService:
         rotation_overlap: timedelta = DEFAULT_ROTATION_OVERLAP,
         last_used_interval: timedelta = DEFAULT_LAST_USED_INTERVAL,
     ) -> None:
+        self._rotation_overlap = check_overlap(rotation_overlap)
+        if last_used_interval < MIN_LAST_USED_INTERVAL:
+            raise ValueError("last_used_interval must be at least one minute")
         self._peppers = peppers
         self._clock = clock
+        self._now()
         self._audit = audit
-        self._rotation_overlap = check_overlap(rotation_overlap)
         self._last_used_interval = last_used_interval
 
     def __repr__(self) -> str:
         return f"IngestKeyService(peppers={self._peppers!r})"
+
+    def _now(self) -> datetime:
+        return _aware(self._clock(), "clock")
 
     async def create(
         self,
@@ -365,7 +376,7 @@ class IngestKeyService:
         *,
         expires_at: datetime | None = None,
     ) -> IssuedIngestKey:
-        now = self._clock()
+        now = self._now()
         expires_at = self._check_expiry(expires_at, now)
         issued = await self._insert(session, project_id, now, expires_at)
         self._emit("issued", project_id, issued.info.public_id, now)
@@ -382,9 +393,9 @@ class IngestKeyService:
         """Authenticate a presented key, or raise ``InvalidIngestKey``.
 
         Pass ``project_id`` to require that the key belongs to that project.
-        Updates ``last_used_at`` at most once per interval.
+        Checks status at lookup and again under a row lock when a usage update
+        is due. Updates ``last_used_at`` at most once per interval.
         """
-        now = self._clock()
         parsed = parse_key(presented)
         if parsed is None:
             self._dummy_compare("0" * (PUBLIC_ID_BYTES * 2), "0" * (SECRET_BYTES * 2))
@@ -403,11 +414,9 @@ class IngestKeyService:
             self._reject("mismatch", parsed.public_id, request_id)
         if project_id is not None and row.project_id != project_id:
             self._reject("foreign_project", parsed.public_id, request_id)
-        if row.revoked_at is not None:
-            self._reject("revoked", parsed.public_id, request_id)
-        if row.expires_at is not None and row.expires_at <= now:
-            self._reject("expired", parsed.public_id, request_id)
-        await self._touch(session, row, now)
+        now = self._now()
+        self._require_active(row, now, request_id)
+        await self._touch(session, row, now, request_id)
         return VerifiedIngestKey(public_id=row.public_id, project_id=row.project_id)
 
     async def rotate(
@@ -425,7 +434,7 @@ class IngestKeyService:
         ``expires_at`` to set one.
         """
         overlap = self._rotation_overlap if overlap is None else check_overlap(overlap)
-        now = self._clock()
+        now = self._now()
         expires_at = self._check_expiry(expires_at, now)
         row = await self._load(session, public_id, project_id=project_id, lock=True)
         if row is None:
@@ -454,7 +463,7 @@ class IngestKeyService:
         self, session: AsyncSession, project_id: UUID, public_id: str
     ) -> IngestKeyInfo:
         """Revoke a key. Repeating the call keeps the first revocation time."""
-        now = self._clock()
+        now = self._now()
         row = await self._load(session, public_id, project_id=project_id, lock=True)
         if row is None:
             raise IngestKeyNotFound
@@ -533,22 +542,45 @@ class IngestKeyService:
         return await session.scalar(statement)
 
     async def _touch(
-        self, session: AsyncSession, row: IngestKey, now: datetime
+        self,
+        session: AsyncSession,
+        row: IngestKey,
+        now: datetime,
+        request_id: str | None,
     ) -> None:
-        stale_before = now - self._last_used_interval
-        if row.last_used_at is not None and row.last_used_at > stale_before:
+        if not self._touch_due(row, now):
+            return
+        public_id = row.public_id
+        # Refresh under the same lock used by revoke and rotate. A parallel
+        # verification may also have recorded usage since the first read.
+        current = await self._load(
+            session, public_id, project_id=row.project_id, lock=True
+        )
+        if current is None:
+            self._reject("unknown", public_id, request_id)
+        now = self._now()
+        self._require_active(current, now, request_id)
+        if not self._touch_due(current, now):
             return
         await session.execute(
             sa.update(IngestKey)
-            .where(
-                IngestKey.public_id == row.public_id,
-                sa.or_(
-                    IngestKey.last_used_at.is_(None),
-                    IngestKey.last_used_at <= stale_before,
-                ),
-            )
+            .where(IngestKey.public_id == public_id)
             .values(last_used_at=now)
         )
+
+    def _touch_due(self, row: IngestKey, now: datetime) -> bool:
+        return (
+            row.last_used_at is None
+            or now - row.last_used_at >= self._last_used_interval
+        )
+
+    def _require_active(
+        self, row: IngestKey, now: datetime, request_id: str | None
+    ) -> None:
+        if row.revoked_at is not None:
+            self._reject("revoked", row.public_id, request_id)
+        if row.expires_at is not None and row.expires_at <= now:
+            self._reject("expired", row.public_id, request_id)
 
     def _dummy_compare(self, public_id: str, secret: str) -> None:
         digest = self._peppers.digest(self._peppers.current_version, public_id, secret)
@@ -560,7 +592,8 @@ class IngestKeyService:
         # Only a validated public id prefix and a validated opaque request id are logged.
         if request_id is None or _REQUEST_ID_PATTERN.fullmatch(request_id) is None:
             request_id = "-"
-        logger.info(
+        logger.log(
+            logging.DEBUG if reason == "malformed" else logging.INFO,
             "ingest key rejected reason=%s key=%s request_id=%s",
             reason,
             key_prefix(public_id) if public_id else "-",
@@ -588,7 +621,7 @@ class IngestKeyService:
         successor: str | None = None,
     ) -> None:
         prefix = key_prefix(public_id)
-        logger.info("ingest key %s key=%s", action, prefix)
+        logger.info("ingest key %s phase=pre_commit key=%s", action, prefix)
         if self._audit is not None:
             self._audit(
                 IngestKeyEvent(

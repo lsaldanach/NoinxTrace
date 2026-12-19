@@ -6,7 +6,7 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -31,7 +31,7 @@ from app.db.session import create_database_engine, create_session_factory
 # Synthetic values for tests only.
 PEPPER = "k7Qz3vLm9XtR2bWn5HcY8dFg1JsP4aEu6oVi0TyZ"
 NEXT_PEPPER = "B2nW8eRt5YuI1oPa7SdF3gHj9KlZ4xCv6QmN0bTy"
-START = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
+START = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)  # noqa: UP017
 
 
 class Clock:
@@ -280,6 +280,90 @@ def test_revocation_applies_to_the_next_request(migrated_database):
             assert [event.action for event in env.events] == ["issued", "revoked"]
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("change", ["revoked", "expired", "touched"])
+def test_usage_update_rechecks_key_state_under_lock(
+    migrated_database, monkeypatch, change
+):
+    async def exercise():
+        async with environment() as env:
+            project = await new_project(env)
+            issued = await run(env, env.service.create, project)
+            public_id = issued.info.public_id
+            concurrent_use = env.clock.now
+            load = env.service._load
+
+            async with env.factory() as verifier:
+
+                async def load_with_interleaving(
+                    session, public_id, *, project_id, lock
+                ):
+                    row = await load(
+                        session, public_id, project_id=project_id, lock=lock
+                    )
+                    if session is verifier and not lock:
+                        # Commit a change in a second session after the initial read.
+                        if change == "revoked":
+                            await run(env, env.service.revoke, project, public_id)
+                        elif change == "expired":
+                            await run(
+                                env,
+                                env.service.rotate,
+                                project,
+                                public_id,
+                                overlap=timedelta(0),
+                            )
+                        else:
+                            await run(env, env.service.verify, issued.key)
+                            env.clock.advance(seconds=1)
+                    return row
+
+                monkeypatch.setattr(env.service, "_load", load_with_interleaving)
+                if change == "touched":
+                    verified = await env.service.verify(verifier, issued.key)
+                    assert verified.project_id == project
+                    await verifier.commit()
+                else:
+                    with pytest.raises(InvalidIngestKey):
+                        await env.service.verify(verifier, issued.key)
+                    await verifier.rollback()
+
+            keys = await run(env, env.service.list_keys, project)
+            predecessor = next(key for key in keys if key.public_id == public_id)
+            expected = concurrent_use if change == "touched" else None
+            assert predecessor.last_used_at == expected
+
+    asyncio.run(exercise())
+
+
+def test_lifecycle_logs_and_events_are_pre_commit_intents(migrated_database, caplog):
+    async def exercise():
+        async with environment() as env:
+            project = await new_project(env)
+            async with env.factory() as session:
+                first = await env.service.create(session, project)
+                second = await env.service.rotate(
+                    session, project, first.info.public_id
+                )
+                await env.service.revoke(session, project, second.info.public_id)
+                actions = ["issued", "rotated", "revoked"]
+                assert [event.action for event in env.events] == actions
+                assert all(event.project_id == project for event in env.events)
+                messages = [
+                    record.getMessage()
+                    for record in caplog.records
+                    if record.name == ingest_keys.logger.name
+                ]
+                assert messages == [
+                    f"ingest key {action} phase=pre_commit key={event.key_prefix}"
+                    for action, event in zip(actions, env.events, strict=True)
+                ]
+                await session.rollback()
+            assert await run(env, env.service.list_keys, project) == []
+
+    with caplog.at_level(logging.INFO, logger=ingest_keys.logger.name):
+        asyncio.run(exercise())
 
 
 def test_revoke_and_rotate_are_scoped_to_the_project(migrated_database):

@@ -15,23 +15,27 @@ The database stores the public ID, the pepper version, a 32-byte digest and meta
 | Call | Behavior |
 | --- | --- |
 | `IngestKeyService.create(session, project_id, expires_at=None)` | Issues a key for one project. |
-| `verify(session, presented, project_id=None, request_id=None)` | Looks up the public ID, compares digests with `hmac.compare_digest` and returns the project. An unknown ID, malformed key, wrong secret, retired pepper, foreign project, revoked key and expired key raise the same `InvalidIngestKey`. Unknown and malformed keys still run one dummy digest comparison. The rejection reason is logged with the key prefix only. |
+| `verify(session, presented, project_id=None, request_id=None)` | Looks up the public ID, compares digests with `hmac.compare_digest` and returns the project. An unknown ID, malformed key, wrong secret, retired pepper, foreign project, revoked key and expired key raise the same `InvalidIngestKey`. Unknown and malformed keys still run one dummy digest comparison. Malformed keys log at DEBUG. Other rejections log at INFO with a short public ID prefix when available. |
 | `rotate(session, project_id, public_id, overlap=None, expires_at=None)` | Issues a successor. The predecessor stays valid until `now + overlap`, then fails. The overlap defaults to one day, is configurable and never exceeds 30 days. A key rotates once, and revoked or expired keys do not rotate. |
 | `revoke(session, project_id, public_id)` | Sets `revoked_at`. Repeating it keeps the first time. |
 | `list_keys(session, project_id)` | Returns metadata only. |
 
-Every method reads the database and caches nothing, so a revocation applies to the next `verify`. `verify` raises no outcome other than `InvalidIngestKey`; the caller turns it into one `401 unauthenticated` response with no detail. `last_used_at` is written at most once per interval (five minutes by default) through a conditional update. The caller owns the transaction and must not hold it open across the request body. Scope is the project only: a verified key authorizes `POST /v1/ingest` for that project and nothing else.
+Each `verify` reads the database. Under PostgreSQL's default `READ COMMITTED` isolation, a revocation committed before the lookup blocks authentication. When `last_used_at` is due, verification locks and refreshes the row, then rechecks revocation and expiry before updating it. A verification that has passed its final check may finish while revocation is in progress. Failed authentication raises `InvalidIngestKey`, which the caller maps to a detail-free `401 unauthenticated` response.
 
-Rotation and revocation emit an `IngestKeyEvent` to an optional `audit` callback and a log line. Both carry the project ID, the action and the first eight characters of the public ID. The library emits no metrics.
+Usage updates default to five minutes apart and the service rejects intervals shorter than one minute at construction. An injected clock must return a timezone-aware datetime. The service checks it at construction and normalizes each reading to UTC. The caller owns the transaction and must end it before reading the request body. A verified key authorizes `POST /v1/ingest` for its project only.
+
+Issuance, rotation and revocation emit a pre-commit intent log and optionally pass an `IngestKeyEvent` to the `audit` callback. Both include the action and the first eight characters of the public ID. The event also includes the project ID and timestamp. These records can exist after a rollback. Treat the caller's successful commit as confirmation of the change. The library emits no metrics.
 
 ## Pepper configuration
 
 The pepper never lives in the database or in source. Call `load_peppers()` once at startup and stop the process if it raises `PepperConfigError`. The function refuses a missing, short (under 32 bytes), oversized, repetitive or placeholder-looking value without echoing it.
 
+Generate 32 bytes with a cryptographically secure random generator and encode them as hex or base64. Store the encoded text as the pepper. For file-backed peppers, write the text without surrounding whitespace or a line ending. Older files that ended with CR or LF can have those line endings removed while preserving the value the server used. If surrounding spaces or tabs were part of the effective pepper, preserve that exact value through the environment during rotation so existing keys continue to verify.
+
 | Variable | Meaning |
 | --- | --- |
 | `NOINXTRACE_INGEST_KEY_PEPPER` | Current pepper value. |
-| `NOINXTRACE_INGEST_KEY_PEPPER_FILE` | Path of a mounted file holding the current pepper. Set only one of the two. A trailing newline is dropped. |
+| `NOINXTRACE_INGEST_KEY_PEPPER_FILE` | Path of a mounted file holding the current pepper. Set only one of the two. Leading or trailing whitespace, including line endings, stops startup. |
 | `NOINXTRACE_INGEST_KEY_PEPPER_VERSION` | Positive integer from 1 to 65535. Defaults to 1. New keys record it. |
 | `NOINXTRACE_INGEST_KEY_PREVIOUS_PEPPER`, `NOINXTRACE_INGEST_KEY_PREVIOUS_PEPPER_FILE`, `NOINXTRACE_INGEST_KEY_PREVIOUS_PEPPER_VERSION` | Optional older pepper that only verifies existing keys. The version is required with it and must differ. |
 | `NOINXTRACE_INGEST_KEY_ROTATION_OVERLAP_SECONDS` | Default rotation overlap read by `load_rotation_overlap()`. |
