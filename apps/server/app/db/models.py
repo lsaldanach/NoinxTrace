@@ -169,6 +169,7 @@ class Span(Base):
     output: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     error: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     capture_policy_version: Mapped[int]
+    ingest_fingerprint: Mapped[bytes | None] = mapped_column(sa.LargeBinary)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now()
     )
@@ -203,6 +204,9 @@ class Span(Base):
         sa.CheckConstraint("jsonb_typeof(input) = 'object'", name="input"),
         sa.CheckConstraint("jsonb_typeof(output) = 'object'", name="output"),
         sa.CheckConstraint("jsonb_typeof(error) = 'object'", name="error"),
+        sa.CheckConstraint(
+            "octet_length(ingest_fingerprint) = 32", name="ingest_fingerprint"
+        ),
         sa.CheckConstraint(
             "capture_policy_version BETWEEN 1 AND 65535", name="capture_policy_version"
         ),

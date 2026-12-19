@@ -17,7 +17,7 @@ from app.api.http import (
     UnhandledErrorMiddleware,
     install_error_handlers,
 )
-from app.api.v1 import ingest_keys, projects, sessions
+from app.api.v1 import ingest, ingest_keys, projects, sessions
 from app.api.v1.deps import AppContext
 from app.core.ingest_keys import (
     IngestKeyService,
@@ -84,4 +84,5 @@ def create_app(
     app.include_router(sessions.router)
     app.include_router(projects.router)
     app.include_router(ingest_keys.router)
+    app.include_router(ingest.router)
     return app
