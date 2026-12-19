@@ -1,0 +1,1 @@
+"""Explicit, optional provider adapters."""
