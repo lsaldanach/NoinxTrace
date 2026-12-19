@@ -296,6 +296,70 @@ def test_early_stream_close_is_cancelled_once(mode):
     assert {"usage", "output", "error"}.isdisjoint(span)
 
 
+@pytest.mark.parametrize("has_response", [False, True])
+@pytest.mark.parametrize(
+    "mode", ["close", "context", "async-close", "aclose", "async-context"]
+)
+def test_legacy_stream_cleanup(mode, has_response):
+    sink = init()
+    chunk = _chunk(_choice(0, "partial output"))
+    closed = []
+
+    def close_response():
+        closed.append(True)
+
+    async def aclose_response():
+        close_response()
+
+    class LegacyStream:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return chunk
+
+    class LegacyAsyncStream:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return chunk
+
+    async_mode = mode in {"async-close", "aclose", "async-context"}
+    raw = LegacyAsyncStream() if async_mode else LegacyStream()
+    if has_response:
+        raw.response = SimpleNamespace(close=close_response, aclose=aclose_response)
+    client = wrap_openai(_Client(raw, async_mode), policy=_CAPTURE)
+
+    async def run_async():
+        stream = await client.chat.completions.create(**_ARGS, stream=True)
+        if mode == "async-context":
+            async with stream as entered:
+                assert await anext(entered) is chunk
+        else:
+            assert await anext(stream) is chunk
+            if mode == "aclose":
+                await stream.aclose()
+            else:
+                await stream.close()
+
+    if async_mode:
+        asyncio.run(run_async())
+    else:
+        stream = client.chat.completions.create(**_ARGS, stream=True)
+        if mode == "context":
+            with stream as entered:
+                assert next(entered) is chunk
+        else:
+            assert next(stream) is chunk
+            stream.close()
+
+    assert closed == ([True] if has_response else [])
+    (span,) = sink.spans
+    assert span["status"] == "cancelled"
+    assert {"output", "error"}.isdisjoint(span)
+
+
 @pytest.mark.parametrize("stage", ["create", "iterate", "close", "body"])
 @pytest.mark.parametrize("async_mode", [False, True])
 def test_exceptions_propagate_unchanged_and_end_once(stage, async_mode):
@@ -339,6 +403,34 @@ def test_exceptions_propagate_unchanged_and_end_once(stage, async_mode):
         assert raw.exit_args[0][1] is error
 
 
+@pytest.mark.parametrize("async_mode", [False, True])
+def test_stream_error_ignores_overridden_class(async_mode):
+    class ProviderError(RuntimeError):
+        @property
+        def __class__(self):
+            return StopAsyncIteration if async_mode else StopIteration
+
+    sink = init()
+    error = ProviderError("synthetic provider failure")
+    raw = (_AsyncStream if async_mode else _Stream)([error])
+    client = wrap_openai(_Client(raw, async_mode))
+
+    async def run_async():
+        stream = await client.chat.completions.create(**_ARGS, stream=True)
+        await anext(stream)
+
+    with pytest.raises(ProviderError) as raised:
+        if async_mode:
+            asyncio.run(run_async())
+        else:
+            next(client.chat.completions.create(**_ARGS, stream=True))
+
+    assert raised.value is error
+    (span,) = sink.spans
+    assert span["status"] == "error"
+    assert span["error"] == {"class": "ProviderError"}
+
+
 def test_task_cancellation_during_iteration_preserves_parent_and_caller_context():
     sink = init()
 
@@ -361,9 +453,11 @@ def test_task_cancellation_during_iteration_preserves_parent_and_caller_context(
                 log_event("caller-event")
                 pending = asyncio.create_task(anext(stream))
                 await waiting.wait()
-                pending.cancel("synthetic cancellation")
+                message = "synthetic cancellation"
+                pending.cancel(message)
                 with pytest.raises(
-                    asyncio.CancelledError, match="synthetic cancellation"
+                    asyncio.CancelledError,
+                    match=message if sys.version_info >= (3, 11) else None,
                 ):
                     await pending
 
@@ -427,9 +521,7 @@ def test_capture_excludes_credentials_and_sanitizes_allowed_text(caplog):
     }
     assert marker not in json.dumps(span)
     assert marker not in caplog.text
-    assert span["input"]["value"] == [
-        {"role": "user", "content": ["keep this", "[masked]"]}
-    ]
+    assert span["input"]["value"] == [{"role": "user", "content": "[masked]"}]
     assert span["output"]["value"] == [{"role": "assistant", "content": "[masked]"}]
 
 
@@ -445,7 +537,17 @@ def test_stream_redacts_credentials_split_across_chunks():
     assert span["output"]["value"] == [{"content": "[masked]"}]
 
 
-def test_multipart_capture_masks_credentials_split_across_text_parts():
+@pytest.mark.parametrize(
+    "parts",
+    [
+        ("sk-", "synthetic-marker"),
+        ("prefix", "sk-synthetic-marker", "suffix"),
+        ("prefix", "sk-", "synthetic-marker", "suffix"),
+        ("prefix", "Bearer", "synthetic-marker"),
+    ],
+    ids=["split-key", "key-after-word", "split-key-after-word", "bearer-after-word"],
+)
+def test_multipart_capture_masks_credentials_split_across_text_parts(parts):
     sink = init()
     client = wrap_openai(_Client(_response()), policy=_CAPTURE)
     client.chat.completions.create(
@@ -453,15 +555,35 @@ def test_multipart_capture_masks_credentials_split_across_text_parts():
         messages=[
             {
                 "role": "user",
-                "content": [
-                    {"type": "text", "text": "sk-"},
-                    {"type": "text", "text": "synthetic-marker"},
-                ],
+                "content": [{"type": "text", "text": part} for part in parts],
             }
         ],
     )
     (span,) = sink.spans
     assert span["input"]["value"] == [{"role": "user", "content": "[masked]"}]
+
+
+def test_multipart_capture_joins_only_text_parts():
+    sink = init()
+    client = wrap_openai(_Client(_response()), policy=_CAPTURE)
+    client.chat.completions.create(
+        model="test-model",
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    {"type": "text", "text": "first"},
+                    {"type": "image_url", "image_url": {"url": "ignored"}},
+                    {"type": "text", "text": "second"},
+                ),
+            }
+        ],
+    )
+    (span,) = sink.spans
+    assert span["input"] == {
+        "state": "captured",
+        "value": [{"role": "user", "content": "first second"}],
+    }
 
 
 def test_oversized_messages_and_stream_deltas_use_shared_capture_limits():

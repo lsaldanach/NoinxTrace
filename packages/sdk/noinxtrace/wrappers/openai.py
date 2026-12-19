@@ -69,9 +69,9 @@ def _input_message(record):
     content = record.get("content")
     message = _message(record.get("role"), content)
     if type(content) is list or type(content) is tuple:
-        parts = _text_parts(content)
-        if parts:
-            message["content"] = parts
+        text = _text_parts(content)
+        if text is not None:
+            message["content"] = text
     return message
 
 
@@ -92,9 +92,20 @@ def _text_parts(content):
             if remaining < 0:
                 return _OVERSIZED_TEXT
             parts.append(value)
-    # Give the sanitizer the joined value if a pattern spans part boundaries.
-    joined = "".join(parts)
-    return joined if _SECRET_TEXT.search(joined) else parts
+    if not parts:
+        return None
+    # Check for credentials split within a word before inserting separators.
+    compact = "".join(parts)
+    if _SECRET_TEXT.search(compact):
+        return compact
+    # A preceding text part can hide the boundary at the start of a split key.
+    offset = 0
+    for part in parts[:-1]:
+        offset += len(part)
+        suffix = compact[offset:]
+        if _SECRET_TEXT.match(suffix):
+            return suffix
+    return _text(" ".join(parts))
 
 
 class _ModelSpan:
@@ -129,7 +140,9 @@ class _ModelSpan:
             finally:
                 _current_scope.reset(token)
         except BaseException as error:
-            self.finish(None if exhausted and isinstance(error, exhausted) else error)
+            self.finish(
+                None if exhausted and issubclass(type(error), exhausted) else error
+            )
             raise
 
     def record(self, response, *, chunk=False):
@@ -250,9 +263,15 @@ class _Stream(_Proxy):
             self._span.record(chunk, chunk=True)
         return chunk
 
+    def _close_stream(self):
+        close = getattr(self._wrapped, "close", None)
+        if close is None:
+            close = getattr(getattr(self._wrapped, "response", None), "close", None)
+        return close() if close is not None else None
+
     def close(self):
         with self._span.active():
-            result = self._wrapped.close()
+            result = self._close_stream()
         self._span.finish(early=True)
         return result
 
@@ -267,7 +286,7 @@ class _Stream(_Proxy):
         with self._span.active():
             exit_stream = getattr(self._manager, "__exit__", None)
             if exit_stream is None:
-                self._wrapped.close()
+                self._close_stream()
                 suppressed = None
             else:
                 suppressed = exit_stream(exc_type, error, traceback)
@@ -293,7 +312,11 @@ class _AsyncStream(_Proxy):
 
     async def _close_stream(self):
         close = getattr(self._wrapped, "close", None)
-        return await (self._wrapped.aclose() if close is None else close())
+        if close is None:
+            close = getattr(self._wrapped, "aclose", None)
+        if close is None:
+            close = getattr(getattr(self._wrapped, "response", None), "aclose", None)
+        return await close() if close is not None else None
 
     async def close(self):
         with self._span.active():
