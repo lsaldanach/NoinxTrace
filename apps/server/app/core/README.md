@@ -106,6 +106,29 @@ other surface returns the same `401 unauthenticated` body as no credential.
 
 Startup refuses an invalid value without echoing it.
 
+## Health and operational metrics
+
+The API provides anonymous liveness and readiness probes. Readiness requires
+exactly one database revision equal to the Alembic head in the installed code.
+Concurrent readiness requests share one database check per API process.
+Database failures, including the two-second probe timeout, produce a static
+503 and a fixed internal reason in the application log.
+
+`NOINXTRACE_METRICS_PORT` enables a separate `GET /metrics` listener.
+`NOINXTRACE_METRICS_HOST` defaults to `127.0.0.1` and accepts a numeric
+loopback, IPv4 private (RFC 1918) or IPv6 unique-local address.
+The API and dashboard have no operational scrape route.
+See [Observe the service](../../../../docs/OPERATIONS.md#observe-the-service)
+for database grants and listener setup.
+
+The in-process registry uses fixed `result` and contract `code` label values.
+Ingest outcomes currently count requests handled by `POST /v1/ingest`. NT-38 can attach
+the same hooks to its route when available. The duration summary covers API
+HTTP requests outside the probe paths, including rejected requests. Pool
+wait measures checkout attempts, including new connection setup and timeouts.
+The gauge reports checked-out connections on the API's instrumented pool.
+There are no job series until NT-21 provides a persisted queue.
+
 ## Planned contents
 
 Quotas, safe outbound policy and provider registry modules.

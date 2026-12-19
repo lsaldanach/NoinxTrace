@@ -18,6 +18,38 @@ Compute peak database demand as the sum of each process count times its maximum 
 
 Estimate daily storage from accepted spans per day times measured bytes per span including indexes, plus jobs and derived results. Multiply by each class's retention, then budget for WAL, maintenance headroom and backups separately. Track provider costs separately from hosting. An unknown price cannot authorize an unbounded request.
 
+## Observe the service
+
+Use `GET /healthz` for liveness (200 `ok`, no database connection) and
+`GET /readyz` to gate traffic (200 `ready`, or 503 `unavailable`). Readiness
+checks the current Alembic revision through the API's database pool.
+After migration, grant the runtime role read access to the revision table,
+using the role name from your deployment:
+
+```sql
+GRANT SELECT ON public.alembic_version TO noinxtrace_runtime;
+```
+
+The operator listener is off by default. Set `NOINXTRACE_METRICS_PORT=9101` to
+enable it on `127.0.0.1`. Scrape the listener directly from the same host:
+
+```sh
+curl --noproxy '*' --fail http://127.0.0.1:9101/metrics
+```
+
+Keep the listener off the public network and out of the dashboard/API proxy.
+To use a separate private interface, explicitly set `NOINXTRACE_METRICS_HOST`
+to its RFC 1918 or IPv6 unique-local address and restrict network access to the
+scraper. The listener serves plain HTTP and expects the bound IP and port in
+the Host header.
+When enabled, each API process needs its own socket and scrape target. Counters
+reset when that process restarts.
+
+Watch ingest rejection rates by contract code, accepted and duplicate span
+rates, request duration, pool checkout time and the in-use connection gauge.
+Request duration and pool checkout time export counts and cumulative seconds.
+Oldest queued job age awaits the persisted job service (NT-21).
+
 ## Capacity experiment
 
 1. Record revision, hardware, limits, PostgreSQL version, pool sizes, dataset distribution, prompt capture policy and evaluator mix. Use synthetic data and local provider doubles only.

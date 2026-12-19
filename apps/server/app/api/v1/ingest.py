@@ -31,8 +31,16 @@ class IngestRoute(APIRoute):
             # The same response covers credential verification and span commit.
             try:
                 return await handle(request)
+            except ApiError as error:
+                request.app.state.metrics.rejected(error.code)
+                raise
             except (DBAPIError, PoolTimeoutError, OSError):
+                request.app.state.metrics.rejected("temporarily_unavailable")
                 raise _temporarily_unavailable() from None
+            except Exception:
+                # The outer HTTP error handler uses the same stable code for 500.
+                request.app.state.metrics.rejected("temporarily_unavailable")
+                raise
 
         return handle_outage
 
@@ -112,6 +120,7 @@ async def ingest(
     except IngestError as error:
         if error.pointer is None:
             raise ApiError(error.status, error.code) from None
+        request.app.state.metrics.rejected(error.code)
         return JSONResponse(
             {
                 "code": error.code,
@@ -120,4 +129,5 @@ async def ingest(
             },
             status_code=error.status,
         )
+    request.app.state.metrics.committed(acknowledgement)
     return JSONResponse(acknowledgement)
