@@ -43,6 +43,8 @@ with patch(
         "memberships",
         "sessions",
         "auth_throttles",
+        "jobs",
+        "project_job_budgets",
     }
 """,
         ],
