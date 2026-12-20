@@ -1367,15 +1367,78 @@ def test_unexpected_encoding_error_becomes_a_transport_error():
     assert raised.value.__suppress_context__ and raised.value.__cause__ is None
 
 
-def test_custom_ssl_context_is_used_instead_of_the_default():
+def test_default_ssl_context_explicitly_requires_tls_1_2(monkeypatch):
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+    monkeypatch.setattr(ssl, "create_default_context", lambda: context)
+
+    transport = HttpTransport("https://ingest.example.test/", KEY)
+
+    assert transport._context is context
+    assert context.minimum_version == ssl.TLSVersion.TLSv1_2
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname
+
+
+@pytest.mark.parametrize("minimum", [ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3])
+def test_private_ca_ssl_context_is_used_as_supplied(minimum):
+    cafile = Path(__file__).with_name("fixtures") / "private-ca.crt"
+    context = ssl.create_default_context(cafile=str(cafile))
+    context.minimum_version = minimum
+
     transport = HttpTransport(
         "https://ingest.example.test/v1/ingest", KEY, ssl_context=context
     )
+
     assert transport._context is context
     assert transport._connection(1.0)._context is context
+    assert context.minimum_version == minimum
+    assert context.cert_store_stats()["x509_ca"] == 1
+
+
+def test_invalid_ssl_context_type_is_rejected():
     with pytest.raises(ValueError, match="invalid ssl context"):
         HttpTransport("https://ingest.example.test/", KEY, ssl_context=object())
+
+
+@pytest.mark.filterwarnings(
+    "ignore:ssl.TLSVersion.TLSv1.* is deprecated:DeprecationWarning"
+)
+@pytest.mark.parametrize(
+    "minimum",
+    [ssl.TLSVersion.MINIMUM_SUPPORTED, ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1],
+)
+def test_ssl_context_with_insecure_minimum_is_rejected(minimum):
+    context = ssl.create_default_context()
+    context.minimum_version = minimum
+
+    with pytest.raises(ValueError, match=r"ssl_context must require TLS 1\.2 or newer"):
+        HttpTransport("https://ingest.example.test/", KEY, ssl_context=context)
+
+    assert context.minimum_version == minimum
+
+
+def test_ssl_context_with_certificate_verification_disabled_is_rejected():
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+
+    with pytest.raises(ValueError, match="ssl_context must verify certificates"):
+        HttpTransport("https://ingest.example.test/", KEY, ssl_context=context)
+
+    assert context.verify_mode == ssl.CERT_NONE
+
+
+def test_ssl_context_with_hostname_checking_disabled_is_rejected():
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = False
+
+    with pytest.raises(ValueError, match="ssl_context must check hostnames"):
+        HttpTransport("https://ingest.example.test/", KEY, ssl_context=context)
+
+    assert not context.check_hostname
 
 
 def test_insecure_remote_http_warns_once_without_host_or_key():

@@ -147,9 +147,13 @@ class _DeadlineReader(io.RawIOBase):
 class HttpTransport:
     """Standard-library HTTP(S) transport for one configured endpoint.
 
-    ``ssl_context`` replaces the default verifying context, for example to trust
-    a private certificate authority. Plain HTTP is allowed only for loopback
-    unless ``allow_insecure`` is set.
+    The default HTTPS context requires TLS 1.2 or newer. A supplied
+    ``ssl_context`` must also require TLS 1.2 or newer and verify certificates
+    and hostnames, or construction raises ``ValueError``. To trust a private CA,
+    use ``ssl.create_default_context(cafile=...)`` and set its
+    ``minimum_version`` to ``ssl.TLSVersion.TLSv1_2`` or newer. The transport
+    uses the supplied context as-is. Keep its settings fixed while in use.
+    Plain HTTP is allowed only for loopback unless ``allow_insecure`` is set.
     """
 
     def __init__(
@@ -164,8 +168,15 @@ class HttpTransport:
             raise ValueError("invalid ingest key")
         if type(endpoint) is not str or _ADDRESS_CHARS.search(endpoint):
             raise ValueError("invalid endpoint")
-        if ssl_context is not None and not isinstance(ssl_context, ssl.SSLContext):
-            raise ValueError("invalid ssl context")
+        if ssl_context is not None:
+            if not isinstance(ssl_context, ssl.SSLContext):
+                raise ValueError("invalid ssl context")
+            if ssl_context.minimum_version < ssl.TLSVersion.TLSv1_2:
+                raise ValueError("ssl_context must require TLS 1.2 or newer")
+            if ssl_context.verify_mode == ssl.CERT_NONE:
+                raise ValueError("ssl_context must verify certificates")
+            if not ssl_context.check_hostname:
+                raise ValueError("ssl_context must check hostnames")
         try:
             parts = urlsplit(endpoint)
             port = parts.port
@@ -201,11 +212,10 @@ class HttpTransport:
         self._port = port if port is not None else (443 if self._tls else 80)
         self._path = parts.path if parts.path not in ("", "/") else DEFAULT_INGEST_PATH
         self._authorization = f"Bearer {ingest_key}"
-        self._context = (
-            (ssl_context if ssl_context is not None else ssl.create_default_context())
-            if self._tls
-            else None
-        )
+        if self._tls and ssl_context is None:
+            ssl_context = ssl.create_default_context()
+            ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        self._context = ssl_context if self._tls else None
         self._active_lock = threading.Lock()
         self._active: socket.socket | None = None
 

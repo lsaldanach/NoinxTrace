@@ -48,13 +48,21 @@ diagnostics before enqueue.
 `noinxtrace.BatchExporter` is a sink that queues completed spans and sends them
 in batches from one background daemon thread. The SDK has zero runtime
 dependencies: the default `HttpTransport` uses only the standard library
-(`http.client` with `ssl.create_default_context()`, certificate and hostname
-verification on, and explicit timeouts). The transport is a small `Transport`
-protocol, so an optional transport built on another HTTP client can be added
-later without changing the exporter. Pass `ssl_context=` to `HttpTransport`
-to trust a private certificate authority. Plain HTTP is accepted only for
-`localhost`, `127.0.0.1` and `::1`, unless `allow_insecure=True` is set (that
-emits a `RuntimeWarning`). See the
+(`http.client` with `ssl.create_default_context()`, a TLS 1.2 minimum,
+certificate and hostname verification, and explicit timeouts). The transport
+is a small `Transport` protocol, so an optional transport built on another HTTP
+client can be added later without changing the exporter.
+
+To trust a private certificate authority, create a context with
+`ssl.create_default_context(cafile="/path/to/private-ca.pem")`, set
+`context.minimum_version = ssl.TLSVersion.TLSv1_2`, and pass it to
+`HttpTransport` as `ssl_context=context`. A supplied context must require TLS
+1.2 or newer and verify certificates and hostnames. The constructor raises
+`ValueError` for settings that fall short. The transport uses the context as-is.
+Keep its settings fixed while in use.
+
+Plain HTTP is accepted only for `localhost`, `127.0.0.1` and `::1`, unless
+`allow_insecure=True` is set (that emits a `RuntimeWarning`). See the
 [instrumentation guide](noinxtrace/README.md#export-spans) for exporter limits
 and retry behavior.
 
