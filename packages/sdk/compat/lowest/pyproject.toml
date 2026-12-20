@@ -9,8 +9,8 @@ dependencies = ["noinxtrace[langchain,litellm]", "pytest>=9.2,<10"]
 package = false
 # Keep these equal to the lower bounds declared by the noinxtrace extras.
 constraint-dependencies = [
-    "langchain-core==1.3.3",
-    "langgraph==1.0.10",
+    "langchain-core==1.4.7",
+    "langgraph==1.2.14",
     "litellm==1.108.3",
     # Transitive via litellm; earlier releases carry published advisories.
     "filelock>=4.3.0",

@@ -99,8 +99,8 @@ recognizes specific keys and credential patterns in application data.
 
 | Library | Lowest tested (`compat/lowest/uv.lock`) | Latest tested (`uv.lock`) |
 | --- | --- | --- |
-| LangChain Core | `1.3.3` | `1.9.5` |
-| LangGraph | `1.0.10` | `1.3.5` |
+| LangChain Core | `1.4.7` | `1.9.5` |
+| LangGraph | `1.2.14` | `1.3.5` |
 | LiteLLM | `1.108.3` | `1.114.2` |
 
 The extras declare these lowest versions as their minimums. Earlier releases
