@@ -17,7 +17,7 @@ langchain = [
     "langgraph>=1.0.10",
 ]
 litellm = [
-    "litellm>=1.104.0",
+    "litellm>=1.108.3",
 ]
 
 [dependency-groups]

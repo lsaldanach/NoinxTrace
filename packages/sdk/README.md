@@ -101,7 +101,7 @@ recognizes specific keys and credential patterns in application data.
 | --- | --- | --- |
 | LangChain Core | `1.3.3` | `1.9.5` |
 | LangGraph | `1.0.10` | `1.3.5` |
-| LiteLLM | `1.104.0` | `1.114.2` |
+| LiteLLM | `1.108.3` | `1.114.2` |
 
 The extras declare these lowest versions as their minimums. Earlier releases
 have known vulnerabilities and are unsupported. Both columns run the offline
@@ -112,7 +112,8 @@ differs from the Python 3.12 lock.
 
 The SDK development group includes `integrations`, which selects both extras.
 The separate [lowest environment](compat/lowest/pyproject.toml) pins all three
-frameworks and uses the local SDK. From `packages/sdk`, with both locked
+frameworks and uses the local SDK. It requires Python 3.11 or newer because the
+patched `filelock` release that LiteLLM pulls in no longer supports 3.10. From `packages/sdk`, with both locked
 environments already synced, reproduce the checks offline with
 
 ```sh
