@@ -11,7 +11,7 @@ from sqlalchemy.exc import DBAPIError
 from app.core.authorization import Role
 from app.core.sessions import SessionPrincipal, SessionService
 from app.main import create_app
-from app.read import repository
+from app.read import metrics, repository
 from app.read.cursors import UTC, Position
 from app.read.presentation import span_summary
 
@@ -63,6 +63,69 @@ def assert_error(response, status, code):
         "request_id": response.headers["x-request-id"],
     }
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_metrics_validate_scope_window_and_recheck_access(trace_client, monkeypatch):
+    client, memberships = trace_client
+    params = {"project_id": str(PROJECT)}
+    trace = UUID(int=18)
+    reads = []
+
+    async def query(db, project_id, trace_id, window):
+        reads.append((project_id, trace_id, window))
+        return {"trace_count": 0}
+
+    monkeypatch.setattr(metrics, "trace_metrics", query)
+    path = "/v1/metrics"
+    response = client.get(path, params=params)
+    assert response.json() == {"trace_count": 0}
+    assert response.headers["cache-control"] == "no-store"
+    start, end = reads[0][2]
+    assert end - start == timedelta(days=31)
+    assert_error(
+        client.get(path, params={**params, "trace_id": str(trace)}), 404, "forbidden"
+    )
+    for extra in [
+        {"trace_id": "invalid"},
+        {"trace_id": str(trace), "started_from": "2026-01-01T00:00:00Z"},
+        {
+            "started_from": "2026-01-01T00:00:00Z",
+            "started_before": "2026-03-01T00:00:00Z",
+        },
+        {"price": "0"},
+    ]:
+        assert_error(client.get(path, params=params | extra), 400, "malformed_json")
+    assert_error(
+        client.get(path, params=[("project_id", str(PROJECT))] * 2),
+        400,
+        "malformed_json",
+    )
+    del memberships[PROJECT]
+    assert_error(client.get(path, params=params), 404, "forbidden")
+    client.cookies.clear()
+    assert_error(
+        client.get(path, params=params, headers={"Authorization": "Bearer synthetic"}),
+        401,
+        "unauthenticated",
+    )
+    assert reads == [(PROJECT, None, (start, end)), (PROJECT, trace, None)]
+
+
+def test_metrics_overflow_never_returns_partial_totals(trace_client, monkeypatch):
+    client, _ = trace_client
+    execute = ReadSession.execute
+
+    async def oversized(self, statement):
+        if not getattr(statement, "is_select", False):
+            return await execute(self, statement)
+        return SimpleNamespace(
+            one=lambda: SimpleNamespace(trace_count=1, elapsed=1, summed=1),
+            all=lambda: [None] * (metrics.MAX_BUCKETS + 1),
+        )
+
+    monkeypatch.setattr(ReadSession, "execute", oversized)
+    response = client.get("/v1/metrics", params={"project_id": str(PROJECT)})
+    assert_error(response, 413, "payload_too_large")
 
 
 def test_trace_cursor_keeps_window_and_rechecks_access(trace_client, monkeypatch):
@@ -171,7 +234,13 @@ def test_trace_read_requires_cookie_and_conceals_foreign_resources(
     )
 
 
-def test_trace_read_timeout_uses_safe_error_contract(trace_client, monkeypatch):
+@pytest.mark.parametrize(
+    ("path", "module", "name"),
+    [(PATH, repository, "list_traces"), ("/v1/metrics", metrics, "trace_metrics")],
+)
+def test_trace_read_timeout_uses_safe_error_contract(
+    trace_client, monkeypatch, path, module, name
+):
     client, _ = trace_client
 
     class Canceled(Exception):
@@ -180,8 +249,8 @@ def test_trace_read_timeout_uses_safe_error_contract(trace_client, monkeypatch):
     async def query(*args):
         raise DBAPIError(None, None, Canceled("synthetic database detail"))
 
-    monkeypatch.setattr(repository, "list_traces", query)
-    response = client.get(PATH, params={"project_id": str(PROJECT)})
+    monkeypatch.setattr(module, name, query)
+    response = client.get(path, params={"project_id": str(PROJECT)})
     assert_error(response, 503, "temporarily_unavailable")
     assert response.headers["retry-after"] == "5"
 

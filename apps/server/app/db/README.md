@@ -20,6 +20,20 @@ totals start at zero. The writer maintains the first start, counts, totals and
 `updated_at` in the same transaction as new spans. Runtime grants make span rows
 immutable for the application.
 
+## Token prices
+
+Apply `0006_token_costs` and the runtime grants below before starting writers.
+The owner appends server-wide `prices` rows with a UUID, exact provider/model,
+unique version per pair, uppercase three-letter currency and nonnegative
+decimal input and output rates per million tokens. Use up to 12 fractional
+digits. The latest `effective_from` at or before the span start supersedes older
+versions. Optional `effective_until` is exclusive. A gap leaves cost unknown.
+
+Ingestion records one estimate per new model span in the same transaction.
+Keep referenced prices immutable and publish changes as new versions. Existing
+spans without a snapshot stay unpriced. Downgrading to `0005_jobs` drops both
+pricing tables and all estimates. Restore a backup to recover price history.
+
 ## Ingest keys
 
 `ingest_keys` holds one row per key: the public ID, the project, a 32-byte
@@ -47,6 +61,8 @@ GRANT CONNECT ON DATABASE noinxtrace TO noinxtrace_runtime;
 GRANT USAGE ON SCHEMA public TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.traces TO noinxtrace_runtime;
 GRANT SELECT, INSERT ON public.spans TO noinxtrace_runtime;
+GRANT SELECT ON public.prices TO noinxtrace_runtime;
+GRANT SELECT, INSERT ON public.usage_estimates TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime;
 GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime;
 GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime;

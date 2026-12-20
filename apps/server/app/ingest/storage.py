@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.db.models import Span, Trace
 from app.ingest.errors import IngestError
 from app.ingest.validation import Batch, started_at
+from app.pricing import record_estimates
 
 
 def _normalize_numbers(value):
@@ -175,7 +176,13 @@ async def commit_batch(
         for index, (span_id, fingerprint) in enumerate(entries):
             if fingerprints[span_id] != fingerprint:
                 raise IngestError(409, "span_conflict", f"/spans/{index}")
-        await _update_traces(db, project_id, [rows[span_id] for span_id in accepted])
+        inserted = [rows[span_id] for span_id in accepted]
+        await record_estimates(
+            db,
+            project_id,
+            [row["span_id"] for row in inserted if row["kind"] == "model"],
+        )
+        await _update_traces(db, project_id, inserted)
 
     return {
         "batch_id": batch.batch_id,

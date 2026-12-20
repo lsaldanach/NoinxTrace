@@ -16,6 +16,7 @@ Validate caller, scope, media type and resource limits before passing data to do
 | `POST /v1/ingest` | bearer ingest key | Commit a completed span batch and return `batch_id`, `accepted` and `duplicates`. |
 | `GET /v1/traces` | cookie, viewer or above | List trace summaries with structured filters. |
 | `GET /v1/traces/{trace_id}` | cookie, viewer or above | Inspect one trace summary and a page of span metadata. |
+| `GET /v1/metrics` | cookie, viewer or above | Trace timing, leaf usage and spend by price version and currency. |
 
 `deps.py` provides `ingest_principal` (bearer key only), `dashboard_session` and
 `project_access(action)`. Every response carries
@@ -26,6 +27,26 @@ routes return `403 forbidden` for foreign projects and insufficient roles. A sta
 key returns `409` with code `forbidden`, and a body that fails validation returns
 `400 malformed_json`. The contract has no `not_found`, `conflict` or
 `invalid_request` code, so these reuse the closest one.
+
+## Trace metrics
+
+Pass `project_id` and either a single `trace_id` or the trace list's optional
+`started_from` and `started_before` bounds. The same 31-day window, session,
+membership, query-size and timeout rules apply. The response covers every
+span of each selected trace, including spans finishing outside the window.
+
+`elapsed_trace_ns_sum` sums the interval from earliest start to latest end
+within each trace. `span_duration_ns_sum` sums all durations including overlap.
+Usage counts each model span with no recorded child in that project and trace.
+A late child can change the set of leaves. Known token totals are null when
+no leaf reports that direction. Missing input and output counts can overlap.
+
+`estimated_spend` contains exact decimal strings grouped by currency, price
+version, provider and model. Unknown calls contribute only to known token
+counts and the relevant unknown counters. `unknown_cost_by_reason` distinguishes
+`missing_usage`, `missing_price` and legacy `not_estimated` spans. More than
+1,024 combined price and unknown groups returns `413 payload_too_large` so
+the caller can narrow the query.
 
 ## Planned contents
 

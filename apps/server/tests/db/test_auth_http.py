@@ -51,6 +51,8 @@ GRANT USAGE ON SCHEMA public TO {role};
 GRANT SELECT ON public.projects TO {role};
 GRANT SELECT, INSERT, UPDATE ON public.traces TO {role};
 GRANT SELECT, INSERT ON public.spans TO {role};
+GRANT SELECT ON public.prices TO {role};
+GRANT SELECT, INSERT ON public.usage_estimates TO {role};
 GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO {role};
 GRANT SELECT ON public.principals, public.memberships TO {role};
 GRANT UPDATE (password_hash) ON public.principals TO {role};
