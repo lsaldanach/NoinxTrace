@@ -17,7 +17,8 @@ langchain = [
     "langgraph>=1.2.14",
 ]
 litellm = [
-    "litellm>=1.108.3",
+    # Python 3.10 has no patched filelock in LiteLLM's dependency chain.
+    "litellm>=1.108.3; python_version >= '3.11'",
 ]
 
 [dependency-groups]

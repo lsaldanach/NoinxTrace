@@ -103,7 +103,10 @@ recognizes specific keys and credential patterns in application data.
 | LangGraph | `1.2.14` | `1.3.5` |
 | LiteLLM | `1.108.3` | `1.114.2` |
 
-The extras declare these lowest versions as their minimums. Earlier releases
+The extras declare these lowest versions as their minimums. The `litellm`
+extra installs LiteLLM only on Python 3.11 or newer: on Python 3.10 its
+dependency chain resolves to a `filelock` release with published advisories
+and no patched version, so the LiteLLM callback is unsupported there. Earlier releases
 have known vulnerabilities and are unsupported. Both columns run the offline
 callback fixtures. The tests use LangChain fake models, compiled LangGraph
 graphs and LiteLLM mock completions. On Python 3.10 the SDK lock resolves
