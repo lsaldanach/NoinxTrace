@@ -32,7 +32,7 @@ export default function TraceLayout({ children }: Readonly<{ children: React.Rea
         </nav>
         <div className="sidebar-footer">
           <span className="local-dot" aria-hidden="true" />
-          Local sandbox
+          {pathname === "/traces/states" ? "Local preview" : "Trace dashboard"}
         </div>
       </aside>
       <div className="workspace">
@@ -40,7 +40,9 @@ export default function TraceLayout({ children }: Readonly<{ children: React.Rea
           <div className="breadcrumb">
             <span>Workspace</span><ChevronRight size={14} aria-hidden="true" /><strong>{current.label}</strong>
           </div>
-          <span className="fixture-tag"><FlaskConical size={14} aria-hidden="true" /> Synthetic data</span>
+          {pathname === "/traces/states" && (
+            <span className="fixture-tag"><FlaskConical size={14} aria-hidden="true" /> Synthetic data</span>
+          )}
         </header>
         <main className="workspace-main" id="main-content" tabIndex={-1}>{children}</main>
         <footer className="workspace-footer">

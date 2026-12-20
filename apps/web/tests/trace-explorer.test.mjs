@@ -1,0 +1,205 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { browserPath, openBrowser } from "./chromium.mjs";
+import { startProductionServer } from "./production-server.mjs";
+
+const projectA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const projectB = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const traceA = "11111111-1111-1111-1111-111111111111";
+const traceB = "22222222-2222-2222-2222-222222222222";
+
+// Install before hydration. Deliberately ignore aborts to exercise stale completions.
+function installDouble(projectA, projectB, traceA, traceB) {
+  const nativeFetch = window.fetch;
+  const api = window.api = { reads: [], deletes: [], proof: "test-proof" };
+  const memberships = [
+    { project_id: projectA, name: "Alpha", role: "viewer" },
+    { project_id: projectB, name: "Beta", role: "operator" },
+  ];
+  const failure = (status) => Response.json({ message: "private-error-marker" }, { status });
+  window.fetch = async (path, options) => {
+    if (typeof path !== "string" || !path.startsWith("/v1/")) return nativeFetch(path, options);
+    if (options.credentials !== "same-origin" || options.mode !== "same-origin"
+      || options.cache !== "no-store" || options.redirect !== "error") return failure(400);
+    const url = new URL(path, location.origin);
+    if (url.pathname === "/v1/session") {
+      if (options.method === "POST") {
+        if (JSON.parse(options.body).password !== "fixture-password") return failure(401);
+        document.cookie = "fixture=active; Path=/; SameSite=Strict";
+      }
+      if (!document.cookie.includes("fixture=active")) return failure(401);
+      if (options.method === "DELETE") {
+        const proof = options.headers["X-CSRF-Token"];
+        api.deletes.push(proof);
+        if (proof !== api.proof) return failure(403);
+        if (api.failLogout) return failure(503);
+        document.cookie = "fixture=; Path=/; Max-Age=0";
+        return new Response(null, { status: 204 });
+      }
+      return Response.json({
+        csrf_token: api.proof, memberships: api.noAccess ? [] : memberships,
+        expires_at: new Date(Date.now() + (api.lifetime ?? 300_000)).toISOString(),
+        idle_timeout_seconds: 1800,
+      });
+    }
+    const params = url.searchParams;
+    const project = params.get("project_id");
+    if (![projectA, projectB].includes(project)) return failure(404);
+    const trace_id = project === projectA ? traceA : traceB;
+    const summary = {
+      trace_id, started_at: "2026-12-18T10:00:00.000000Z", span_count: 2, error_count: 1,
+      input_tokens: 20, output_tokens: 12,
+    };
+    api.reads.push(path);
+    if (api.delay) {
+      api.delay = false;
+      await new Promise((resolve) => { api.release = resolve; });
+      api.aborted = options.signal.aborted;
+    }
+    if (api.status) {
+      const status = api.status;
+      api.status = 0;
+      return failure(status);
+    }
+    if (url.pathname === "/v1/traces") {
+      const empty = params.get("status") === "cancelled";
+      return Response.json({
+        traces: empty ? [] : [summary],
+        next_cursor: empty || params.has("cursor") ? null : "fixture-cursor",
+      });
+    }
+    if (url.pathname !== "/v1/traces/" + trace_id) return failure(404);
+    return Response.json({
+      trace: summary,
+      spans: [{
+        span_id: trace_id, name: params.has("cursor") ? "second span" : "<b>private-prompt</b>",
+        kind: "agent", status: "error", duration_ns: 1000, input: { value: "excluded-marker" },
+      }],
+      next_cursor: params.has("cursor") ? null : "detail-cursor",
+    });
+  };
+  window.choose = (selector, value) => {
+    const field = document.querySelector(selector);
+    field.value = value;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  window.login = (password = "fixture-password") => {
+    document.querySelector("input").value = "fictional-user";
+    document.querySelector("input[type=password]").value = password;
+    document.querySelector("form").requestSubmit();
+  };
+  window.clickButton = (label) => Array.from(document.querySelectorAll("button"))
+    .find((button) => button.textContent === label).click();
+  window.hasText = (text) => document.body?.innerText.includes(text);
+}
+
+test("scoped explorer in Chromium", {
+  skip: !browserPath && "Set CHROME_PATH to an installed Chromium browser",
+}, async (t) => {
+  const origin = await startProductionServer(t);
+  const { send, evaluate, waitFor, key } = await openBrowser(t);
+  await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(${installDouble})(...${JSON.stringify([projectA, projectB, traceA, traceB])})`,
+  });
+  const resize = (width) => send("Emulation.setDeviceMetricsOverride", {
+    width, height: 860, deviceScaleFactor: 1, mobile: false,
+  });
+  const login = async () => {
+    await waitFor("document.querySelector('form')");
+    await evaluate("login()");
+    await waitFor(`hasText('${traceA}')`);
+  };
+  const status = (value) => evaluate(`choose('[aria-label="Filter by span status"]', '${value}')`);
+  const project = (id) => evaluate(`choose('.project-field select', '${id}')`);
+  const noPrivateHistory = async () => {
+    const state = await evaluate("JSON.stringify([location.href, history.state, sessionStorage, localStorage])");
+    assert.doesNotMatch(state, /private-prompt|fixture-password|test-proof|fictional-user|fixture-cursor|detail-cursor|excluded-marker/);
+  };
+
+  await resize(390);
+  await send("Page.navigate", { url: origin + "/traces" });
+  await waitFor("document.querySelector('form')");
+  await evaluate("login('wrong')");
+  await waitFor("hasText('incorrect')");
+  assert.equal(await evaluate("document.querySelector('input[type=password]').value"), "");
+  await login();
+  assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
+  await status("error");
+  await evaluate(`choose('[aria-label="Time range"]', '7')`);
+  await waitFor("api.reads.at(-1).includes('started_from') && document.querySelector('.trace-open')");
+  await evaluate("clickButton('Next')");
+  await waitFor("hasText('Page 2')");
+  assert.match(await evaluate("api.reads.at(-1)"), /cursor=fixture-cursor.*status=error/);
+  await evaluate("clickButton('Previous')");
+  await waitFor("hasText('Page 1')");
+  await evaluate("document.querySelector('.trace-open').focus()");
+  await key("Enter", 13);
+  await waitFor("hasText('<b>private-prompt</b>')");
+  assert.equal(await evaluate("document.querySelector('dialog b') || hasText('excluded-marker')"), false);
+  await evaluate("document.querySelector('dialog .trace-pagination button:last-child').click()");
+  await waitFor("hasText('second span')");
+  await noPrivateHistory();
+  await key("Escape", 27);
+  await waitFor("!document.querySelector('dialog') && document.activeElement.matches('.trace-open')");
+  await evaluate("window.beforeReload = true");
+  await send("Page.reload");
+  await waitFor("!window.beforeReload && window.api?.reads.length && document.querySelector('.trace-open')");
+  assert.match(await evaluate("api.reads[0]"), /status=error.*started_from=.*started_before=/);
+  await resize(1440);
+  assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
+
+  await evaluate("api.delay = true");
+  await status("success");
+  await waitFor("api.release && hasText('Loading traces')");
+  await project(projectB);
+  await waitFor(`hasText('${traceB}')`);
+  await evaluate("api.release()");
+  await waitFor("api.aborted");
+  assert.equal(await evaluate(`hasText('${traceA}')`), false);
+  assert.equal(await evaluate("api.reads.at(-1)"), "/v1/traces?project_id=" + projectB);
+  await status("cancelled");
+  await waitFor("hasText('No matching traces')");
+  await evaluate("api.status = 503; clickButton('Reset filters')");
+  await waitFor("hasText('Retry')");
+  assert.equal(await evaluate("hasText('private-error-marker')"), false);
+  await evaluate("clickButton('Retry')");
+  await waitFor(`hasText('${traceB}')`);
+  await evaluate("api.status = 404; document.querySelector('.trace-open').click()");
+  await waitFor("hasText('Refresh access')");
+  assert.equal(await evaluate(`hasText('${traceB}')`), false);
+  await project(projectA);
+  await waitFor(`hasText('${traceA}')`);
+  await evaluate("api.status = 401; clickButton('Next')");
+  await waitFor("hasText('session expired')");
+  assert.equal(await evaluate(`hasText('${traceA}')`), false);
+
+  await evaluate("api.noAccess = true; login()");
+  await waitFor("hasText('No project access')");
+  await evaluate("clickButton('Sign out')");
+  await waitFor("document.querySelector('form')");
+  await evaluate("api.noAccess = false; api.lifetime = 1000");
+  await login();
+  await waitFor("hasText('session expired')");
+  await evaluate("api.lifetime = 300000");
+  await login();
+  await evaluate("api.failLogout = true; clickButton('Sign out')");
+  await waitFor("hasText('Retry sign-out')");
+  assert.equal(await evaluate(`hasText('${traceA}')`), false);
+  await evaluate("api.proof = 'replacement'; clickButton('Retry sign-out')");
+  await waitFor("hasText('Check current session')");
+  assert.equal(await evaluate("api.deletes.at(-1)"), "test-proof");
+  await evaluate("api.failLogout = false; clickButton('Check current session')");
+  await waitFor(`hasText('${traceA}')`);
+
+  // Keep an authenticated entry behind the current one and navigate back to it after logout.
+  await send("Page.navigate", { url: origin + "/traces?visit=second" });
+  await waitFor(`location.search && window.hasText?.('${traceA}')`);
+  await evaluate("clickButton('Sign out')");
+  await waitFor("document.querySelector('form')");
+  assert.deepEqual(await evaluate("api.deletes"), ["test-proof"]);
+  await evaluate("history.back()");
+  await waitFor("!location.search && document.querySelector('form')");
+  assert.equal(await evaluate(`hasText('${traceA}') || hasText('${traceB}')`), false);
+  await noPrivateHistory();
+});

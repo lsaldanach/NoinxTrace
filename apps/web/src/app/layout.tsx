@@ -5,7 +5,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "NoinxTrace", template: "%s · NoinxTrace" },
-  description: "Explore local synthetic telemetry from agent workflows.",
+  description: "Explore traces from agent workflows.",
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
