@@ -88,6 +88,15 @@ class MemoryTransaction:
             fingerprints[span_id] = self.staged[key]["ingest_fingerprint"]
         return accepted, fingerprints
 
+    async def record_estimates(self, db, project, span_ids):
+        assert db is self
+        assert set(span_ids) == {
+            key[1]
+            for key, row in self.staged.items()
+            if key not in self.rows and key[0] == project and row["kind"] == "model"
+        }
+        assert len(set(span_ids)) == len(span_ids)
+
     async def update_traces(self, db, project, rows):
         assert db is self
         assert all((project, row["span_id"]) in self.staged for row in rows)
@@ -98,6 +107,7 @@ def endpoint(probe_app, monkeypatch):
     database = MemoryTransaction()
     monkeypatch.setattr(storage, "_lock_trace", database.lock_trace)
     monkeypatch.setattr(storage, "_insert_spans", database.insert_spans)
+    monkeypatch.setattr(storage, "record_estimates", database.record_estimates)
     monkeypatch.setattr(storage, "_update_traces", database.update_traces)
     app = probe_app(session_factory=database.session)
 

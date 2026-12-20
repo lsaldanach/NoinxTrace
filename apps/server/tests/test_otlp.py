@@ -73,6 +73,7 @@ def endpoint(probe_app, auth_settings, monkeypatch):
     db = MemoryTransaction()
     monkeypatch.setattr(storage, "_lock_trace", db.lock_trace)
     monkeypatch.setattr(storage, "_insert_spans", db.insert_spans)
+    monkeypatch.setattr(storage, "record_estimates", db.record_estimates)
     monkeypatch.setattr(storage, "_update_traces", db.update_traces)
 
     def build(**settings):

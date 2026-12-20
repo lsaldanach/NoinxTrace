@@ -60,7 +60,6 @@ def test_jobs_migration_sql_matches_models_and_reverses_in_dependency_order(
     config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
     config.output_buffer = StringIO()
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == [REVISION]
     assert scripts.get_revision(REVISION).down_revision == PREVIOUS
 
     command.upgrade(config, f"{PREVIOUS}:{REVISION}", sql=True)

@@ -44,6 +44,8 @@ with patch(
         "sessions",
         "auth_throttles",
         "jobs",
+        "prices",
+        "usage_estimates",
         "project_job_budgets",
     }
 """,

@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -222,6 +223,62 @@ class Span(Base):
         ),
         sa.Index(
             "ix_spans_project_trace_parent", "project_id", "trace_id", "parent_span_id"
+        ),
+    )
+
+
+class Price(Base):
+    __tablename__ = "prices"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    provider: Mapped[str] = mapped_column(sa.String(64))
+    model: Mapped[str] = mapped_column(sa.String(128))
+    version: Mapped[str] = mapped_column(sa.String(64))
+    currency: Mapped[str] = mapped_column(sa.String(3))
+    input_per_million: Mapped[Decimal] = mapped_column(sa.Numeric(20, 12))
+    output_per_million: Mapped[Decimal] = mapped_column(sa.Numeric(20, 12))
+    effective_from: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    effective_until: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+    __table_args__ = (
+        sa.UniqueConstraint("provider", "model", "version"),
+        sa.UniqueConstraint("provider", "model", "effective_from"),
+        sa.CheckConstraint("currency ~ '^[A-Z]{3}$'", name="currency"),
+        sa.CheckConstraint("version <> ''", name="version"),
+        sa.CheckConstraint(
+            "input_per_million >= 0 AND input_per_million < 100000000 AND "
+            "output_per_million >= 0 AND output_per_million < 100000000",
+            name="rates",
+        ),
+        sa.CheckConstraint(
+            "isfinite(effective_from) AND (effective_until IS NULL OR "
+            "(isfinite(effective_until) AND effective_from < effective_until))",
+            name="interval",
+        ),
+    )
+
+
+class UsageEstimate(Base):
+    __tablename__ = "usage_estimates"
+
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    span_id: Mapped[UUID] = mapped_column(primary_key=True)
+    price_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("prices.id"))
+    amount: Mapped[Decimal | None] = mapped_column(sa.Numeric(38, 18))
+    state: Mapped[str] = mapped_column(sa.String(13))
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "span_id"],
+            ["spans.project_id", "spans.span_id"],
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint(
+            "(state = 'estimated' AND price_id IS NOT NULL AND amount IS NOT NULL "
+            "AND amount >= 0 AND amount < 100000000000000000000) OR "
+            "(state IN ('missing_usage', 'missing_price') AND "
+            "price_id IS NULL AND amount IS NULL)",
+            name="state",
         ),
     )
 

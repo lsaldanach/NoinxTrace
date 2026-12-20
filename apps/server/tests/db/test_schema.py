@@ -16,7 +16,7 @@ from app.db.models import Project, Span, Trace
 STARTED_AT = datetime(2025, 1, 1, tzinfo=UTC)
 BASELINE = "0001_baseline"
 INGEST_KEYS = "0002_ingest_keys"
-HEAD = "0005_jobs"
+HEAD = "0006_token_costs"
 BASELINE_TABLES = {"projects", "traces", "spans"}
 INGEST_KEY_TABLES = BASELINE_TABLES | {"ingest_keys"}
 TABLES = INGEST_KEY_TABLES | {
@@ -26,6 +26,8 @@ TABLES = INGEST_KEY_TABLES | {
     "auth_throttles",
     "project_job_budgets",
     "jobs",
+    "prices",
+    "usage_estimates",
 }
 
 CONSTRAINTS = sa.text("""
