@@ -39,8 +39,10 @@ There is no default account and no HTTP bootstrap route. `bootstrap` runs on
 the host with the schema owner's `NOINXTRACE_DATABASE_URL`, refuses when any
 principal exists, and creates the first project, administrator and membership
 in one transaction. Without `--generate-password` it asks twice on a hidden
-prompt. With it, the password is printed once on standard output and never
-logged, stored or taken from arguments or the environment. `set-password`
+prompt. With it, both commands require an interactive terminal on standard
+output and display the generated password once there. If standard output is
+non-interactive, the command exits with status 1 before accessing the database.
+Rerun in an interactive terminal or omit the flag to type a password. `set-password`
 replaces a password and ends every session of that account. The serving process
 uses the runtime role, which cannot create accounts. See
 [Runtime boundaries](app/core/README.md#dashboard-sessions) for settings.
@@ -74,10 +76,9 @@ uvicorn app.main:create_app --factory --proxy-headers --forwarded-allow-ips=<pro
   operator on the host runs `set-password` for the account: it replaces the
   password, ends its sessions and clears that account's lockout. Without it,
   a lockout ends on its own after `NOINXTRACE_LOGIN_LOCKOUT_SECONDS`.
-- `--generate-password` prints the password once on standard output. Do not run
-  it with output redirected to a file or a log, in CI, or in a recorded or
-  shared terminal. Store the password in a password manager at once, and if
-  it was exposed, replace it with `set-password`.
+- Use `--generate-password` from a private, unrecorded terminal. Pipes and
+  redirected output are refused. Store the password in a password manager at
+  once, and if it was exposed, replace it with `set-password`.
 
 Dependencies added for this: `fastapi` (HTTP framework named by the
 architecture), `argon2-cffi` (Argon2id, which the standard library lacks) and,
