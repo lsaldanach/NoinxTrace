@@ -183,6 +183,15 @@
 .skeletons span { height: 14px; border-radius: 5px; background: #eeedf7; }
 .skeletons span:last-child { width: 70%; }
 
+.session-card, .session-form, .session-form label, .project-field { display: grid; gap: 12px; }
+.session-card { max-width: 400px; padding: 24px; font-size: 14px; }
+.session-card h2 { font-size: 18px; font-weight: 700; }
+.session-form label, .project-field { gap: 5px; font-size: 13px; font-weight: 600; }
+.session-card [role="alert"] { color: #a42940; }
+.project-field { max-width: 320px; margin-bottom: 18px; }
+.project-field select { min-width: 0; width: 100%; }
+.span-list li { display: grid; gap: 2px; padding-block: 10px; overflow-wrap: anywhere; border-top: 1px solid var(--border); font-size: 14px; }
+.span-list span { color: var(--muted-foreground); font-size: 12px; }
 @media (max-width: 1050px) {
   .shell { grid-template-columns: 178px minmax(0, 1fr); }
   .workspace-main, .topbar, .workspace-footer { padding-inline: 21px; }
@@ -216,6 +225,9 @@
   .health-list { padding-top: 10px; }
   .trace-card-heading { padding: 12px; }
   .table-filters { width: 100%; flex-wrap: nowrap; }
+  .trace-card .table-filters { flex-wrap: wrap; }
+  .trace-card .state-select { flex: 1; }
+  .trace-dialog .trace-pagination { padding-inline: 0; flex-wrap: wrap; }
   .trace-search { flex: 1; min-width: 0; }
   .trace-table th, .trace-table td { padding-inline: 6px; }
   .trace-table td:first-child, .trace-table th:first-child { padding-left: 12px; }

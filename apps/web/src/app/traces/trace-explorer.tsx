@@ -1,0 +1,234 @@
+"use client";
+
+import { Activity, ArrowUpRight, X } from "lucide-react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+
+import { LoadingResults } from "@/components/result-states";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/fields";
+import {
+  ApiError, defaultFilters, inspectTrace, isTraceStatus, listTraces, traceStatuses,
+  type TraceFilters,
+} from "@/lib/trace-api";
+
+type Access = {
+  projectId: string;
+  scopeSignal: AbortSignal;
+  onExpired: () => void;
+  onRead: (startedAt: number) => boolean;
+  onDenied: () => void;
+};
+
+type ExplorerProps = Omit<Access, "onDenied"> & {
+  initialFilters: TraceFilters;
+  onFilters: (filters: TraceFilters) => void;
+  onReloadSession: () => void;
+};
+
+type Page<T> = { kind: "loading" | "failed" | "invalid" } | { kind: "ready"; data: T };
+
+function usePage<T extends { next_cursor: string | null }>(
+  access: Access, load: (cursor: string | null, signal: AbortSignal) => Promise<T>,
+) {
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const [page, setPage] = useState<Page<T>>({ kind: "loading" });
+  const request = useEffectEvent(load);
+  // Callbacks may change identity on every render. Keep them out of the effect
+  // dependencies so a parent re-render never aborts and repeats a read.
+  const accepted = useEffectEvent(access.onRead);
+  const expired = useEffectEvent(access.onExpired);
+  const denied = useEffectEvent(access.onDenied);
+  const { scopeSignal } = access;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([scopeSignal, controller.signal]);
+    const startedAt = Date.now();
+    async function read() {
+      try {
+        const data = await request(cursors[cursors.length - 1], signal);
+        if (!signal.aborted && accepted(startedAt)) setPage({ kind: "ready", data });
+      } catch (error) {
+        if (signal.aborted) return;
+        const status = error instanceof ApiError ? error.status : 0;
+        if (status === 401) expired();
+        else if (status === 403 || status === 404) denied();
+        else setPage({ kind: status === 400 ? "invalid" : "failed" });
+      }
+    }
+    void read();
+    return () => controller.abort();
+  }, [cursors, scopeSignal]);
+
+  function go(next: (string | null)[]) {
+    setPage({ kind: "loading" });
+    setCursors(next);
+  }
+
+  const next = page.kind === "ready" ? page.data.next_cursor : null;
+  const pagination = (
+    <div className="trace-pagination">
+      <Button variant="outline" disabled={cursors.length === 1}
+        onClick={() => go(cursors.slice(0, -1))}>Previous</Button>
+      <span aria-live="polite">Page {cursors.length}</span>
+      <Button variant="outline" disabled={!next} onClick={() => go([...cursors, next])}>Next</Button>
+    </div>
+  );
+  const failure = (
+    <div className="result-state">
+      {page.kind === "invalid" ? (
+        <>
+          <p role="alert">This page is no longer available.</p>
+          <Button onClick={() => go([null])}>Start over</Button>
+        </>
+      ) : (
+        <>
+          <p role="alert">Couldn't load this page.</p>
+          <Button onClick={() => go([...cursors])}>Retry</Button>
+        </>
+      )}
+    </div>
+  );
+  return { page, pagination, failure };
+}
+
+function TraceDialog({ access, traceId, close }: { access: Access; traceId: string; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { page, pagination, failure } = usePage(access, (cursor, signal) =>
+    inspectTrace(access.projectId, traceId, cursor, signal));
+
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+
+  return (
+    <dialog ref={dialog} className="trace-dialog" aria-labelledby="detail-title" onClose={close}>
+      <div className="dialog-body">
+        <div className="dialog-header">
+          <h2 id="detail-title">Trace details</h2>
+          <Button variant="ghost" aria-label="Close" onClick={() => dialog.current?.close()}>
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+        <p className="break-all font-mono text-xs">{traceId}</p>
+        {page.kind === "loading" ? <p role="status">Loading spans…</p> : page.kind === "ready" ? (
+          <>
+            <p className="my-4 text-sm">{page.data.trace.span_count} spans · {page.data.trace.error_count} errors</p>
+            <ol className="span-list" aria-label="Spans">
+              {page.data.spans.map((span) => (
+                <li key={span.span_id}>
+                  <strong><bdi>{span.name}</bdi></strong>
+                  <span>{span.kind} · {span.status} · {(span.duration_ns / 1e6).toLocaleString("en-US")} ms</span>
+                </li>
+              ))}
+            </ol>
+            {!page.data.spans.length && <p role="status">No spans on this page.</p>}
+            {pagination}
+          </>
+        ) : failure}
+      </div>
+    </dialog>
+  );
+}
+
+function TraceList({ access, filters, reset }: { access: Access; filters: TraceFilters; reset: () => void }) {
+  const [anchor] = useState(Date.now);
+  const [selected, setSelected] = useState<string>();
+  const { page, pagination, failure } = usePage(access, (cursor, signal) =>
+    listTraces(access.projectId, filters, anchor, cursor, signal));
+  if (page.kind === "loading") return <LoadingResults />;
+  if (page.kind !== "ready") return failure;
+  const filtered = filters.status || filters.days !== defaultFilters.days;
+
+  return (
+    <>
+      {page.data.traces.length ? (
+        <table className="trace-table">
+          <thead>
+            <tr>
+              <th scope="col" aria-sort="descending">Trace · Started (UTC)</th>
+              <th scope="col">Spans</th>
+              <th scope="col">Errors</th>
+              <th scope="col" className="wide-cell">Known input tokens</th>
+              <th scope="col" className="wide-cell">Known output tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {page.data.traces.map((trace) => (
+              <tr key={trace.trace_id}>
+                <td>
+                  <button className="trace-open" type="button" onClick={() => setSelected(trace.trace_id)}>
+                    <span className="trace-operation-icon"><Activity size={16} aria-hidden="true" /></span>
+                    <span>
+                      <strong className="font-mono">{trace.trace_id}</strong>
+                      <small><time dateTime={trace.started_at}>{trace.started_at.slice(0, 19).replace("T", " ")}</time></small>
+                    </span>
+                    <ArrowUpRight size={14} className="trace-arrow" aria-hidden="true" />
+                  </button>
+                </td>
+                <td>{trace.span_count}</td>
+                <td>{trace.error_count}</td>
+                <td className="wide-cell">{trace.input_tokens}</td>
+                <td className="wide-cell">{trace.output_tokens}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="result-state">
+          <h3 role="status">{filtered ? "No matching traces" : "No traces in this time range"}</h3>
+          {filtered && <Button variant="outline" onClick={reset}>Reset filters</Button>}
+        </div>
+      )}
+      {pagination}
+      {selected && <TraceDialog access={access} traceId={selected} close={() => setSelected(undefined)} />}
+    </>
+  );
+}
+
+export function TraceExplorer({ initialFilters, onFilters, onReloadSession, ...scope }: ExplorerProps) {
+  const [filters, setFilters] = useState(initialFilters);
+  const [denied, setDenied] = useState(false);
+  const denyAccess = useCallback(() => setDenied(true), []);
+
+  function apply(next: TraceFilters) {
+    onFilters(next);
+    setFilters(next);
+  }
+
+  if (denied) return (
+    <Card className="session-card">
+      <p role="alert">Project or trace unavailable. Check your project access.</p>
+      <Button onClick={onReloadSession}>Refresh access</Button>
+    </Card>
+  );
+
+  return (
+    <Card className="trace-card" aria-labelledby="results-title">
+      <div className="trace-card-heading">
+        <h2 id="results-title">Recent traces</h2>
+        <div className="table-filters">
+          <select className="state-select" aria-label="Filter by span status" value={filters.status}
+            onChange={(event) => {
+              const status = event.currentTarget.value;
+              if (status === "" || isTraceStatus(status)) apply({ ...filters, status });
+            }}>
+            <option value="">All span statuses</option>
+            {traceStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+          </select>
+          <select className="state-select" aria-label="Time range" value={filters.days}
+            onChange={(event) => {
+              const days = Number(event.currentTarget.value);
+              if (days === 1 || days === 7 || days === 31) apply({ ...filters, days });
+            }}>
+            <option value="1">Last 24 hours</option>
+            <option value="7">Last 7 days</option>
+            <option value="31">Last 31 days</option>
+          </select>
+        </div>
+      </div>
+      <TraceList key={`${filters.status}-${filters.days}`} access={{ ...scope, onDenied: denyAccess }}
+        filters={filters} reset={() => apply(defaultFilters)} />
+    </Card>
+  );
+}
