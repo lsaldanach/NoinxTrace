@@ -14,20 +14,63 @@ Validate caller, scope, media type and resource limits before passing data to do
 | `GET /v1/projects/{id}` | cookie, viewer or above | Project name and the caller's role. |
 | `/v1/projects/{id}/ingest-keys` (list, create) and `/{public_id}/rotate`, `/revoke` | cookie, administrator; writes need origin and CSRF | Key administration. |
 | `POST /v1/ingest` | bearer ingest key | Commit a completed span batch and return `batch_id`, `accepted` and `duplicates`. |
+| `GET /v1/traces` | cookie, viewer or above | List trace summaries with structured filters. |
+| `GET /v1/traces/{trace_id}` | cookie, viewer or above | Inspect one trace summary and a page of span metadata. |
 
 `deps.py` provides `ingest_principal` (bearer key only), `dashboard_session` and
 `project_access(action)`. Every response carries
 `Cache-Control: no-store`, a server-assigned `X-Request-ID` and
 `X-Content-Type-Options: nosniff`. Error bodies have `code` and `request_id`,
-with an optional public schema `pointer` on ingestion errors. Foreign projects
-and insufficient dashboard roles return `403 forbidden`. A state conflict on a
+with an optional public schema `pointer` on ingestion errors. Project and key
+routes return `403 forbidden` for foreign projects and insufficient roles. A state conflict on a
 key returns `409` with code `forbidden`, and a body that fails validation returns
 `400 malformed_json`. The contract has no `not_found`, `conflict` or
 `invalid_request` code, so these reuse the closest one.
 
 ## Planned contents
 
-`traces.py`, `playground.py`, dataset and evaluation routes.
+`playground.py`, dataset and evaluation routes.
+
+## Trace reads
+
+Both routes require a `project_id` query parameter. An unauthorized or unknown
+project and an out-of-scope or unknown trace return the same `404 forbidden`
+body. A missing or invalid session returns `401 unauthenticated`. Invalid
+queries and cursors return `400 malformed_json`, using the existing v1 codes.
+The encoded query string is capped at 8 KiB.
+Read statements time out after two seconds and return `503 temporarily_unavailable`.
+
+Set `limit` to 1–100 on either route. The default is 25. Pass the opaque
+`next_cursor` back as `cursor` with the same project, route, and filters. A null
+cursor ends the current result set. Rotating the active ingest pepper invalidates
+existing cursors. Each request rechecks membership. New traces or spans can
+appear beyond the cursor between requests. Late spans can move a trace's start
+and change its position. Start a fresh query to refresh the view.
+
+The list returns `traces` and `next_cursor`, ordered by descending
+`(started_at, trace_id)`. These optional query parameters filter the list.
+
+| Parameter | Meaning |
+| --- | --- |
+| `started_from`, `started_before` | Inclusive lower and exclusive upper trace start in UTC with a `Z` suffix. The range is at most 31 days, within 2000–2099. One bound selects up to 31 days adjacent to that bound. The default is the 31 days before the first page request. |
+| `status` | A span has status `success`, `error` or `cancelled`. |
+| `model` | A span has this exact model label (up to 128 characters). |
+| `attributes` | URL-encoded JSON object with one or both of `environment` and `service.name`, each an exact string value of 1–128 characters. All specified entries must be contained in the span's stored JSONB. NT-09 drops incoming attributes, so the filter matches only rows with retained attributes. |
+
+When combined, `status`, `model` and `attributes` must match the same span.
+Trace summaries include start and update timestamps, span and error counts,
+and sums of known token counts.
+
+Detail returns `trace`, `spans` and `next_cursor`, with spans in ascending
+`(started_at, span_id)` order. `parent_missing` marks a non-null parent ID that
+has no match in the same project and trace. Parents on another page still count
+as present. `trace.partial` marks an empty or incomplete graph, including
+cycles. For traces above 1,024 spans, `graph_checked` is false and `partial`
+is conservatively true. Parent checks still apply to each returned span.
+Capture fields contain only `masked` or `omitted` state, or null if no state was
+reported. The response excludes capture values and attribute objects. Events
+include names and offsets and errors include safe class and code identifiers.
+Event arrays above 32 KiB in stored JSON text are omitted from the span response.
 
 ## Span ingestion
 
