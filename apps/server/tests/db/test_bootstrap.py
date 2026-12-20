@@ -55,8 +55,9 @@ def login(client, username, password):
 
 
 def test_bootstrap_generates_a_password_once_and_stores_only_a_hash(
-    migrated_database, probe_app, capsys, caplog
+    migrated_database, probe_app, capsys, caplog, monkeypatch
 ):
+    monkeypatch.setattr(cli, "_stdout_is_interactive", lambda: True)
     caplog.set_level(logging.DEBUG)
     code = cli.main(
         [
@@ -156,7 +157,10 @@ def test_concurrent_bootstrap_creates_exactly_one_administrator(migrated_databas
         ["--username", "valid-name", "--project-name", "p" * 129],
     ],
 )
-def test_invalid_input_creates_nothing(migrated_database, capsys, arguments):
+def test_invalid_input_creates_nothing(
+    migrated_database, capsys, arguments, monkeypatch
+):
+    monkeypatch.setattr(cli, "_stdout_is_interactive", lambda: True)
     assert cli.main(["bootstrap", *arguments, "--generate-password"]) == 1
     assert "error:" in capsys.readouterr().err
     assert query(migrated_database, "SELECT count(*) FROM principals") == [(0,)]
@@ -180,8 +184,9 @@ def test_weak_or_mismatched_passwords_create_nothing(
 
 
 def test_set_password_replaces_it_and_ends_every_session(
-    migrated_database, probe_app, capsys
+    migrated_database, probe_app, capsys, monkeypatch
 ):
+    monkeypatch.setattr(cli, "_stdout_is_interactive", lambda: True)
     assert (
         cli.main(
             [

@@ -46,6 +46,10 @@ def _read_password(generate: bool) -> tuple[str, bool]:
     return first, False
 
 
+def _stdout_is_interactive() -> bool:
+    return sys.stdout.isatty()
+
+
 async def _run(args: argparse.Namespace, password: str, generated: bool) -> None:
     passwords = PasswordService(load_password_settings())
     engine = create_database_engine()
@@ -73,17 +77,33 @@ async def _run(args: argparse.Namespace, password: str, generated: bool) -> None
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.generate_password and not _stdout_is_interactive():
+        print(
+            "error: --generate-password requires an interactive terminal on stdout. "
+            "Rerun in an interactive terminal or omit --generate-password to type a password.",
+            file=sys.stderr,
+        )
+        return 1
+
+    password = None
     try:
         password, generated = _read_password(args.generate_password)
         asyncio.run(_run(args, password, generated))
     except (BootstrapError, PasswordPolicyError, SettingsError, RuntimeError) as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
+        message = str(error)
+        if password and password in message:
+            message = "password operation failed"
     except (OSError, SQLAlchemyError) as error:
         # Only the type: driver messages can include connection details.
-        print(f"error: database unavailable ({type(error).__name__})", file=sys.stderr)
-        return 1
-    return 0
+        message = f"database unavailable ({type(error).__name__})"
+    except Exception:  # noqa: BLE001
+        # Unexpected errors may contain credentials in their messages.
+        message = "password operation failed"
+    else:
+        return 0
+
+    print(f"error: {message}", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":
