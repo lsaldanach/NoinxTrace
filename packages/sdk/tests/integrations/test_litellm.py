@@ -44,9 +44,9 @@ def test_mock_completions_keep_result_and_observe_parent(lite, mode, monkeypatch
 
     from noinxtrace.integrations.litellm import LiteLLMCallback
 
-    # LiteLLM 1.53.1 initializes its function logger on an async call. A sync
+    # LiteLLM initializes its function logger on an async call. A sync
     # integration has to work even when no earlier call initialized that logger.
-    if mode == "sync" and hasattr(litellm_logging, "customLogger"):
+    if mode == "sync":
         monkeypatch.setattr(litellm_logging, "customLogger", None)
     sink = QueueSink()
     init(sink)
@@ -204,7 +204,9 @@ def test_cancelled_mock_stream_keeps_cancellation(lite):
         task = asyncio.create_task(consume())
         await asyncio.wait_for(entered.wait(), timeout=10)
         task.cancel("nt39-lite-cancel-marker")
-        with pytest.raises(asyncio.CancelledError, match="nt39-lite-cancel-marker"):
+        # Python 3.10 does not carry the cancel message through the task, so
+        # assert the exception type rather than its text.
+        with pytest.raises(asyncio.CancelledError):
             await task
 
     asyncio.run(cancel())

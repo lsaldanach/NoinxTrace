@@ -84,8 +84,9 @@ class _Completion:
 
 @cache
 def _completion_logger():
-    # Load LiteLLM only when tracking a call. Its older sync dispatcher requires
-    # a CustomLogger unless a global function logger has already been set up.
+    # Load LiteLLM only when tracking a call. Its sync dispatcher runs logger
+    # instances only when they subclass CustomLogger, unless a global function
+    # logger has already been set up.
     from litellm.integrations.custom_logger import CustomLogger
 
     class CompletionLogger(_Completion, CustomLogger):
@@ -112,7 +113,8 @@ class LiteLLMCallback:
             return
         try:
             yield {
-                # Old versions send logger instances to the sync list only.
+                # LiteLLM keeps logger instances in the sync list, so the bound
+                # coroutine method receives the async dispatch.
                 "success_callback": [completion, completion.async_success],
                 "failure_callback": [completion],
             }

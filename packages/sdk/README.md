@@ -99,14 +99,16 @@ recognizes specific keys and credential patterns in application data.
 
 | Library | Lowest tested (`compat/lowest/uv.lock`) | Latest tested (`uv.lock`) |
 | --- | --- | --- |
-| LangChain Core | `0.3.0` | `1.9.5` |
-| LangGraph | `0.2.17` | `1.3.5` |
-| LiteLLM | `1.53.1` | `1.114.2` |
+| LangChain Core | `1.3.3` | `1.9.5` |
+| LangGraph | `1.0.10` | `1.3.5` |
+| LiteLLM | `1.104.0` | `1.114.2` |
 
-Both columns passed the offline callback fixtures on Windows with CPython
-3.12.16. The tests use LangChain fake models, compiled LangGraph graphs and
-LiteLLM mock completions. Python 3.10 resolves older LangChain Core and
-LangGraph releases in the SDK lock and was unavailable for this run.
+The extras declare these lowest versions as their minimums. Earlier releases
+have known vulnerabilities and are unsupported. Both columns run the offline
+callback fixtures. The tests use LangChain fake models, compiled LangGraph
+graphs and LiteLLM mock completions. On Python 3.10 the SDK lock resolves
+LangChain Core `1.7.7` and LangGraph `1.2.25`, so the latest column there
+differs from the Python 3.12 lock.
 
 The SDK development group includes `integrations`, which selects both extras.
 The separate [lowest environment](compat/lowest/pyproject.toml) pins all three

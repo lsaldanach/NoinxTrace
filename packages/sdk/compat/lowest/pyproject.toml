@@ -9,9 +9,9 @@ dependencies = ["noinxtrace[langchain,litellm]", "pytest>=9.2,<10"]
 package = false
 # Keep these equal to the lower bounds declared by the noinxtrace extras.
 constraint-dependencies = [
-    "langchain-core==0.3.0",
-    "langgraph==0.2.17",
-    "litellm==1.53.1",
+    "langchain-core==1.3.3",
+    "langgraph==1.0.10",
+    "litellm==1.104.0",
 ]
 
 [tool.uv.sources]
