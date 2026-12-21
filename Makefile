@@ -4,7 +4,7 @@ COMPOSE ?= docker compose
 export NOINXTRACE_UID := $(shell id -u)
 export NOINXTRACE_GID := $(shell id -g)
 
-.PHONY: up down test logs clean secrets
+.PHONY: up down seed test logs clean secrets
 
 up: secrets
 	$(COMPOSE) stop dashboard api
@@ -12,6 +12,9 @@ up: secrets
 
 down:
 	$(COMPOSE) down
+
+seed:
+	PYTHONPATH=packages/sdk $(PYTHON) -B examples/02_async_agent_tools.py
 
 test:
 	$(PYTHON) -B -m unittest discover -s scripts -p test_compose.py -v
