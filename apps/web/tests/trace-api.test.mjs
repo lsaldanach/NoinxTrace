@@ -66,3 +66,36 @@ test("malformed responses, mismatched trace IDs and server errors fail closed", 
   await assert.rejects(inspectTrace(project, trace, null, signal), { status: 502 });
   await assert.rejects(currentSession(signal), { status: 503, message: "Dashboard request failed" });
 });
+
+test("trace detail preserves presentation metadata and drops unexpected captured values", async (t) => {
+  const summary = { trace_id: trace, started_at: "2026-12-20T00:00:00.123456Z", span_count: 1,
+    error_count: 1, input_tokens: 0, output_tokens: 0, partial: true, graph_checked: true };
+  const span = {
+    span_id: trace, parent_span_id: project, parent_missing: true, name: "Synthetic", kind: "tool",
+    status: "error", started_at: summary.started_at, duration_ns: 0, provider: null, model: null,
+    input_tokens: 0, output_tokens: null, capture_policy_version: 1,
+    input: { state: "masked", value: "unexpected-body" }, output: { state: "omitted" },
+    events: [{ name: "<event>", offset_ns: 0, attributes: { name: "unexpected-body" } }],
+    error: { code: "TEST_FAILURE", message: "unexpected-body" }, messages: ["unexpected-body"],
+  };
+  let body = { trace: { ...summary, unexpected: "unexpected-body" }, spans: [span], next_cursor: "fixture" };
+  t.mock.method(globalThis, "fetch", async (path) => {
+    assert.equal(path, `/v1/traces/${trace}?project_id=${project}&cursor=opaque`);
+    return Response.json(body);
+  });
+  const detail = await inspectTrace(project, trace, "opaque", signal);
+  assert.deepEqual(detail.trace, summary);
+  assert.equal(detail.next_cursor, "fixture");
+  assert.equal(detail.spans[0].parent_missing, true);
+  assert.equal(detail.spans[0].started_at, summary.started_at);
+  assert.equal(detail.spans[0].input_tokens, 0);
+  assert.equal(detail.spans[0].output_tokens, null);
+  assert.deepEqual(detail.spans[0].input, { state: "masked" });
+  assert.deepEqual(detail.spans[0].events, [{ name: "<event>", offset_ns: 0 }]);
+  assert.doesNotMatch(JSON.stringify(detail), /unexpected-body/);
+
+  for (const spans of [[{ ...span, events: [{ name: "out of range", offset_ns: 1 }] }], Array(101).fill(span)]) {
+    body = { ...body, spans };
+    await assert.rejects(inspectTrace(project, trace, "opaque", signal), { status: 502 });
+  }
+});

@@ -71,10 +71,13 @@ function installDouble(projectA, projectB, traceA, traceB) {
     }
     if (url.pathname !== "/v1/traces/" + trace_id) return failure(404);
     return Response.json({
-      trace: summary,
+      trace: { ...summary, partial: false, graph_checked: true },
       spans: [{
         span_id: trace_id, name: params.has("cursor") ? "second span" : "<b>private-prompt</b>",
-        kind: "agent", status: "error", duration_ns: 1000, input: { value: "excluded-marker" },
+        kind: "agent", status: "error", duration_ns: 1000, started_at: summary.started_at,
+        parent_span_id: null, parent_missing: false, provider: null, model: null,
+        input_tokens: null, output_tokens: null, events: null, error: null, capture_policy_version: 1,
+        input: { state: "masked", value: "excluded-marker" }, output: null,
       }],
       next_cursor: params.has("cursor") ? null : "detail-cursor",
     });
