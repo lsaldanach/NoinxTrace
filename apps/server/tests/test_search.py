@@ -827,11 +827,10 @@ def test_search_http_maps_a_lexeme_free_term_to_the_generic_400(
 # --- migration ----------------------------------------------------------------
 
 
-def test_search_revision_is_the_single_head_and_reversible_sql(monkeypatch):
+def test_search_revision_has_reversible_sql(monkeypatch):
     monkeypatch.setenv("NOINXTRACE_DATABASE_URL", "postgresql+asyncpg://")
     config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0007_search_text"]
     assert scripts.get_revision("0007_search_text").down_revision == "0006_token_costs"
 
     config.output_buffer = StringIO()

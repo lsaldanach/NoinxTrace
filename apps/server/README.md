@@ -94,3 +94,8 @@ for tests only, `httpx2` (the client Starlette's test client uses).
 ## Review checkpoint
 
 Run integration tests against disposable PostgreSQL 16. Keep the runtime role separate from schema migration privileges.
+
+Dataset endpoints require schema revision `0008_datasets` and the
+[runtime grants](app/db/README.md#runtime-grants). See the
+[dataset contract](../../docs/CONTRACTS.md#dataset-revisions) for the API and
+capture deletion behavior.

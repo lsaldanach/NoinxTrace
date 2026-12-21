@@ -48,6 +48,10 @@ with patch(
         "usage_estimates",
         "project_job_budgets",
         "span_search_text",
+        "datasets",
+        "dataset_revisions",
+        "dataset_cases",
+        "dataset_capture_content",
     }
 """,
         ],

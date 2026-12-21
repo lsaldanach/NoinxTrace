@@ -47,6 +47,23 @@ writes rows for opted-in projects only and `python -m app.cli set-search
 the flag, which also removes every stored search text. See
 [Read paths and search](../read/README.md#prompt-and-response-search).
 
+## Datasets
+
+Apply `0008_datasets` before enabling the dataset endpoints. Each revision
+belongs to a project-scoped dataset and has a unique version number within
+that dataset. The deferred commit check requires every bounded slot and
+initial capture snapshot. Primary keys and the slot constraint prevent
+appending cases to a published revision. The database-managed transaction ID
+and creation timestamp restrict snapshot inserts to publication and keep
+tombstones final.
+Updates, deletes and truncation remain owner operations.
+
+Only `dataset_capture_content` stores the copied text. Its two source
+foreign keys cascade when the input or output projection row is removed.
+The case and version remain with their original position, provenance and
+source IDs. Disabling search purges both the projection and those snapshots.
+See the [lineage contract](../../../../docs/CONTRACTS.md#dataset-revisions).
+
 ## Ingest keys
 
 `ingest_keys` holds one row per key: the public ID, the project, a 32-byte
@@ -78,6 +95,11 @@ GRANT SELECT, INSERT ON public.spans TO noinxtrace_runtime;
 GRANT SELECT ON public.prices TO noinxtrace_runtime;
 GRANT SELECT, INSERT ON public.usage_estimates TO noinxtrace_runtime;
 GRANT SELECT, INSERT ON public.span_search_text TO noinxtrace_runtime;
+GRANT SELECT, INSERT ON public.datasets, public.dataset_cases,
+    public.dataset_capture_content TO noinxtrace_runtime;
+GRANT SELECT ON public.dataset_revisions TO noinxtrace_runtime;
+GRANT INSERT (id, project_id, dataset_id, version, case_count)
+    ON public.dataset_revisions TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime;
 GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime;
 GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime;
@@ -91,7 +113,7 @@ key ends by revocation or expiry. It cannot create, rename or delete accounts or
 memberships and can change only a password hash, so a compromised server process
 cannot grant itself a role; the host-side bootstrap command does that as the
 owner. Retention will use a separate
-role. The runtime grants cover both tables across all projects. The application
+role. The runtime grants cover tables across all projects. The application
 must authorize the project and scope every query to it.
 
 Compose sets database-level privileges at initialization. Its migration service

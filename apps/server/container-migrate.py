@@ -27,6 +27,20 @@ GRANTS = (
     END;
     $search_grants$;
     """,
+    # All four dataset tables are created together by 0008_datasets.
+    """
+    DO $dataset_grants$
+    BEGIN
+        IF to_regclass('public.dataset_revisions') IS NOT NULL THEN
+            GRANT SELECT, INSERT ON public.datasets, public.dataset_cases,
+                public.dataset_capture_content TO noinxtrace_runtime;
+            GRANT SELECT ON public.dataset_revisions TO noinxtrace_runtime;
+            GRANT INSERT (id, project_id, dataset_id, version, case_count)
+                ON public.dataset_revisions TO noinxtrace_runtime;
+        END IF;
+    END;
+    $dataset_grants$;
+    """,
     "GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime",
     "GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime",
     "GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime",
