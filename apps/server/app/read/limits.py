@@ -47,3 +47,31 @@ class ProjectReadLimiter:
 
     def tracked_projects(self) -> int:
         return len(self._active)
+
+
+class KeyedLimiter[Key]:
+    """The same in-flight share, keyed by any hashable scope such as actor and project."""
+
+    def __init__(self, limit: int) -> None:
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        self._limit = limit
+        self._active: dict[Key, int] = {}
+
+    @contextmanager
+    def slot(self, key: Key) -> Iterator[None]:
+        used = self._active.get(key, 0)
+        if used >= self._limit:
+            raise ProjectBusy
+        self._active[key] = used + 1
+        try:
+            yield
+        finally:
+            remaining = self._active[key] - 1
+            if remaining:
+                self._active[key] = remaining
+            else:
+                del self._active[key]
+
+    def tracked(self) -> int:
+        return len(self._active)

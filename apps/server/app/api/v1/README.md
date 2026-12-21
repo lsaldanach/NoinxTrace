@@ -20,6 +20,7 @@ Validate caller, scope, media type and resource limits before passing data to do
 | `POST /v1/datasets?project_id=` and `POST /v1/datasets/{id}/revisions?project_id=` | cookie, operator or admin, origin and CSRF | Create a dataset and publish a bounded revision. Capture sources also require content access. |
 | `GET /v1/datasets/{id}/revisions/{revision_id}?project_id=` | cookie, project member | Read an exact [dataset revision](../../../../../docs/CONTRACTS.md#dataset-revisions), with captured values visible by policy. |
 | `GET /v1/metrics` | cookie, viewer or above | Trace timing, leaf usage and spend by price version and currency. |
+| `POST /v1/replay/preview`, `POST /v1/replay`, `GET /v1/replay/{id}` | cookie, operator or admin with project opt-in; writes need Origin and CSRF | Preview and confirm a single text-only model replay, then read its status. |
 
 `deps.py` provides `ingest_principal` (bearer key only), `dashboard_session` and
 `project_access(action)`. Every response carries
@@ -53,7 +54,53 @@ the caller can narrow the query.
 
 ## Planned contents
 
-`playground.py`, dataset and evaluation routes.
+Evaluation routes.
+
+## Model replay
+
+Use exactly one `project_id` query parameter on each replay endpoint.
+Projects require separate replay and search opt-ins and a provisioned job
+budget. A source must be a model span in the specified trace and project
+with usable input in the permitted search projection. That projection may
+contain partial, flattened text. The replay sends one new user message with
+the approved replacement text. Historical roles and tools are never executed.
+
+1. POST a JSON object to `/v1/replay/preview` with `trace_id`, `span_id`,
+   `provider`, `model` and `prompt`. The response contains the external
+   destination, sanitized `diff.before` and `diff.after`, versioned
+   `estimate`, `preview_token`, `idempotency_key` and `expires_at`
+   (Unix seconds). Review the sanitized replacement before confirming.
+2. POST the same fields plus `preview_token` to `/v1/replay`. Send the
+   issued key as `Idempotency-Key`. A confirmation is valid for five minutes
+   and is bound to the actor, project, source, edits, route and price.
+   A changed or expired grant, unavailable price or insufficient budget
+   returns `409 forbidden`. If access or an eligibility prerequisite changes
+   during the final dispatch check, the response is `404 forbidden`.
+3. The confirmation returns `202` with `replay_id`, state and the result if
+   ready. Concurrent confirmations can see `dispatching` with the same ID.
+   Repeat the same confirmation or GET `/v1/replay/{id}` to read the current
+   state. After dispatch starts, repeating the confirmation cannot resend.
+   GET requires current project access and the original actor. Rotation of
+   the active ingest pepper invalidates confirmation tokens.
+
+Requests reject unknown fields, non-JSON representations and bodies beyond
+27,000 bytes. The replay allows up to 4,096 UTF-8 bytes of prompt and 512
+output tokens. The USD price estimate uses the approved prompt byte count
+plus a framing allowance and the maximum output tokens. The cent-rounded
+reservation is capped at USD 1 per call and checked against the project
+budget. Provider-reported usage settles against the confirmed price and
+bounds. Provider failures and expired dispatches are uncertain and hold
+their reservation. The same request is never retried against the provider.
+
+The final authorization statement rechecks live session, actor membership,
+project flags and price before the durable dispatch commit. A request already
+authorized by that statement can finish after revocation. Up to four
+confirmations per API worker can hold dispatch slots, and one operator in one
+project can hold at most two previews and two dispatches at once; further
+requests return `429 rate_limited` with `Retry-After: 1`. Lone surrogates in a
+request return `400`. Any failure after the provider call leaves the job
+`uncertain` with its reservation held. Replay payloads and results are text
+data and must be rendered as text.
 
 ## Trace reads
 

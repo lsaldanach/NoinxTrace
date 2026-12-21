@@ -41,6 +41,19 @@ GRANTS = (
     END;
     $dataset_grants$;
     """,
+    """
+    DO $replay_grants$
+    BEGIN
+        IF to_regclass('public.replay_results') IS NOT NULL THEN
+            GRANT SELECT, INSERT ON public.replay_results, public.jobs TO noinxtrace_runtime;
+            GRANT UPDATE (state, lease_version, lease_until, dispatched_at, actual_units, result_id)
+                ON public.jobs TO noinxtrace_runtime;
+            GRANT SELECT, UPDATE (held_units, spent_units)
+                ON public.project_job_budgets TO noinxtrace_runtime;
+        END IF;
+    END;
+    $replay_grants$;
+    """,
     "GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime",
     "GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime",
     "GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime",

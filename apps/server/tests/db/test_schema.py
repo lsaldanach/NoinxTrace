@@ -16,7 +16,8 @@ from app.db.models import Project, Span, Trace
 STARTED_AT = datetime(2025, 1, 1, tzinfo=UTC)
 BASELINE = "0001_baseline"
 INGEST_KEYS = "0002_ingest_keys"
-HEAD = "0008_datasets"
+HEAD = "0009_replay"
+DATASETS = "0008_datasets"
 BASELINE_TABLES = {"projects", "traces", "spans"}
 INGEST_KEY_TABLES = BASELINE_TABLES | {"ingest_keys"}
 TABLES = INGEST_KEY_TABLES | {
@@ -33,6 +34,7 @@ TABLES = INGEST_KEY_TABLES | {
     "dataset_revisions",
     "dataset_cases",
     "dataset_capture_content",
+    "replay_results",
 }
 
 CONSTRAINTS = sa.text("""
@@ -248,6 +250,44 @@ def test_sessions_revision_round_trips_over_ingest_keys(
     command.downgrade(alembic_config, INGEST_KEYS)
     assert schema_snapshot(fresh_database, db_connect) == before
     command.upgrade(alembic_config, "head")
+    command.check(alembic_config)
+
+
+def test_replay_round_trip_preserves_projects_and_datasets(
+    fresh_database, alembic_config, db_connect
+):
+    async def project_flag():
+        async with db_connect(fresh_database) as connection:
+            assert (
+                await connection.exec_driver_sql("SELECT name FROM datasets")
+            ).scalar_one() == "Synthetic cases"
+            return (
+                await connection.exec_driver_sql("SELECT replay_enabled FROM projects")
+            ).scalar_one()
+
+    async def seed():
+        async with db_connect(fresh_database) as connection, connection.begin():
+            project = uuid4()
+            await connection.execute(
+                sa.insert(Project).values(id=project, name="Synthetic project")
+            )
+            await connection.execute(
+                sa.text(
+                    "INSERT INTO datasets (id, project_id, name) VALUES (:id, :project, 'Synthetic cases')"
+                ),
+                {"id": uuid4(), "project": project},
+            )
+
+    command.upgrade(alembic_config, DATASETS)
+    asyncio.run(seed())
+    before = public_tables(fresh_database, db_connect)
+    command.upgrade(alembic_config, HEAD)
+    assert asyncio.run(project_flag()) is False
+    assert public_tables(fresh_database, db_connect) == before | {"replay_results"}
+    command.downgrade(alembic_config, DATASETS)
+    assert public_tables(fresh_database, db_connect) == before
+    command.upgrade(alembic_config, HEAD)
+    assert asyncio.run(project_flag()) is False
     command.check(alembic_config)
 
 

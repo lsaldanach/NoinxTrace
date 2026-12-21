@@ -52,6 +52,7 @@ with patch(
         "dataset_revisions",
         "dataset_cases",
         "dataset_capture_content",
+        "replay_results",
     }
 """,
         ],

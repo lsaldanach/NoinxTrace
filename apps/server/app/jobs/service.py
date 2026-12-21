@@ -132,16 +132,47 @@ class JobService:
         return budget
 
     async def enqueue(self, intent: JobIntent, idempotency_key: str) -> UUID:
+        job_id, _ = await self._submit(intent, idempotency_key, dispatch_guard=None)
+        return job_id
+
+    async def dispatch_once(
+        self,
+        intent: JobIntent,
+        idempotency_key: str,
+        *,
+        dispatch_guard: Callable[[], sa.ColumnElement[bool]],
+    ) -> tuple[UUID, Lease | None]:
+        """Commit a reservation and a single dispatch marker for inline replay.
+
+        Only the first successful commit returns a lease. The caller
+        authenticates duplicates before loading the original handle.
+        """
+        if intent.operation != "replay":
+            raise ValueError("inline dispatch requires a replay")
+        return await self._submit(
+            intent, idempotency_key, dispatch_guard=dispatch_guard
+        )
+
+    async def _submit(
+        self,
+        intent: JobIntent,
+        idempotency_key: str,
+        *,
+        dispatch_guard: Callable[[], sa.ColumnElement[bool]] | None,
+    ) -> tuple[UUID, Lease | None]:
         if not _KEY.fullmatch(idempotency_key):
             raise ValueError(
                 "idempotency key must be 1 to 128 visible ASCII characters"
             )
         key_digest = sha256(idempotency_key.encode("ascii")).digest()
+        dispatch = dispatch_guard is not None
         async with self._sessions.begin() as db:
+            if dispatch:
+                await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
             # Serialize submissions and settlements for this project. The repeat
             # lookup deliberately takes no job lock, so it cannot block settlement.
             budget = await self._lock_budget(db, intent.project_id)
-            if not await self._authorized(db, intent):
+            if not dispatch and not await self._authorized(db, intent):
                 raise JobForbidden
             existing = await db.scalar(
                 sa.select(Job).where(
@@ -154,12 +185,24 @@ class JobService:
             if existing is not None:
                 if existing.request_digest != intent.request_digest:
                     raise IdempotencyConflict
-                return existing.id
+                if dispatch and not await db.scalar(
+                    sa.select(self._eligible_actor(intent))
+                ):
+                    raise JobForbidden
+                return existing.id, None
+            if dispatch and not await self._authorized(db, intent):
+                raise JobForbidden
             available = budget.limit_units - budget.spent_units - budget.held_units
             if intent.currency != budget.currency or intent.ceiling_units > available:
                 raise BudgetExceeded
 
             job_id = uuid4()
+            now = await self._now(db)
+            lease = (
+                Lease(intent.project_id, job_id, 1, now + self._lease_duration)
+                if dispatch
+                else None
+            )
             budget.held_units += intent.ceiling_units
             db.add(
                 Job(
@@ -173,12 +216,27 @@ class JobService:
                     request_digest=intent.request_digest,
                     currency=budget.currency,
                     ceiling_units=intent.ceiling_units,
-                    state="queued",
-                    lease_version=0,
-                    created_at=await self._now(db),
+                    state="dispatching" if lease else "queued",
+                    lease_version=lease.version if lease else 0,
+                    lease_until=lease.expires_at if lease else None,
+                    dispatched_at=now if lease else None,
+                    created_at=now,
                 )
             )
-            return job_id
+            if lease and dispatch_guard is not None:
+                await db.flush()
+                # All predicates share the final PostgreSQL statement snapshot.
+                if not await db.scalar(
+                    sa.select(
+                        sa.and_(
+                            self._eligible_actor(intent),
+                            sa.func.statement_timestamp() < lease.expires_at,
+                            dispatch_guard(),
+                        )
+                    )
+                ):
+                    raise JobForbidden
+            return job_id, lease
 
     async def get(
         self, project_id: UUID, actor_id: UUID, job_id: UUID
@@ -317,6 +375,7 @@ class JobService:
 
     async def mark_uncertain(self, lease: Lease) -> bool:
         async with self._sessions.begin() as db:
+            await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
             job = await self._lock_job(
                 db, lease.project_id, lease.job_id, lease.version
             )
@@ -337,9 +396,12 @@ class JobService:
         actual_units: int,
         succeeded: bool = True,
         result_id: UUID | None = None,
+        save_result: Callable[[AsyncSession], Awaitable[None]] | None = None,
     ) -> bool:
         _validate_units(actual_units)
         async with self._sessions.begin() as db:
+            if save_result is not None:
+                await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
             job = await self._lock_job(
                 db, lease.project_id, lease.job_id, lease.version
             )
@@ -358,6 +420,10 @@ class JobService:
                 return False
             outcome = "succeeded" if succeeded else "failed"
             self._settle(job, budget, outcome, actual_units, result_id)
+            if save_result is not None:
+                if result_id is None:
+                    raise ValueError("result publication requires a result ID")
+                await save_result(db)
             return True
 
     async def reconcile(
