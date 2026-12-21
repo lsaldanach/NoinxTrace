@@ -10,7 +10,7 @@ const config: NextConfig = {
   devIndicators: false,
   async rewrites() {
     if (!apiOrigin) return [];
-    return ["/v1/session", "/v1/traces", "/v1/traces/:traceId"].map((source) => ({
+    return ["/v1/session", "/v1/traces", "/v1/traces/:traceId", "/v1/metrics"].map((source) => ({
       source,
       destination: `${apiOrigin}${source}`,
     }));

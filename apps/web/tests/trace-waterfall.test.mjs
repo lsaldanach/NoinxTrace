@@ -38,8 +38,30 @@ function installDouble(hostile) {
   });
   spans[3] = span(3, { name: "Instant child", started_at: startedAt(2_000), duration_ns: 0 });
   spans[4] = span(4, { name: "Waiting child", started_at: startedAt(3_000), parent_span_id: id(2_001), parent_missing: true });
+  spans[5] = span(5, { kind: "model", name: "Estimated call", provider: "fixture", model: "standard",
+    input_tokens: 1_000, output_tokens: 500 });
+  spans[6] = span(6, { name: "Cycle A", parent_span_id: id(8) });
+  spans[7] = span(7, { name: "Cycle B", parent_span_id: id(7) });
+  spans[8] = span(8, { name: "Cycle descendant", parent_span_id: id(7) });
+  spans[9] = span(9, { kind: "model", provider: "fixture", model: "tiny", input_tokens: 0, output_tokens: 1 });
+  spans[10] = span(10, { kind: "model", provider: "fixture", model: "standard", input_tokens: 1_000, output_tokens: 500 });
+  spans[11] = span(11, { kind: "model", provider: "fixture", model: hostile, input_tokens: 7, output_tokens: 0 });
 
-  const api = window.waterfallFixture = { details: [], unexpected: [], violations: [], parentArrived: false };
+  const metrics = {
+    trace_count: 1, leaf_model_calls: 5, elapsed_trace_ns_sum: 2_000_000_000, span_duration_ns_sum: 2_015_000_000,
+    known_input_tokens: 2007, known_output_tokens: 1001, missing_input_calls: 1, missing_output_calls: 1,
+    unknown_cost_calls: 2, unknown_cost_by_reason: { missing_price: 1, missing_usage: 1 },
+    // Same USD estimates as the NT-18 server fixture, plus a sub-cent EUR bucket.
+    estimated_spend: [
+      { currency: "EUR", price_version: "v1", provider: "fixture", model: "tiny", estimated_calls: 1, amount: "0.000000000000000001" },
+      { currency: "USD", price_version: "v1", provider: "fixture", model: "standard", estimated_calls: 1, amount: "0.005000000000000000" },
+      { currency: "USD", price_version: "v2", provider: "fixture", model: "standard", estimated_calls: 1, amount: "0.008000000000000000" },
+    ],
+  };
+
+  const api = window.waterfallFixture = {
+    details: [], metricsReads: 0, unexpected: [], violations: [], parentArrived: false, pageSize: 25, metricsStatus: 503,
+  };
   document.addEventListener("securitypolicyviolation", (event) => api.violations.push(event.violatedDirective));
   window.fetch = async (path, options) => {
     const url = new URL(path, location.origin);
@@ -56,9 +78,17 @@ function installDouble(hostile) {
     }
     const summary = {
       trace_id, started_at: startedAt(0), span_count: spans.length + Number(api.parentArrived),
-      error_count: 1, input_tokens: 0, output_tokens: 0,
+      error_count: 1, input_tokens: 2007, output_tokens: 1001,
     };
     if (url.pathname === "/v1/traces") return Response.json({ traces: [summary], next_cursor: null });
+    if (url.pathname === "/v1/metrics" && url.searchParams.get("trace_id") === trace_id) {
+      api.metricsReads++;
+      if (api.holdMetrics) {
+        await new Promise((resolve) => { api.releaseMetrics = resolve; });
+        api.metricsAborted = options.signal.aborted;
+      }
+      return api.metricsStatus ? new Response(null, { status: api.metricsStatus }) : Response.json(metrics);
+    }
     if (url.pathname === `/v1/traces/${trace_id}`) {
       const offset = Number(url.searchParams.get("cursor")?.slice("page-".length) ?? 0);
       api.details.push(offset);
@@ -69,8 +99,10 @@ function installDouble(hostile) {
       ] : spans;
       return Response.json({
         trace: { ...summary, partial: true, graph_checked: false },
-        spans: rows.slice(offset, offset + 25),
-        next_cursor: offset + 25 < rows.length ? `page-${offset + 25}` : null,
+        spans: rows.slice(offset, offset + api.pageSize).map((row, index) => api.deep ? {
+          ...row, parent_span_id: index ? rows[offset + index - 1].span_id : null, parent_missing: false,
+        } : row),
+        next_cursor: offset + api.pageSize < rows.length ? `page-${offset + api.pageSize}` : null,
       });
     }
     api.unexpected.push(url.pathname);
@@ -90,6 +122,10 @@ test("waterfall and span inspector in Chromium", {
   const rows = "document.querySelectorAll('.waterfall-row')";
   const active = "document.activeElement";
   const inspector = "document.querySelector('.span-inspector')";
+  const graph = "document.querySelector('.trace-graph')";
+  const nodes = `${graph}.querySelectorAll('.react-flow__node')`;
+  const edges = `${graph}.querySelectorAll('.react-flow__edge')`;
+  const costs = "document.querySelector('.trace-costs')";
   const next = "document.querySelector('dialog .trace-pagination button:last-child')";
   const previous = "document.querySelector('dialog .trace-pagination button:first-child')";
   const refresh = "Array.from(document.querySelectorAll('dialog button')).find((button) => button.textContent === 'Refresh spans')";
@@ -158,7 +194,7 @@ test("waterfall and span inspector in Chromium", {
     const inspected = await evaluate(`${inspector}.innerText`);
     assert.ok(inspected.includes(hostile));
     assert.doesNotMatch(inspected, /excluded-body/);
-    assert.equal(await evaluate("document.querySelector('dialog img, dialog a, dialog iframe, dialog script') !== null"), false);
+    assert.equal(await evaluate("document.querySelector('dialog img, dialog a:not(.react-flow__attribution a), dialog iframe, dialog script') !== null"), false);
     assert.equal(await evaluate("performance.getEntriesByType('resource').some(({name}) => name.includes('fixture-captured-resource'))"), false);
     assert.deepEqual(await evaluate("waterfallFixture.unexpected"), []);
     assert.deepEqual(await evaluate("waterfallFixture.violations"), []);
@@ -168,6 +204,8 @@ test("waterfall and span inspector in Chromium", {
     await evaluate(`${inspector}.querySelectorAll('summary')[1].click()`);
     assert.match(await evaluate(`${inspector}.innerText`), /Messages.*Truncated.*Missing capture state/s);
     assert.equal(await evaluate(`${inspector}.querySelectorAll('details[open]').length`), 1);
+    assert.match(await evaluate(`${costs}.querySelector('.trace-cost-span').textContent`), /Concurrent child/);
+    assert.equal(await evaluate(`${nodes}[2].classList.contains('selected')`), true);
 
     await evaluate(`waterfallFixture.parentArrived = true; ${next}.click()`);
     await waitFor(`waterfallFixture.details.at(-1) === 25 && ${rows}.length === 25`);
@@ -189,6 +227,7 @@ test("waterfall and span inspector in Chromium", {
       await evaluate(`${next}.click()`);
       await waitFor(`waterfallFixture.details.at(-1) === ${offset} && ${rows}.length > 0`);
       assert.ok(await evaluate(`${rows}.length <= 25 && ${fits}`));
+      assert.ok(await evaluate(`${nodes}.length === ${rows}.length && ${edges}.length < ${nodes}.length`));
     }
     for (const width of [1_440, 390]) {
       await resize(width);
@@ -200,5 +239,107 @@ test("waterfall and span inspector in Chromium", {
     assert.equal(await evaluate("waterfallFixture.details.length"), 84);
     await key("Escape", 27);
     await waitFor("!document.querySelector('dialog')");
+  });
+
+  await t.test("graph clicks select the same span as keyboard navigation and disclose malformed links", async () => {
+    await resize(1_440);
+    await evaluate("waterfallFixture.parentArrived = false; document.querySelector('.trace-open').click()");
+    await waitFor(`${graph} && ${nodes}.length === 25 && ${edges}.length > 0`);
+    const node = (i) => `${nodes}[${i}]`;
+    const edge = (spanNumber) => `${graph}.querySelector('.react-flow__edge[data-id$="${String(spanNumber).padStart(12, "0")}"]')`;
+    assert.match(await evaluate(`${node(4)}.textContent`), /Missing parent/);
+    assert.match(await evaluate(`${graph}.textContent`), /Cyclic parent links are hidden/);
+    for (const index of [6, 7]) assert.match(await evaluate(`${node(index)}.textContent`), /Cyclic parent link/);
+    for (const spanNumber of [5, 7, 8]) assert.equal(await evaluate(`!!${edge(spanNumber)}`), false);
+    assert.equal(await evaluate(`!!${edge(9)}`), true);
+
+    const { x, y } = await evaluate(`(() => {
+      const node = ${node(5)};
+      node.scrollIntoView({ block: 'center' });
+      const rect = node.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    })()`);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+    const selected = `${costs}.querySelector('.trace-cost-span')`;
+    await waitFor(`${selected}.textContent === 'Estimated call'`);
+    assert.match(await evaluate(`${inspector}.textContent`), /Estimated call/);
+    assert.equal(await evaluate(`${rows}[5].getAttribute('aria-current')`), "true");
+    assert.equal(await evaluate(`${node(5)}.classList.contains('selected')`), true);
+    assert.match(await evaluate(`${costs}.innerText`), /Provider\s*fixture\s*Model\s*standard\s*Input tokens\s*1,000\s*Output tokens\s*500/);
+    assert.match(await evaluate(`${costs}.innerText`), /Estimated cost\s*Missing from API\s*Currency\s*Missing from API\s*Pricing status\s*Missing from API/);
+
+    await evaluate(`${rows}[5].focus()`);
+    await key("ArrowDown", 40);
+    await key("Enter", 13);
+    await waitFor(`${selected}.textContent === 'Cycle A'`);
+    assert.match(await evaluate(`${inspector}.textContent`), /Cycle A/);
+    assert.equal(await evaluate(`${node(6)}.classList.contains('selected')`), true);
+    assert.equal(await evaluate(`${rows}[6].getAttribute('aria-current')`), "true");
+    assert.doesNotMatch(await evaluate(`${costs}.innerText`), /Pricing status/);
+  });
+
+  await t.test("whole-trace metrics reconcile with the API fixture and recover from failure", async () => {
+    await waitFor(`${costs}.textContent.includes('Trace metrics unavailable')`);
+    await evaluate(`waterfallFixture.metricsStatus = 0; ${costs}.querySelector('button').click()`);
+    await waitFor(`${costs}.textContent.includes('Estimated spend (USD)')`);
+    const totals = await evaluate(`Object.fromEntries(Array.from(${costs}.querySelectorAll('dl:last-of-type > div'),
+      (row) => [row.querySelector('dt').textContent, row.querySelector('dd').textContent]))`);
+    assert.deepEqual(totals, {
+      "Estimated spend (EUR)": "0.000000000000000001", "Estimated spend (USD)": "0.013", "Leaf model calls": "5",
+      "Known input tokens": "2,007", "Known output tokens": "1,001", "Calls missing input tokens": "1",
+      "Calls missing output tokens": "1", "Calls with unknown cost": "2", "Missing pricing": "1",
+      "Missing usage": "1", "No estimate recorded": "0", "Trace elapsed (ns)": "2,000,000,000",
+      "Summed span duration (ns)": "2,015,000,000",
+    });
+    await evaluate(`${costs}.querySelector('summary').click()`);
+    assert.match(await evaluate(`${costs}.innerText`), /v1\s*USD 0\.0050+ · 1 call.*v2\s*USD 0\.0080+ · 1 call/s);
+
+    await evaluate(`${rows}[11].click()`);
+    await waitFor(`${costs}.querySelector('.trace-cost-span').textContent === 'Operation 11'`);
+    assert.match(await evaluate(`${costs}.innerText`), /Model\s*<img.*Input tokens\s*7\s*Output tokens\s*0/s);
+    assert.match(await evaluate(`${costs}.innerText`), /Pricing status\s*Missing from API/);
+    assert.equal(await evaluate(`${costs}.querySelector('img, a')`), null);
+    assert.equal(await evaluate("performance.getEntriesByType('resource').some(({name}) => name.includes('fixture-captured-resource'))"), false);
+    const reads = await evaluate("waterfallFixture.metricsReads");
+    await evaluate(`${next}.click()`);
+    await waitFor(`${graph} && ${nodes}.length === 25 && ${nodeText(0)}.includes('Operation 25')`);
+    assert.match(await evaluate(nodeText(0)), /Parent on another page/);
+    assert.equal(await evaluate("waterfallFixture.metricsReads"), reads);
+    assert.match(await evaluate(`${costs}.innerText`), /Estimated spend \(USD\)\s*0\.013/);
+  });
+
+  function nodeText(index) { return `${nodes}[${index}].textContent`; }
+
+  await t.test("100-node deep page fits the production canvas under the unchanged CSP", async () => {
+    await key("Escape", 27);
+    await waitFor("!document.querySelector('dialog')");
+    await evaluate("waterfallFixture.deep = true; waterfallFixture.pageSize = 100; document.querySelector('.trace-open').click()");
+    await waitFor(`${graph} && ${nodes}.length === 100 && ${edges}.length === 99`);
+    for (const width of [1_440, 390]) {
+      await resize(width);
+      assert.ok(await evaluate(fits));
+      const geometry = await evaluate(`Array.from(${nodes}, (node) => new DOMMatrix(getComputedStyle(node).transform).m41)`);
+      assert.equal(geometry[0], 0);
+      assert.ok(geometry[99] > geometry[98]);
+    }
+    assert.deepEqual(await evaluate("waterfallFixture.violations"), []);
+    assert.deepEqual(await evaluate("waterfallFixture.unexpected"), []);
+  });
+
+  await t.test("closing aborts a pending metrics read and revoked access clears trace data", async () => {
+    await key("Escape", 27);
+    await waitFor("!document.querySelector('dialog')");
+    await evaluate("waterfallFixture.holdMetrics = true; document.querySelector('.trace-open').click()");
+    await waitFor(`waterfallFixture.releaseMetrics && ${costs}?.textContent.includes('Loading trace metrics')`);
+    await key("Escape", 27);
+    await waitFor("!document.querySelector('dialog')");
+    await evaluate("waterfallFixture.holdMetrics = false; waterfallFixture.releaseMetrics()");
+    await waitFor("waterfallFixture.metricsAborted");
+    assert.equal(await evaluate(`!!${costs}`), false);
+
+    await evaluate("waterfallFixture.metricsStatus = 404; document.querySelector('.trace-open').click()");
+    await waitFor("document.body.textContent.includes('Project or trace unavailable')");
+    assert.equal(await evaluate("!!document.querySelector('dialog, .trace-open')"), false);
   });
 });

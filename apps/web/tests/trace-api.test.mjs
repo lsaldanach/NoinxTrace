@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  currentSession, inspectTrace, listTraces, signIn, signOut,
+  currentSession, getTraceMetrics, inspectTrace, listTraces, signIn, signOut,
 } from "../src/lib/trace-api.ts";
 
 const project = "11111111-1111-1111-1111-111111111111";
@@ -94,8 +94,39 @@ test("trace detail preserves presentation metadata and drops unexpected captured
   assert.deepEqual(detail.spans[0].events, [{ name: "<event>", offset_ns: 0 }]);
   assert.doesNotMatch(JSON.stringify(detail), /unexpected-body/);
 
-  for (const spans of [[{ ...span, events: [{ name: "out of range", offset_ns: 1 }] }], Array(101).fill(span)]) {
+  for (const spans of [[{ ...span, events: [{ name: "out of range", offset_ns: 1 }] }], [span, span], Array(101).fill(span)]) {
     body = { ...body, spans };
     await assert.rejects(inspectTrace(project, trace, "opaque", signal), { status: 502 });
+  }
+});
+
+test("trace metrics use project and trace scope and preserve decimal amounts and unknown states", async (t) => {
+  const bucket = {
+    currency: "USD", price_version: "v1", provider: "fixture", model: "fixture", estimated_calls: 1,
+    amount: "0.000000000000000001",
+  };
+  const metrics = {
+    trace_count: 1, elapsed_trace_ns_sum: 10, span_duration_ns_sum: 20, leaf_model_calls: 2,
+    known_input_tokens: 0, known_output_tokens: null, missing_input_calls: 0, missing_output_calls: 2,
+    unknown_cost_calls: 1, unknown_cost_by_reason: { missing_price: 1 }, estimated_spend: [bucket],
+  };
+  let body = { ...metrics, estimated_spend: [{ ...bucket, ignored: "excluded" }], ignored: "excluded" };
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    assert.equal(path, `/v1/metrics?project_id=${project}&trace_id=${trace}`);
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.mode, "same-origin");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.method, undefined);
+    return Response.json(body);
+  });
+  assert.deepEqual(await getTraceMetrics(project, trace, signal), metrics);
+  for (const invalid of [
+    { trace_count: 0 }, { known_output_tokens: -1 }, { unknown_cost_by_reason: { invalid: 1 } },
+    { estimated_spend: [{ ...bucket, amount: 0.005 }] }, { estimated_spend: [{ ...bucket, currency: "US$" }] },
+    { estimated_spend: Array(1025).fill(bucket) },
+  ]) {
+    body = { ...metrics, ...invalid };
+    await assert.rejects(getTraceMetrics(project, trace, signal), { status: 502 });
   }
 });

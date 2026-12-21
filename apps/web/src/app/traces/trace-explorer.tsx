@@ -4,12 +4,14 @@ import { Activity, ArrowUpRight, X } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { SpanInspector } from "@/components/SpanInspector";
+import { TraceCosts, type MetricsState } from "@/components/TraceCosts";
+import { TraceGraph } from "@/components/TraceGraph";
 import { TraceTimeline } from "@/components/TraceTimeline";
 import { LoadingResults } from "@/components/result-states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/fields";
 import {
-  ApiError, defaultFilters, inspectTrace, isTraceStatus, listTraces, traceStatuses,
+  ApiError, defaultFilters, getTraceMetrics, inspectTrace, isTraceStatus, listTraces, traceStatuses,
   type TraceDetail, type TraceFilters,
 } from "@/lib/trace-api";
 
@@ -29,11 +31,10 @@ type ExplorerProps = Omit<Access, "onDenied"> & {
 
 type Page<T> = { kind: "loading" | "failed" | "invalid" } | { kind: "ready"; data: T };
 
-function usePage<T extends { next_cursor: string | null }>(
-  access: Access, load: (cursor: string | null, signal: AbortSignal) => Promise<T>,
+function useRead<T>(
+  access: Access, revision: readonly (string | null)[] | number, load: (signal: AbortSignal) => Promise<T>,
   onLoaded?: (data: T) => void,
 ) {
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [page, setPage] = useState<Page<T>>({ kind: "loading" });
   const request = useEffectEvent(load);
   // Callbacks may change identity on every render. Keep them out of the effect
@@ -50,7 +51,7 @@ function usePage<T extends { next_cursor: string | null }>(
     const startedAt = Date.now();
     async function read() {
       try {
-        const data = await request(cursors[cursors.length - 1], signal);
+        const data = await request(signal);
         if (!signal.aborted && accepted(startedAt)) {
           loaded(data);
           setPage({ kind: "ready", data });
@@ -65,7 +66,16 @@ function usePage<T extends { next_cursor: string | null }>(
     }
     void read();
     return () => controller.abort();
-  }, [cursors, scopeSignal]);
+  }, [revision, scopeSignal]);
+  return [page, setPage] as const;
+}
+
+function usePage<T extends { next_cursor: string | null }>(
+  access: Access, load: (cursor: string | null, signal: AbortSignal) => Promise<T>,
+  onLoaded?: (data: T) => void,
+) {
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const [page, setPage] = useRead(access, cursors, (signal) => load(cursors.at(-1) ?? null, signal), onLoaded);
 
   function go(next: (string | null)[]) {
     setPage({ kind: "loading" });
@@ -99,11 +109,13 @@ function usePage<T extends { next_cursor: string | null }>(
   return { page, pagination, failure, refresh: () => go([...cursors]) };
 }
 
-function TraceSpans({ data, observedMissing, selectedId, onSelect }: {
+function TraceSpans({ data, observedMissing, selectedId, onSelect, metrics, onRetryMetrics }: {
   data: TraceDetail;
   observedMissing: ReadonlyMap<string, string>;
   selectedId: string | undefined;
   onSelect: (spanId: string) => void;
+  metrics: MetricsState;
+  onRetryMetrics: () => void;
 }) {
   const inspectorId = useId();
   const { trace, spans } = data;
@@ -124,6 +136,11 @@ function TraceSpans({ data, observedMissing, selectedId, onSelect }: {
             lateParent={lateParents.has(selected.span_id)} />
         </div>
       ) : <p role="status">No spans on this page.</p>}
+      <div className="trace-detail-grid">
+        {selected && <TraceGraph spans={spans} selectedId={selected.span_id} onSelect={onSelect}
+          headingId={`${inspectorId}-graph`} />}
+        <TraceCosts id={`${inspectorId}-costs`} selected={selected} metrics={metrics} onRetry={onRetryMetrics} />
+      </div>
     </>
   );
 }
@@ -135,6 +152,14 @@ function TraceDialog({ access, traceId, close }: { access: Access; traceId: stri
   const [observedMissing, setObservedMissing] = useState<ReadonlyMap<string, string>>(() => new Map());
   const { page, pagination, failure, refresh } = usePage(access, (cursor, signal) =>
     inspectTrace(access.projectId, traceId, cursor, signal), rememberMissing);
+  const [metricsRevision, setMetricsRevision] = useState(0);
+  const [metrics, setMetrics] = useRead(access, metricsRevision, (signal) =>
+    getTraceMetrics(access.projectId, traceId, signal));
+
+  function refreshMetrics() {
+    setMetrics({ kind: "loading" });
+    setMetricsRevision((revision) => revision + 1);
+  }
 
   function rememberMissing({ spans }: TraceDetail) {
     const missing = new Map<string, string>();
@@ -176,9 +201,11 @@ function TraceDialog({ access, traceId, close }: { access: Access; traceId: stri
           <>
             <div className="waterfall-toolbar">
               <p>{page.data.trace.span_count} spans · {page.data.trace.error_count} errors</p>
-              <Button variant="outline" onClick={refresh}>Refresh spans</Button>
+              <Button variant="outline" onClick={() => { refresh(); refreshMetrics(); }}>Refresh spans</Button>
             </div>
-            <TraceSpans data={page.data} observedMissing={observedMissing} selectedId={selectedId} onSelect={setSelectedId} />
+            <TraceSpans data={page.data} observedMissing={observedMissing} selectedId={selectedId} onSelect={setSelectedId}
+              metrics={metrics.kind === "ready" ? metrics : { kind: metrics.kind === "loading" ? "loading" : "failed" }}
+              onRetryMetrics={refreshMetrics} />
             {pagination}
           </>
         ) : failure}
