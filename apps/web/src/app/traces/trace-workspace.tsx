@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Card, Input } from "@/components/ui/fields";
+import { pendingLogout } from "@/lib/pending-logout";
 import {
   ApiError, currentSession, defaultFilters, isTraceStatus, signIn, signOut,
   type Session, type TraceFilters,
@@ -13,7 +14,6 @@ import {
 import { TraceExplorer } from "./trace-explorer";
 
 const filterKey = "noinxtraceTraceFilters";
-const logoutKey = "noinxtraceLogoutPending";
 
 function restoreFilters(): TraceFilters {
   const value = window.history.state?.[filterKey];
@@ -27,16 +27,6 @@ function saveFilters(filters: TraceFilters = defaultFilters) {
   // Preserve Next.js routing state. Store only the two fixed filter choices.
   const { status, days } = filters;
   window.history.replaceState({ ...window.history.state, [filterKey]: { status, days } }, "");
-}
-
-function pendingLogout(value?: boolean) {
-  try {
-    if (value === true) window.sessionStorage.setItem(logoutKey, "1");
-    if (value === false) window.sessionStorage.removeItem(logoutKey);
-    return window.sessionStorage.getItem(logoutKey) === "1";
-  } catch {
-    return false;
-  }
 }
 
 type Scope = {

@@ -15,7 +15,7 @@ Open [http://127.0.0.1:3000/traces](http://127.0.0.1:3000/traces). For iterative
 
 For sign-in and trace queries backed by the local API, use the
 [Compose stack](../../docs/LOCAL-COMPOSE.md). Its dashboard image builds with
-same-origin rewrites for the session and trace routes.
+same-origin rewrites for the session, trace and replay routes.
 
 `npm test` uses the Node.js test runner and starts `next start` on a temporary loopback port. It checks production response headers, server-rendered headings, nonce rotation, and the nonce on the rendered scripts. Run it after `npm run build`.
 
@@ -30,6 +30,7 @@ The synthetic charts set data-dependent heights and segment sizes through style 
 ## Walkthrough
 
 - `/traces` shows local synthetic metrics and traces. Search by operation, service, or trace ID, filter by outcome, page through results, and open a trace to inspect its metadata. The time window is fixed and all times are UTC.
+- Open a span in the trace dialog and choose **Replay with edits** to reach `/traces/replay`. Edit the text with the keyboard, preview, review the destination, diff and cost, then confirm. At 390 px and 1440 px wide, check that nothing overflows. Replay also needs a project that opted in to replay and searchable text, plus a provisioned budget. The page reports an unavailable replay without sending anything.
 - `/traces/states?state=loading`, `?state=empty`, and `?state=error` are stable previews for the three alternate result states. On the error preview, **Retry** returns to the ready sample. The route also accepts `?state=ready`.
 - At 390 px and 1440 px wide, check that Tab reaches the skip link, workspace navigation, search, outcome filter, and trace actions in order. Enter opens a trace and Escape closes its dialog and returns focus. Repeat the state previews at both widths.
 - In the production build, check that browser requests stay on the app origin. Fonts and assets load locally. The state previews use synthetic metadata.

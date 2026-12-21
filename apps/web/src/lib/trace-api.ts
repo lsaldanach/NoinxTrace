@@ -92,10 +92,12 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path: string, signal: AbortSignal, options?: RequestInit): Promise<Response> {
+async function request(
+  path: string, signal: AbortSignal, options?: RequestInit, timeoutMs = 10_000,
+): Promise<Response> {
   const response = await fetch(path, {
     ...options,
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
     credentials: "same-origin",
     mode: "same-origin",
     cache: "no-store",
@@ -320,4 +322,211 @@ export async function getTraceMetrics(projectId: string, traceId: string, signal
       currency, price_version, provider, model, estimated_calls, amount,
     })),
   };
+}
+
+// ---- Model replay (NT-22 API). Destination and provider secrets stay on the server. ----
+
+export const replayPromptByteLimit = 4096;
+export const replayStates = [
+  "queued", "leased", "dispatching", "uncertain", "succeeded", "failed", "cancelled",
+] as const;
+export type ReplayState = (typeof replayStates)[number];
+
+export type ReplayEdits = {
+  trace_id: string;
+  span_id: string;
+  provider: string;
+  model: string;
+  prompt: string;
+};
+
+export type ReplayEstimate = {
+  currency: string;
+  amount: string;
+  ceiling_minor_units: number;
+  price_version: string;
+  input_token_limit: number;
+  output_token_limit: number;
+};
+
+export type ReplayPreview = {
+  preview_token: string;
+  idempotency_key: string;
+  expires_at: number;
+  destination: string;
+  diff: { before: string; after: string };
+  estimate: ReplayEstimate;
+};
+
+export type ReplayResultBody = {
+  source_trace_id: string;
+  created_at: string;
+  prompt: string;
+  output: string | null;
+  input_tokens: number;
+  output_tokens: number;
+};
+
+export type ReplayStatus = {
+  replay_id: string;
+  source_span_id: string;
+  state: ReplayState;
+  currency: string;
+  ceiling_minor_units: number;
+  actual_minor_units: number | null;
+  result: ReplayResultBody | null;
+};
+
+/** The confirmation may have reached the server. Never resend it without an explicit user action. */
+export class ReplayUnknown extends Error {
+  constructor() {
+    super("Replay outcome unknown");
+  }
+}
+
+const modelLabel = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const previewToken = /^([0-9a-f]{32})\.(\d{1,12})\.(\d{1,3})\.[0-9a-f]{64}\.[0-9a-f]{64}$/;
+const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+export function replayPromptProblem(prompt: string): string | null {
+  if (!prompt.trim()) return "Enter replacement text.";
+  if (loneSurrogate.test(prompt)) return "The text contains an invalid character.";
+  if (new TextEncoder().encode(prompt).length > replayPromptByteLimit) {
+    return `The text is longer than ${replayPromptByteLimit} bytes.`;
+  }
+  return null;
+}
+
+export function replayModelProblem(provider: string, model: string): string | null {
+  if (provider.length > 64 || !modelLabel.test(provider)) return "Enter a valid provider label.";
+  if (!modelLabel.test(model)) return "Enter a valid model label.";
+  return null;
+}
+
+function text(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.length <= max;
+}
+
+function label(value: unknown, max: number): value is string {
+  // eslint-disable-next-line no-control-regex
+  return text(value, max) && value.length > 0 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function minorUnits(value: unknown): value is number {
+  return count(value) && Number.isSafeInteger(value);
+}
+
+function replayPath(projectId: string, suffix = "") {
+  return `/v1/replay${suffix}?${new URLSearchParams({ project_id: projectId })}`;
+}
+
+function writeOptions(csrfToken: string, body: unknown, extra: Record<string, string> = {}): RequestInit {
+  return {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken, ...extra },
+    body: JSON.stringify(body),
+  };
+}
+
+function readPreview(body: unknown): ReplayPreview {
+  if (!record(body) || typeof body.preview_token !== "string" || body.preview_token.length > 180) throw new ApiError(502);
+  const token = previewToken.exec(body.preview_token);
+  const { idempotency_key, expires_at, destination, diff, estimate } = body;
+  if (!token || idempotency_key !== token[1] || !count(expires_at) || String(expires_at) !== token[2]
+    || !label(destination, 512) || !record(diff) || !text(diff.before, 16_384) || !text(diff.after, 16_384)
+    || !record(estimate) || typeof estimate.currency !== "string" || !/^[A-Z]{3}$/.test(estimate.currency)
+    || typeof estimate.amount !== "string" || !/^\d{1,40}(?:\.\d{1,40})?$/.test(estimate.amount)
+    || !minorUnits(estimate.ceiling_minor_units) || String(estimate.ceiling_minor_units) !== token[3]
+    || !label(estimate.price_version, 64) || !count(estimate.input_token_limit) || !count(estimate.output_token_limit)) {
+    throw new ApiError(502);
+  }
+  return {
+    preview_token: body.preview_token, idempotency_key, expires_at, destination,
+    diff: { before: diff.before, after: diff.after },
+    estimate: {
+      currency: estimate.currency, amount: estimate.amount, ceiling_minor_units: estimate.ceiling_minor_units,
+      price_version: estimate.price_version, input_token_limit: estimate.input_token_limit,
+      output_token_limit: estimate.output_token_limit,
+    },
+  };
+}
+
+function isReplayState(value: unknown): value is ReplayState {
+  return replayStates.some((state) => state === value);
+}
+
+function readReplayStatus(body: unknown, expected: { spanId: string; traceId: string; replayId?: string }): ReplayStatus {
+  if (!record(body) || !uuid(body.replay_id) || (expected.replayId !== undefined && body.replay_id !== expected.replayId)
+    || body.source_span_id !== expected.spanId || !isReplayState(body.state)
+    || typeof body.currency !== "string" || !/^[A-Z]{3}$/.test(body.currency)
+    || !minorUnits(body.ceiling_minor_units) || body.ceiling_minor_units > 100
+    || !(body.actual_minor_units === null || (minorUnits(body.actual_minor_units)
+      && body.actual_minor_units <= body.ceiling_minor_units))) {
+    throw new ApiError(502);
+  }
+  const { result } = body;
+  let projected: ReplayResultBody | null = null;
+  if (result !== null) {
+    // A result exists only for a settled success. Anything else is a malformed response.
+    if (body.state !== "succeeded" || !record(result) || result.source_trace_id !== expected.traceId
+      || !uuid(result.actor_id) || typeof result.preview_hash !== "string" || !/^[\da-f]{64}$/.test(result.preview_hash)
+      || !uuid(result.price_id) || !timestamp(result.created_at) || !text(result.prompt, 16_384)
+      || !(result.output === null || text(result.output, 65_536))
+      || !count(result.input_tokens) || !count(result.output_tokens)) {
+      throw new ApiError(502);
+    }
+    projected = {
+      source_trace_id: result.source_trace_id, created_at: result.created_at, prompt: result.prompt,
+      output: result.output, input_tokens: result.input_tokens, output_tokens: result.output_tokens,
+    };
+  }
+  return {
+    replay_id: body.replay_id, source_span_id: body.source_span_id, state: body.state, currency: body.currency,
+    ceiling_minor_units: body.ceiling_minor_units, actual_minor_units: body.actual_minor_units, result: projected,
+  };
+}
+
+/** Preview spends nothing and may be repeated. */
+export async function previewReplay(
+  projectId: string, csrfToken: string, edits: ReplayEdits, signal: AbortSignal,
+): Promise<ReplayPreview> {
+  if (!uuid(edits.trace_id) || !uuid(edits.span_id)) throw new ApiError(502);
+  const response = await request(replayPath(projectId, "/preview"), signal, writeOptions(csrfToken, edits));
+  if (response.status !== 200) throw new ApiError(502);
+  return readPreview(await json(response));
+}
+
+/** Statuses the server returns only before any dispatch: auth, stale grant or budget, and busy. */
+const rejectedBeforeSend = [401, 409, 429];
+
+/**
+ * Send the previewed edits once. The 202 carries a handle, never content. Only a status the server
+ * documents as a rejection before dispatch keeps its code. Everything else, including 400 and
+ * 404, may follow a send, so it is an unknown outcome and callers must ask for status explicitly.
+ * This never retries.
+ */
+export async function confirmReplay(
+  projectId: string, csrfToken: string, edits: ReplayEdits, preview: ReplayPreview, signal: AbortSignal,
+): Promise<ReplayStatus> {
+  if (!uuid(edits.trace_id) || !uuid(edits.span_id)) throw new ApiError(502);
+  const options = writeOptions(csrfToken, { ...edits, preview_token: preview.preview_token },
+    { "Idempotency-Key": preview.idempotency_key });
+  try {
+    const response = await request(replayPath(projectId), signal, options, 30_000);
+    if (response.status !== 202) throw new ReplayUnknown();
+    return readReplayStatus(await json(response), { spanId: edits.span_id, traceId: edits.trace_id });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    if (error instanceof ApiError && rejectedBeforeSend.includes(error.status)) throw error;
+    throw new ReplayUnknown();
+  }
+}
+
+export async function getReplayStatus(
+  projectId: string, replayId: string, expected: { spanId: string; traceId: string }, signal: AbortSignal,
+): Promise<ReplayStatus> {
+  if (!uuid(replayId)) throw new ApiError(502);
+  const response = await request(replayPath(projectId, `/${replayId}`), signal);
+  if (response.status !== 200) throw new ApiError(502);
+  return readReplayStatus(await json(response), { ...expected, replayId });
 }

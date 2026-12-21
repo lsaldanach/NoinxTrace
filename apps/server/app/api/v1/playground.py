@@ -356,32 +356,45 @@ async def _preview(request: Request, access: ProjectAccess) -> JSONResponse:
     )
 
 
-async def _status(request: Request, access: ProjectAccess, job_id: UUID) -> dict:
+async def _status(
+    request: Request, access: ProjectAccess, job_id: UUID, *, content: bool = True
+) -> dict:
+    """Read one replay job.
+
+    The handle (`content=False`) carries identifiers, state and cost only. It
+    skips the policy recheck so that a caller whose access changed during a
+    dispatch still learns that the request was accepted. Content always
+    requires the full policy.
+    """
+    expired_column = (Job.lease_until <= sa.func.clock_timestamp()).label("expired")
+    scope = (
+        Job.project_id == access.project_id,
+        Job.actor_id == access.auth.principal.principal_id,
+        Job.id == job_id,
+        Job.operation == "replay",
+    )
     async with read_transaction(get_context(request)) as db:
-        await _policy(db, request, access)
-        row = (
-            await db.execute(
-                sa.select(
-                    Job,
-                    ReplayResult,
-                    (Job.lease_until <= sa.func.clock_timestamp()).label("expired"),
+        if content:
+            await _policy(db, request, access)
+            row = (
+                await db.execute(
+                    sa.select(Job, ReplayResult, expired_column)
+                    .outerjoin(
+                        ReplayResult,
+                        sa.and_(
+                            ReplayResult.project_id == Job.project_id,
+                            ReplayResult.job_id == Job.id,
+                            ReplayResult.source_span_id == Job.source_id,
+                        ),
+                    )
+                    .where(*scope)
                 )
-                .outerjoin(
-                    ReplayResult,
-                    sa.and_(
-                        ReplayResult.project_id == Job.project_id,
-                        ReplayResult.job_id == Job.id,
-                        ReplayResult.source_span_id == Job.source_id,
-                    ),
-                )
-                .where(
-                    Job.project_id == access.project_id,
-                    Job.actor_id == access.auth.principal.principal_id,
-                    Job.id == job_id,
-                    Job.operation == "replay",
-                )
-            )
-        ).one_or_none()
+            ).one_or_none()
+        else:
+            handle = (
+                await db.execute(sa.select(Job, expired_column).where(*scope))
+            ).one_or_none()
+            row = None if handle is None else (handle[0], None, handle[1])
     if row is None:
         raise not_found()
     job, result, expired = row
@@ -523,7 +536,8 @@ async def confirm(request: Request, access: ReplayAccess) -> JSONResponse:
         )
     if existing_id is not None:
         return JSONResponse(
-            await _status(request, access, existing_id), status_code=202
+            await _status(request, access, existing_id, content=False),
+            status_code=202,
         )
     if slots.locked():
         raise ApiError(429, "rate_limited", headers={"Retry-After": "1"})
@@ -555,7 +569,11 @@ async def confirm(request: Request, access: ReplayAccess) -> JSONResponse:
                     raise ApiError(503, "temporarily_unavailable") from None
     except ProjectBusy:
         raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
-    return JSONResponse(await _status(request, access, job_id), status_code=202)
+    # Everything after the dispatch commit is unrecoverable by a retry. Return only
+    # the handle, without a policy recheck: a 404 here would hide a sent request.
+    return JSONResponse(
+        await _status(request, access, job_id, content=False), status_code=202
+    )
 
 
 async def _dispatch(
