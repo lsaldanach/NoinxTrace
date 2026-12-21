@@ -30,6 +30,7 @@ class Project(Base):
     search_text_enabled: Mapped[bool] = mapped_column(
         sa.Boolean, server_default=sa.text("false")
     )
+    replay_enabled: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
 
 
 class IngestKey(Base):
@@ -545,4 +546,46 @@ class Job(Base):
             id,
             postgresql_where=sa.text("lease_until IS NOT NULL"),
         ),
+    )
+
+
+class ReplayResult(Base):
+    __tablename__ = "replay_results"
+
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    job_id: Mapped[UUID] = mapped_column(primary_key=True)
+    source_span_id: Mapped[UUID]
+    source_trace_id: Mapped[UUID]
+    source_field: Mapped[str] = mapped_column(sa.String(6), server_default="input")
+    price_id: Mapped[UUID] = mapped_column(sa.ForeignKey("prices.id"))
+    input_tokens: Mapped[int]
+    output_tokens: Mapped[int]
+    prompt: Mapped[str] = mapped_column(sa.Text)
+    output: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "job_id"], ["jobs.project_id", "jobs.id"]
+        ),
+        sa.ForeignKeyConstraint(
+            ["project_id", "source_span_id", "source_field"],
+            [
+                "span_search_text.project_id",
+                "span_search_text.span_id",
+                "span_search_text.field",
+            ],
+            name="fk_replay_results_source",
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint("source_field = 'input'", name="source_field"),
+        sa.CheckConstraint("octet_length(prompt) BETWEEN 1 AND 4096", name="prompt"),
+        sa.CheckConstraint("octet_length(output) BETWEEN 1 AND 16384", name="output"),
+        sa.CheckConstraint(
+            "input_tokens BETWEEN 0 AND 4352 AND output_tokens BETWEEN 0 AND 512",
+            name="tokens",
+        ),
+        sa.Index("ix_replay_results_source", "project_id", "source_span_id"),
     )

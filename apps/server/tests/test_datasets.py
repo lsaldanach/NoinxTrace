@@ -290,7 +290,8 @@ def test_dataset_revision_is_single_head_and_downgrades(monkeypatch):
     monkeypatch.setenv("NOINXTRACE_DATABASE_URL", "postgresql+asyncpg://")
     config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0008_datasets"]
+    assert scripts.get_heads() == ["0009_replay"]
+    assert scripts.get_revision("0009_replay").down_revision == "0008_datasets"
     assert scripts.get_revision("0008_datasets").down_revision == "0007_search_text"
     config.output_buffer = StringIO()
     command.upgrade(config, "0007_search_text:0008_datasets", sql=True)

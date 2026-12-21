@@ -64,6 +64,25 @@ The case and version remain with their original position, provenance and
 source IDs. Disabling search purges both the projection and those snapshots.
 See the [lineage contract](../../../../docs/CONTRACTS.md#dataset-revisions).
 
+## Replay
+
+Apply `0009_replay` before enabling replay. The schema owner provisions a
+`project_job_budgets` row with currency `USD` and a cumulative ceiling in
+cents. Enable `projects.replay_enabled` explicitly after approving the
+destination and enabling search for that project. The flag defaults to false.
+To order replay policy changes against dispatch commits, take the search
+projection's project advisory lock in the owner transaction before updating
+the flag. Use `pg_advisory_xact_lock(hashtextextended('search-text:' || project_id, 0))`
+with the canonical UUID text as `project_id`.
+
+NT-21 jobs keep the actor, source span, preview digest, reservation and
+dispatch marker. Successful results are inserted with settlement in the
+same transaction. The result belongs to its original job and input
+projection. Deleting the projection cascades to the replay result and retains
+the job history. The runtime role cannot update, delete or truncate results.
+Keep uncertain reservations held until reconciliation establishes the outcome
+and the old sender can no longer dispatch. See [Durable jobs](../jobs/README.md).
+
 ## Ingest keys
 
 `ingest_keys` holds one row per key: the public ID, the project, a 32-byte
@@ -100,6 +119,11 @@ GRANT SELECT, INSERT ON public.datasets, public.dataset_cases,
 GRANT SELECT ON public.dataset_revisions TO noinxtrace_runtime;
 GRANT INSERT (id, project_id, dataset_id, version, case_count)
     ON public.dataset_revisions TO noinxtrace_runtime;
+GRANT SELECT, INSERT ON public.replay_results, public.jobs TO noinxtrace_runtime;
+GRANT UPDATE (state, lease_version, lease_until, dispatched_at, actual_units, result_id)
+    ON public.jobs TO noinxtrace_runtime;
+GRANT SELECT, UPDATE (held_units, spent_units)
+    ON public.project_job_budgets TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime;
 GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime;
 GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime;

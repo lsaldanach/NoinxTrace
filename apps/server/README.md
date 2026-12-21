@@ -102,3 +102,18 @@ capture deletion behavior.
 
 NT-25 provides [offline deterministic evaluators](app/evaluators/README.md)
 as a Python library for authorized case values.
+
+### Model replay configuration
+
+The [replay API](app/api/v1/README.md#model-replay) requires schema revision
+`0009_replay` and owner-provisioned [project policy and budget](app/db/README.md#replay).
+The provider allowlist is empty by default. To configure the OpenAI adapter,
+set `NOINXTRACE_REPLAY_OPENAI_MODELS` to a comma-separated list of approved
+model IDs and inject `NOINXTRACE_REPLAY_OPENAI_API_KEY` into the server
+environment from secret storage. The adapter uses the fixed OpenAI chat
+completions endpoint, a ten-second total deadline and a 64 KiB response cap.
+Use a current USD price for each allowed model. A provider's billing and
+tokenization can differ from the local estimate.
+
+This server API is available through the direct server origin. The dashboard
+proxy and UI need their own replay integration.

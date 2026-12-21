@@ -6,6 +6,7 @@ Revision `0001_baseline` creates projects, trace summaries and completed spans.
 Revision `0002_ingest_keys` adds project-scoped ingest key digests.
 Revision `0003_sessions` adds principals, memberships, browser sessions and login throttles.
 Revision `0008_datasets` adds project dataset revisions, ordered cases and capture snapshots.
+Revision `0009_replay` adds project replay opt-in and immutable replay results.
 Run migrations with the designated schema owner. Supply its
 `postgresql+asyncpg` URL through `NOINXTRACE_DATABASE_URL`.
 
@@ -33,6 +34,13 @@ remain available. Take a verified backup if dataset history must be recoverable.
 For logical restore, load schema and data into an empty database so the
 publication triggers are installed after the rows. A data-only import into
 an already migrated schema is subject to the publication checks.
+
+Downgrading to `0008_datasets` removes replay results and opt-ins while
+retaining job history and reservations. Stop replay dispatchers and account
+for uncertain attempts first. A subsequent upgrade does not recreate removed
+results. Revoke the replay job and budget grants documented in
+[Runtime grants](../README.md#runtime-grants) if the rolled-back runtime no
+longer runs jobs. Prefer a forward fix once replay results exist.
 
 The baseline uses transactional PostgreSQL DDL. If an upgrade fails, keep writers
 stopped, check the current revision, and confirm that the failed revision left

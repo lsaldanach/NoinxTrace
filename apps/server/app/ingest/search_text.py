@@ -153,7 +153,9 @@ def search_rows(
     return rows
 
 
-async def _lock_project(db: AsyncSession, project_id: UUID, *, shared: bool) -> None:
+async def lock_search_project(
+    db: AsyncSession, project_id: UUID, *, shared: bool
+) -> None:
     # Ingestion shares the lock; turning search off holds it exclusively. A write
     # that began before the switch finishes first, and a later one sees the flag.
     lock = (
@@ -181,7 +183,7 @@ async def record_search_text(
     spans = [item for item in spans if _may_have_text(item[3])]
     if not spans:
         return
-    await _lock_project(db, project_id, shared=True)
+    await lock_search_project(db, project_id, shared=True)
     enabled = await db.scalar(
         sa.select(Project.search_text_enabled).where(Project.id == project_id)
     )
@@ -212,7 +214,7 @@ async def set_search_enabled(
     role cannot update projects or delete projection rows.
     """
     async with sessions() as db, db.begin():
-        await _lock_project(db, project_id, shared=False)
+        await lock_search_project(db, project_id, shared=False)
         found = await db.scalar(
             sa.update(Project)
             .where(Project.id == project_id)
