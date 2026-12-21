@@ -59,6 +59,30 @@ type TracePage = { traces: TraceSummary[]; next_cursor: string | null };
 type DetailSummary = TraceSummary & { partial: boolean; graph_checked: boolean };
 export type TraceDetail = { trace: DetailSummary; spans: SpanSummary[]; next_cursor: string | null };
 
+export const costReasons = ["missing_price", "missing_usage", "not_estimated"] as const;
+type CostReason = (typeof costReasons)[number];
+export type SpendBucket = {
+  currency: string;
+  price_version: string;
+  provider: string;
+  model: string;
+  estimated_calls: number;
+  amount: string;
+};
+export type TraceMetrics = {
+  trace_count: number;
+  elapsed_trace_ns_sum: number;
+  span_duration_ns_sum: number;
+  leaf_model_calls: number;
+  known_input_tokens: number | null;
+  known_output_tokens: number | null;
+  missing_input_calls: number;
+  missing_output_calls: number;
+  unknown_cost_calls: number;
+  unknown_cost_by_reason: Partial<Record<CostReason, number>>;
+  estimated_spend: SpendBucket[];
+};
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -242,7 +266,8 @@ export async function inspectTrace(
   const params = readParams(projectId, cursor);
   const body = await json(await request(`/v1/traces/${traceId}?${params}`, signal));
   if (!pageBody(body) || !detailSummary(body.trace) || body.trace.trace_id !== traceId
-    || !Array.isArray(body.spans) || body.spans.length > 100 || !body.spans.every(spanSummary)) {
+    || !Array.isArray(body.spans) || body.spans.length > 100 || !body.spans.every(spanSummary)
+    || new Set(body.spans.map((span) => span.span_id)).size !== body.spans.length) {
     throw new ApiError(502);
   }
   const { trace_id, started_at, span_count, error_count, input_tokens, output_tokens, partial, graph_checked } = body.trace;
@@ -250,5 +275,49 @@ export async function inspectTrace(
     trace: { trace_id, started_at, span_count, error_count, input_tokens, output_tokens, partial, graph_checked },
     spans: body.spans.map(projectSpan),
     next_cursor: body.next_cursor,
+  };
+}
+
+function spendBucket(value: unknown): value is SpendBucket {
+  return record(value) && typeof value.currency === "string" && /^[A-Z]{3}$/.test(value.currency)
+    && typeof value.price_version === "string" && typeof value.provider === "string" && typeof value.model === "string"
+    && count(value.estimated_calls) && typeof value.amount === "string"
+    && /^\d{1,40}(?:\.\d{1,18})?$/.test(value.amount);
+}
+
+function isCostReason(value: string): value is CostReason {
+  return costReasons.some((reason) => value === reason);
+}
+
+export async function getTraceMetrics(projectId: string, traceId: string, signal: AbortSignal): Promise<TraceMetrics> {
+  if (!uuid(traceId)) throw new ApiError(502);
+  const params = new URLSearchParams({ project_id: projectId, trace_id: traceId });
+  const body = await json(await request(`/v1/metrics?${params}`, signal));
+  if (!record(body)) throw new ApiError(502);
+  const {
+    trace_count, elapsed_trace_ns_sum, span_duration_ns_sum, leaf_model_calls,
+    known_input_tokens, known_output_tokens, missing_input_calls, missing_output_calls,
+    unknown_cost_calls, unknown_cost_by_reason, estimated_spend,
+  } = body;
+  if (trace_count !== 1 || !count(elapsed_trace_ns_sum) || !count(span_duration_ns_sum) || !count(leaf_model_calls)
+    || !(known_input_tokens === null || count(known_input_tokens))
+    || !(known_output_tokens === null || count(known_output_tokens))
+    || !count(missing_input_calls) || !count(missing_output_calls) || !count(unknown_cost_calls)
+    || !record(unknown_cost_by_reason)
+    || !Array.isArray(estimated_spend) || estimated_spend.length > 1024 || !estimated_spend.every(spendBucket)) {
+    throw new ApiError(502);
+  }
+  const reasons: TraceMetrics["unknown_cost_by_reason"] = {};
+  for (const [reason, calls] of Object.entries(unknown_cost_by_reason)) {
+    if (!isCostReason(reason) || !count(calls)) throw new ApiError(502);
+    reasons[reason] = calls;
+  }
+  return {
+    trace_count, elapsed_trace_ns_sum, span_duration_ns_sum, leaf_model_calls,
+    known_input_tokens, known_output_tokens, missing_input_calls, missing_output_calls,
+    unknown_cost_calls, unknown_cost_by_reason: reasons,
+    estimated_spend: estimated_spend.map(({ currency, price_version, provider, model, estimated_calls, amount }) => ({
+      currency, price_version, provider, model, estimated_calls, amount,
+    })),
   };
 }

@@ -9,7 +9,8 @@ import { setTimeout as delay } from "node:timers/promises";
 // Drive an installed Chromium browser directly through its private DevTools pipe.
 // Tests skip with a clear message when none is found; set CHROME_PATH to choose one.
 // GitHub's Ubuntu runners ship google-chrome. Their user namespace policy can block
-// Chrome's sandbox, so CI alone opts out. The browser only opens local synthetic pages.
+// Chrome's sandbox, so Linux CI opts out. The explicit override also supports
+// restricted local test runners. The browser only opens local synthetic pages.
 export const browserPath = [
   process.env.CHROME_PATH,
   "C:/Program Files/Google/Chrome/Application/chrome.exe",
@@ -22,12 +23,14 @@ export const browserPath = [
 
 export async function openBrowser(t) {
   const profile = await mkdtemp(join(tmpdir(), "nt-browser-"));
+  const noSandbox = process.env.NOINXTRACE_TEST_CHROMIUM_NO_SANDBOX === "1"
+    || (process.platform === "linux" && process.env.CI === "true");
   const chrome = spawn(browserPath, [
     "--headless", "--remote-debugging-pipe", `--user-data-dir=${profile}`,
     "--disable-gpu", "--no-proxy-server",
     ...(process.platform === "linux" ? ["--disable-dev-shm-usage"] : []),
-    ...(process.platform === "linux" && process.env.CI === "true" ? ["--no-sandbox"] : []),
-    "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+    ...(noSandbox ? ["--no-sandbox"] : []),
+    "--no-first-run", "--no-default-browser-check", "--disable-default-apps", "--disable-background-networking",
     "--disable-component-update", "--disable-extensions", "--disable-sync",
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank",
   ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true });

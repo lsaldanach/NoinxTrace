@@ -193,7 +193,30 @@
 .waterfall-dialog { max-width: min(94vw, 1040px); }
 .waterfall-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-block: 12px; font-size: 14px; }
 .trace-detail-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; margin-block: 10px 16px; }
-.waterfall h3, .span-inspector h3 { font-size: 16px; font-weight: 700; }
+.waterfall h3, .span-inspector h3, .trace-graph h3, .trace-costs h3 { font-size: 16px; font-weight: 700; }
+.trace-graph-canvas {
+  height: clamp(240px, 35dvh, 360px);
+  overflow: hidden;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted);
+}
+.trace-graph-canvas .react-flow__node-default { cursor: pointer; padding: 6px 9px; }
+.trace-graph-canvas .react-flow__node-default.selected { border: 2px solid var(--primary); background: #f4f1ff; }
+.trace-graph-canvas .react-flow__handle { pointer-events: none; }
+.trace-graph-label { display: grid; gap: 2px; text-align: left; }
+.trace-graph-label > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.trace-costs { padding: 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.trace-costs h4 { font-weight: 650; margin-block: 10px 4px; }
+.trace-cost-span { font-weight: 600; }
+.trace-costs dl > div { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 8px; padding-block: 3px; }
+.trace-costs dt { color: var(--muted-foreground); }
+.trace-costs dd { font-variant-numeric: tabular-nums; }
+.trace-costs summary, .trace-costs button { cursor: pointer; }
+.trace-costs button { color: var(--primary); text-decoration: underline; }
+.trace-cost-buckets { max-height: 16rem; overflow: auto; padding-inline: 4px; }
+.trace-cost-buckets li { border-top: 1px solid var(--border); padding-block: 6px; }
 .waterfall-caption, .waterfall-meta { color: var(--muted-foreground); font-size: 12px; }
 .waterfall-note { color: #825106; font-size: 12px; font-weight: 650; }
 .waterfall-scroll { max-height: min(46dvh, 420px); overflow-y: auto; scroll-padding-block-start: 42px; margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; }

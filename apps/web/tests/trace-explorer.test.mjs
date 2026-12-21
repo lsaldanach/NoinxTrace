@@ -69,6 +69,14 @@ function installDouble(projectA, projectB, traceA, traceB) {
         next_cursor: empty || params.has("cursor") ? null : "fixture-cursor",
       });
     }
+    if (url.pathname === "/v1/metrics" && params.get("trace_id") === trace_id) {
+      return Response.json({
+        trace_count: 1, elapsed_trace_ns_sum: 1_000, span_duration_ns_sum: 1_000,
+        leaf_model_calls: 0, known_input_tokens: null, known_output_tokens: null,
+        missing_input_calls: 0, missing_output_calls: 0, unknown_cost_calls: 0,
+        unknown_cost_by_reason: {}, estimated_spend: [],
+      });
+    }
     if (url.pathname !== "/v1/traces/" + trace_id) return failure(404);
     return Response.json({
       trace: { ...summary, partial: false, graph_checked: true },
