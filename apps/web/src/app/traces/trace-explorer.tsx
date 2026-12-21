@@ -1,14 +1,16 @@
 "use client";
 
 import { Activity, ArrowUpRight, X } from "lucide-react";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
+import { SpanInspector } from "@/components/SpanInspector";
+import { TraceTimeline } from "@/components/TraceTimeline";
 import { LoadingResults } from "@/components/result-states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/fields";
 import {
   ApiError, defaultFilters, inspectTrace, isTraceStatus, listTraces, traceStatuses,
-  type TraceFilters,
+  type TraceDetail, type TraceFilters,
 } from "@/lib/trace-api";
 
 type Access = {
@@ -29,6 +31,7 @@ type Page<T> = { kind: "loading" | "failed" | "invalid" } | { kind: "ready"; dat
 
 function usePage<T extends { next_cursor: string | null }>(
   access: Access, load: (cursor: string | null, signal: AbortSignal) => Promise<T>,
+  onLoaded?: (data: T) => void,
 ) {
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [page, setPage] = useState<Page<T>>({ kind: "loading" });
@@ -36,6 +39,7 @@ function usePage<T extends { next_cursor: string | null }>(
   // Callbacks may change identity on every render. Keep them out of the effect
   // dependencies so a parent re-render never aborts and repeats a read.
   const accepted = useEffectEvent(access.onRead);
+  const loaded = useEffectEvent((data: T) => onLoaded?.(data));
   const expired = useEffectEvent(access.onExpired);
   const denied = useEffectEvent(access.onDenied);
   const { scopeSignal } = access;
@@ -47,7 +51,10 @@ function usePage<T extends { next_cursor: string | null }>(
     async function read() {
       try {
         const data = await request(cursors[cursors.length - 1], signal);
-        if (!signal.aborted && accepted(startedAt)) setPage({ kind: "ready", data });
+        if (!signal.aborted && accepted(startedAt)) {
+          loaded(data);
+          setPage({ kind: "ready", data });
+        }
       } catch (error) {
         if (signal.aborted) return;
         const status = error instanceof ApiError ? error.status : 0;
@@ -89,23 +96,77 @@ function usePage<T extends { next_cursor: string | null }>(
       )}
     </div>
   );
-  return { page, pagination, failure };
+  return { page, pagination, failure, refresh: () => go([...cursors]) };
+}
+
+function TraceSpans({ data, observedMissing, selectedId, onSelect }: {
+  data: TraceDetail;
+  observedMissing: ReadonlyMap<string, string>;
+  selectedId: string | undefined;
+  onSelect: (spanId: string) => void;
+}) {
+  const inspectorId = useId();
+  const { trace, spans } = data;
+  const selected = spans.find((span) => span.span_id === selectedId) ?? spans[0];
+  const parent = spans.find((span) => span.span_id === selected?.parent_span_id);
+  const lateParents = new Set(spans.filter((span) => !span.parent_missing
+    && observedMissing.get(span.span_id) === span.parent_span_id).map((span) => span.span_id));
+
+  return (
+    <>
+      {!trace.graph_checked ? <p className="waterfall-caption">Span relationships were not checked for this trace.</p>
+        : trace.partial && <p className="waterfall-note">Some span relationships are incomplete.</p>}
+      {selected ? (
+        <div className="trace-detail-grid">
+          <TraceTimeline spans={spans} startedAt={trace.started_at} selectedId={selected.span_id}
+            lateParents={lateParents} inspectorId={inspectorId} onSelect={onSelect} />
+          <SpanInspector key={selected.span_id} id={inspectorId} span={selected} parent={parent}
+            lateParent={lateParents.has(selected.span_id)} />
+        </div>
+      ) : <p role="status">No spans on this page.</p>}
+    </>
+  );
 }
 
 function TraceDialog({ access, traceId, close }: { access: Access; traceId: string; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const { page, pagination, failure } = usePage(access, (cursor, signal) =>
-    inspectTrace(access.projectId, traceId, cursor, signal));
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [selectedId, setSelectedId] = useState<string>();
+  const [observedMissing, setObservedMissing] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const { page, pagination, failure, refresh } = usePage(access, (cursor, signal) =>
+    inspectTrace(access.projectId, traceId, cursor, signal), rememberMissing);
+
+  function rememberMissing({ spans }: TraceDetail) {
+    const missing = new Map<string, string>();
+    for (const span of spans) {
+      if (span.parent_missing && span.parent_span_id !== null) missing.set(span.span_id, span.parent_span_id);
+    }
+    if (missing.size) setObservedMissing((previous) => {
+      const recent = new Map(previous);
+      for (const [spanId, parentId] of missing) {
+        recent.delete(spanId);
+        recent.set(spanId, parentId);
+      }
+      // Keep a bounded history within this dialog, even while paging through long traces.
+      return new Map(Array.from(recent).slice(-100));
+    });
+  }
 
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
 
+  useEffect(() => {
+    if (page.kind !== "loading" && (document.activeElement === document.body || document.activeElement === dialog.current)) {
+      heading.current?.focus();
+    }
+  }, [page.kind]);
+
   return (
-    <dialog ref={dialog} className="trace-dialog" aria-labelledby="detail-title" onClose={close}>
+    <dialog ref={dialog} className="trace-dialog waterfall-dialog" aria-labelledby="detail-title" onClose={close}>
       <div className="dialog-body">
         <div className="dialog-header">
-          <h2 id="detail-title">Trace details</h2>
+          <h2 id="detail-title" ref={heading} tabIndex={-1}>Trace details</h2>
           <Button variant="ghost" aria-label="Close" onClick={() => dialog.current?.close()}>
             <X aria-hidden="true" />
           </Button>
@@ -113,16 +174,11 @@ function TraceDialog({ access, traceId, close }: { access: Access; traceId: stri
         <p className="break-all font-mono text-xs">{traceId}</p>
         {page.kind === "loading" ? <p role="status">Loading spans…</p> : page.kind === "ready" ? (
           <>
-            <p className="my-4 text-sm">{page.data.trace.span_count} spans · {page.data.trace.error_count} errors</p>
-            <ol className="span-list" aria-label="Spans">
-              {page.data.spans.map((span) => (
-                <li key={span.span_id}>
-                  <strong><bdi>{span.name}</bdi></strong>
-                  <span>{span.kind} · {span.status} · {(span.duration_ns / 1e6).toLocaleString("en-US")} ms</span>
-                </li>
-              ))}
-            </ol>
-            {!page.data.spans.length && <p role="status">No spans on this page.</p>}
+            <div className="waterfall-toolbar">
+              <p>{page.data.trace.span_count} spans · {page.data.trace.error_count} errors</p>
+              <Button variant="outline" onClick={refresh}>Refresh spans</Button>
+            </div>
+            <TraceSpans data={page.data} observedMissing={observedMissing} selectedId={selectedId} onSelect={setSelectedId} />
             {pagination}
           </>
         ) : failure}

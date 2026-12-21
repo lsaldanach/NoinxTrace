@@ -30,16 +30,34 @@ export type TraceSummary = {
   output_tokens: number;
 };
 
-type SpanSummary = {
+export type CaptureState = "omitted" | "masked" | "captured" | "truncated";
+type Capture = { state: CaptureState };
+type SpanEvent = { name: string; offset_ns: number };
+type SpanError = { class?: string; code?: string };
+
+export type SpanSummary = {
   span_id: string;
+  parent_span_id: string | null;
+  parent_missing: boolean;
   name: string;
   kind: string;
   status: TraceStatus;
+  started_at: string;
   duration_ns: number;
+  provider: string | null;
+  model: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  events: SpanEvent[] | null;
+  input: Capture | null;
+  output: Capture | null;
+  error: SpanError | null;
+  capture_policy_version: number;
 };
 
 type TracePage = { traces: TraceSummary[]; next_cursor: string | null };
-type TraceDetail = { trace: TraceSummary; spans: SpanSummary[]; next_cursor: string | null };
+type DetailSummary = TraceSummary & { partial: boolean; graph_checked: boolean };
+export type TraceDetail = { trace: DetailSummary; spans: SpanSummary[]; next_cursor: string | null };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -138,9 +156,52 @@ function traceSummary(value: unknown): value is TraceSummary {
     && count(value.input_tokens) && count(value.output_tokens);
 }
 
+function detailSummary(value: unknown): value is DetailSummary {
+  return record(value) && typeof value.partial === "boolean" && typeof value.graph_checked === "boolean"
+    && traceSummary(value);
+}
+
+function capture(value: unknown): value is Capture | null {
+  return value === null || (record(value) && (value.state === "omitted" || value.state === "masked"
+    || value.state === "captured" || value.state === "truncated"));
+}
+
+function spanEvent(value: unknown, duration: number): value is SpanEvent {
+  return record(value) && typeof value.name === "string" && count(value.offset_ns) && value.offset_ns <= duration;
+}
+
+function spanError(value: unknown): value is SpanError | null {
+  return value === null || (record(value) && (value.class === undefined || typeof value.class === "string")
+    && (value.code === undefined || typeof value.code === "string"));
+}
+
 function spanSummary(value: unknown): value is SpanSummary {
-  return record(value) && uuid(value.span_id) && typeof value.name === "string"
-    && typeof value.kind === "string" && isTraceStatus(value.status) && count(value.duration_ns);
+  if (!record(value) || !count(value.duration_ns)) return false;
+  const duration = value.duration_ns;
+  return uuid(value.span_id) && (value.parent_span_id === null || uuid(value.parent_span_id))
+    && typeof value.parent_missing === "boolean" && typeof value.name === "string"
+    && typeof value.kind === "string" && isTraceStatus(value.status) && timestamp(value.started_at)
+    && (value.provider === null || typeof value.provider === "string")
+    && (value.model === null || typeof value.model === "string")
+    && (value.input_tokens === null || count(value.input_tokens))
+    && (value.output_tokens === null || count(value.output_tokens))
+    && (value.events === null || (Array.isArray(value.events) && value.events.length <= 32
+      && value.events.every((event) => spanEvent(event, duration))))
+    && capture(value.input) && capture(value.output) && spanError(value.error) && count(value.capture_policy_version);
+}
+
+function projectSpan(span: SpanSummary): SpanSummary {
+  const { span_id, parent_span_id, parent_missing, name, kind, status, started_at, duration_ns,
+    provider, model, input_tokens, output_tokens, events, input, output, error, capture_policy_version } = span;
+  // Project nested metadata too. The summary API does not grant access to capture values.
+  return {
+    span_id, parent_span_id, parent_missing, name, kind, status, started_at, duration_ns,
+    provider, model, input_tokens, output_tokens, capture_policy_version,
+    events: events?.map(({ name, offset_ns }) => ({ name, offset_ns })) ?? null,
+    input: input && { state: input.state },
+    output: output && { state: output.state },
+    error: error && { class: error.class, code: error.code },
+  };
 }
 
 function pageBody(body: unknown): body is Record<string, unknown> & { next_cursor: string | null } {
@@ -180,16 +241,14 @@ export async function inspectTrace(
   if (!uuid(traceId)) throw new ApiError(502);
   const params = readParams(projectId, cursor);
   const body = await json(await request(`/v1/traces/${traceId}?${params}`, signal));
-  if (!pageBody(body) || !traceSummary(body.trace) || body.trace.trace_id !== traceId
-    || !Array.isArray(body.spans) || !body.spans.every(spanSummary)) {
+  if (!pageBody(body) || !detailSummary(body.trace) || body.trace.trace_id !== traceId
+    || !Array.isArray(body.spans) || body.spans.length > 100 || !body.spans.every(spanSummary)) {
     throw new ApiError(502);
   }
-  const { trace_id, started_at, span_count, error_count, input_tokens, output_tokens } = body.trace;
+  const { trace_id, started_at, span_count, error_count, input_tokens, output_tokens, partial, graph_checked } = body.trace;
   return {
-    trace: { trace_id, started_at, span_count, error_count, input_tokens, output_tokens },
-    spans: body.spans.map(({ span_id, name, kind, status, duration_ns }) => ({
-      span_id, name, kind, status, duration_ns,
-    })),
+    trace: { trace_id, started_at, span_count, error_count, input_tokens, output_tokens, partial, graph_checked },
+    spans: body.spans.map(projectSpan),
     next_cursor: body.next_cursor,
   };
 }
