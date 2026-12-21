@@ -259,8 +259,15 @@ def test_concurrent_and_repeated_confirm_dispatch_once(
                 gateway.release.set()
             winner = await first
             assert winner.status_code == 202, winner.text
-            result = winner.json()
-            assert result["replay_id"] == second.json()["replay_id"]
+            handle = winner.json()
+            assert handle["result"] is None
+            assert handle["replay_id"] == second.json()["replay_id"]
+            read = await client.get(
+                f"{ROOT}/{handle['replay_id']}", params=scope(project)
+            )
+            assert read.status_code == 200, read.text
+            result = read.json()
+            assert result | {"result": None} == handle
             assert result["actual_minor_units"] == 1
             assert result["state"] == "succeeded"
             assert result["result"]["actor_id"] == str(actor)
@@ -269,10 +276,7 @@ def test_concurrent_and_repeated_confirm_dispatch_once(
             assert len(result["result"]["preview_hash"]) == 64
             assert result["result"]["prompt"] == "edited prompt"
             assert result["result"]["output"] == "synthetic answer"
-            assert (await confirm(client, project, edits, grant)).json() == result
-            assert (
-                await client.get(f"{ROOT}/{result['replay_id']}", params=scope(project))
-            ).json() == result
+            assert (await confirm(client, project, edits, grant)).json() == handle
             assert len(gateway.calls) == 1
             assert gateway.calls[0][1:] == ("edited prompt", 512)
 
@@ -345,6 +349,73 @@ def test_revoked_between_preview_and_dispatch(
             assert gateway.calls == []
             async with owner() as db:
                 assert await db.scalar(sa.select(sa.func.count()).select_from(Job)) == 0
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("revocation", ["role", "project", "session"])
+def test_access_revoked_during_the_gateway_call_still_returns_a_handle(
+    migrated_database, auth_settings, peppers, revocation
+):
+    """The provider call happened, so the answer is a content-free handle, never a 404."""
+
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as ctx:
+            client, owner, _, projects, edits, gateway, actor = ctx
+            project = projects["home"]
+            grant = await ready(client, project, edits)
+            gateway.release.clear()
+            sending = asyncio.create_task(confirm(client, project, edits, grant))
+            try:
+                await asyncio.wait_for(gateway.started.wait(), 5)
+                async with owner.begin() as db:
+                    if revocation == "role":
+                        await db.execute(
+                            sa.delete(Membership).where(
+                                Membership.project_id == project,
+                                Membership.principal_id == actor,
+                            )
+                        )
+                    elif revocation == "project":
+                        await db.execute(
+                            sa.update(Project)
+                            .where(Project.id == project)
+                            .values(replay_enabled=False)
+                        )
+                    else:
+                        await db.execute(
+                            sa.update(BrowserSession)
+                            .where(BrowserSession.principal_id == actor)
+                            .values(revoked_at=datetime.now(UTC))
+                        )
+            finally:
+                gateway.release.set()
+            response = await sending
+            assert response.status_code == 202, response.text
+            handle = response.json()
+            assert handle["result"] is None
+            assert handle["state"] in {"succeeded", "uncertain"}
+            assert set(handle) == {
+                "replay_id",
+                "source_span_id",
+                "state",
+                "currency",
+                "ceiling_minor_units",
+                "actual_minor_units",
+                "result",
+            }
+            for text in ("synthetic answer", "edited", "original", "prompt"):
+                assert text not in response.text
+            assert len(gateway.calls) == 1
+            # Content is only available through the full policy.
+            read = await client.get(
+                f"{ROOT}/{handle['replay_id']}", params=scope(project)
+            )
+            assert read.status_code == (401 if revocation == "session" else 404)
+            assert "synthetic answer" not in read.text
+            async with owner() as db:
+                job = await db.get(Job, (project, UUID(handle["replay_id"])))
+                assert job is not None and job.state == handle["state"]
 
     asyncio.run(exercise())
 

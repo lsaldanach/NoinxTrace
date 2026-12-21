@@ -76,12 +76,30 @@ the approved replacement text. Historical roles and tools are never executed.
    A changed or expired grant, unavailable price or insufficient budget
    returns `409 forbidden`. If access or an eligibility prerequisite changes
    during the final dispatch check, the response is `404 forbidden`.
-3. The confirmation returns `202` with `replay_id`, state and the result if
-   ready. Concurrent confirmations can see `dispatching` with the same ID.
-   Repeat the same confirmation or GET `/v1/replay/{id}` to read the current
-   state. After dispatch starts, repeating the confirmation cannot resend.
-   GET requires current project access and the original actor. Rotation of
-   the active ingest pepper invalidates confirmation tokens.
+3. The confirmation returns `202` with a content-free handle: `replay_id`,
+   `source_span_id`, state, currency, ceiling and actual units, and
+   `"result": null`. It does not re-evaluate policy after the dispatch, so a
+   caller whose access was revoked during the provider call still learns that
+   the request was accepted. Concurrent confirmations can see `dispatching`
+   with the same ID. GET `/v1/replay/{id}` returns the same fields and the
+   result text. It always requires current project access and the original
+   actor, and otherwise returns `404 forbidden`. After dispatch starts,
+   repeating the confirmation cannot resend and returns the handle again.
+   Rotation of the active ingest pepper invalidates confirmation tokens.
+
+   Confirmation status codes. A client may say that nothing was sent only for
+   a code in the first group.
+
+   | Code | When | Sent? |
+   | --- | --- | --- |
+   | `401` | Missing, expired or revoked session. | No |
+   | `409 forbidden` | Changed, expired or malformed grant, key mismatch, unavailable price, or budget. | No |
+   | `429 rate_limited` | No dispatch slot, or the operator or project is busy. | No |
+   | `400`, `403`, `404`, `413`, `415`, `503` | Bad input, CSRF or Origin, lost eligibility, timeouts. The same codes can follow a send, for example `404` when a role is revoked during the final check and `503` after the provider call. | Unknown |
+   | `202` | Handle returned. Read the state and the result with GET. | Yes |
+
+   On any code in the unknown group the client must keep the same key and
+   token and check status. It must not claim that nothing was sent.
 
 Requests reject unknown fields, non-JSON representations and bodies beyond
 27,000 bytes. The replay allows up to 4,096 UTF-8 bytes of prompt and 512

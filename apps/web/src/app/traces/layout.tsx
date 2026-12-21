@@ -11,6 +11,7 @@ const destinations = [
 
 export default function TraceLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
+  const replaying = pathname === "/traces/replay";
   const current = destinations.find(({ href }) => href === pathname) ?? destinations[0];
 
   return (
@@ -38,7 +39,7 @@ export default function TraceLayout({ children }: Readonly<{ children: React.Rea
       <div className="workspace">
         <header className="topbar">
           <div className="breadcrumb">
-            <span>Workspace</span><ChevronRight size={14} aria-hidden="true" /><strong>{current.label}</strong>
+            <span>Workspace</span><ChevronRight size={14} aria-hidden="true" /><strong>{replaying ? "Replay" : current.label}</strong>
           </div>
           {pathname === "/traces/states" && (
             <span className="fixture-tag"><FlaskConical size={14} aria-hidden="true" /> Synthetic data</span>

@@ -11,11 +11,12 @@ function captureLabel(capture: SpanSummary["input"]) {
   return capture === null ? "Missing capture state" : captureLabels[capture.state];
 }
 
-export function SpanInspector({ id, span, parent, lateParent }: {
+export function SpanInspector({ id, span, parent, lateParent, replayHref }: {
   id: string;
   span: SpanSummary;
   parent: SpanSummary | undefined;
   lateParent: boolean;
+  replayHref?: string;
 }) {
   const tool = span.kind === "tool";
 
@@ -65,6 +66,16 @@ export function SpanInspector({ id, span, parent, lateParent }: {
           </ul>
         </details>
       ) : null}
+      {replayHref && (
+        <p className="replay-link">
+          {/* A button, not a link: the inspector renders no anchors next to captured text. */}
+          <button type="button" onClick={() => {
+            // Navigate only to the replay page, whatever the caller passed.
+            if (replayHref.startsWith("/traces/replay?")) window.location.assign(replayHref);
+          }}>Replay with edits</button>
+          <span className="waterfall-caption"> Opens a separate page. The source span is never changed.</span>
+        </p>
+      )}
     </section>
   );
 }

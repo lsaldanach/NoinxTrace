@@ -109,7 +109,8 @@ function usePage<T extends { next_cursor: string | null }>(
   return { page, pagination, failure, refresh: () => go([...cursors]) };
 }
 
-function TraceSpans({ data, observedMissing, selectedId, onSelect, metrics, onRetryMetrics }: {
+function TraceSpans({ projectId, data, observedMissing, selectedId, onSelect, metrics, onRetryMetrics }: {
+  projectId: string;
   data: TraceDetail;
   observedMissing: ReadonlyMap<string, string>;
   selectedId: string | undefined;
@@ -133,7 +134,8 @@ function TraceSpans({ data, observedMissing, selectedId, onSelect, metrics, onRe
           <TraceTimeline spans={spans} startedAt={trace.started_at} selectedId={selected.span_id}
             lateParents={lateParents} inspectorId={inspectorId} onSelect={onSelect} />
           <SpanInspector key={selected.span_id} id={inspectorId} span={selected} parent={parent}
-            lateParent={lateParents.has(selected.span_id)} />
+            lateParent={lateParents.has(selected.span_id)}
+            replayHref={`/traces/replay?${new URLSearchParams({ project: projectId, trace: trace.trace_id, span: selected.span_id })}`} />
         </div>
       ) : <p role="status">No spans on this page.</p>}
       <div className="trace-detail-grid">
@@ -203,7 +205,7 @@ function TraceDialog({ access, traceId, close }: { access: Access; traceId: stri
               <p>{page.data.trace.span_count} spans · {page.data.trace.error_count} errors</p>
               <Button variant="outline" onClick={() => { refresh(); refreshMetrics(); }}>Refresh spans</Button>
             </div>
-            <TraceSpans data={page.data} observedMissing={observedMissing} selectedId={selectedId} onSelect={setSelectedId}
+            <TraceSpans projectId={access.projectId} data={page.data} observedMissing={observedMissing} selectedId={selectedId} onSelect={setSelectedId}
               metrics={metrics.kind === "ready" ? metrics : { kind: metrics.kind === "loading" ? "loading" : "failed" }}
               onRetryMetrics={refreshMetrics} />
             {pagination}
