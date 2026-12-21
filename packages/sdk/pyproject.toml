@@ -11,8 +11,24 @@ requires-python = ">=3.10"
 license = "Apache-2.0"
 dependencies = []
 
+[project.optional-dependencies]
+langchain = [
+    "langchain-core>=1.4.7",
+    "langgraph>=1.2.14",
+]
+litellm = [
+    # Python 3.10 has no patched filelock in LiteLLM's dependency chain.
+    "litellm>=1.108.3; python_version >= '3.11'",
+]
+
 [dependency-groups]
-dev = ["pytest>=9.2,<10", "ruff>=0.15,<0.17"]
+dev = [
+    "pytest>=9.2,<10",
+    "ruff>=0.15,<0.17",
+    {include-group = "integrations"},
+]
+# Offline fixtures for the optional callbacks. Select it alone with --only-group.
+integrations = ["noinxtrace[langchain,litellm]"]
 
 [tool.uv.build-backend]
 module-root = ""

@@ -6,7 +6,7 @@ Capture spans without waiting for a server response. The package must run indepe
 
 ## Bootstrap
 
-The installable `noinxtrace` package currently has no runtime dependencies. The
+The base `noinxtrace` package has no required runtime dependencies. The
 supported development baseline is CPython 3.12. The package declares Python
 3.10 or later. CPython 3.10 is a compatibility target and has reached
 [upstream end of life](https://devguide.python.org/versions/). Use a maintained
@@ -30,7 +30,7 @@ checkout and replace `/path/to/checkout` with the absolute repository path:
 
 ```sh
 uv sync --project "/path/to/checkout/packages/sdk" --locked --no-dev --no-editable --python 3.10
-uv run --project "/path/to/checkout/packages/sdk" --no-sync python -I -c "from importlib.metadata import requires; import noinxtrace; assert not requires('noinxtrace'); print(noinxtrace.__file__)"
+uv run --project "/path/to/checkout/packages/sdk" --no-sync python -I -c "from importlib.metadata import requires; import noinxtrace; assert all('; extra ==' in requirement for requirement in requires('noinxtrace') or ()); print(noinxtrace.__file__)"
 ```
 
 This sync uses the SDK's project environment and removes its development tools.
@@ -43,11 +43,92 @@ output, span attributes and event attributes. See the
 [capture policy](noinxtrace/README.md#capture-policy) for limits, masking and
 diagnostics before enqueue.
 
+## Framework callbacks
+
+Install `noinxtrace[langchain]` for LangChain Core and LangGraph, or
+`noinxtrace[litellm]` for LiteLLM. Each integration is imported explicitly.
+
+```python
+from noinxtrace.integrations.langchain import LangChainCallback
+
+handler = LangChainCallback()
+result = runnable.invoke(value, config={"callbacks": [handler]})
+```
+
+Pass the same config to a compiled LangGraph or to `ainvoke`, `stream` or
+`astream`. LangChain's callback IDs link graph nodes, chains, models and tools.
+Use a fresh handler per top-level invocation and let the framework generate
+unique run UUIDs. Reusing IDs can make late callbacks ambiguous. In async nodes on Python 3.10,
+forward the node's `RunnableConfig` explicitly when invoking child runnables.
+
+```python
+import litellm
+
+from noinxtrace.integrations.litellm import LiteLLMCallback
+
+tracker = LiteLLMCallback()
+with tracker.track() as callbacks:
+    result = litellm.completion(
+        model="openai/gpt-4o-mini",
+        messages=[{"role": "user", "content": "Hello"}],
+        mock_response="Hello from the local fixture",
+        **callbacks,
+    )
+```
+
+Use a fresh `track()` block for each `completion` or `acompletion`. Consume a
+stream inside its block. The per-call options are LiteLLM's
+`success_callback` and `failure_callback` lists. If you already use them,
+combine their entries with the generated lists. An active SDK `@observe()`
+scope becomes the parent. LiteLLM can deliver a terminal callback in the
+background. Task cancellation propagating through the block closes its span.
+An abandoned stream can lack a terminal callback, so it may produce no span.
+
+Spans use metadata-only capture by default and omit token counts the
+framework did not report. Pass `policy=CapturePolicy(capture_input=True)` or
+`policy=CapturePolicy(capture_output=True)` to opt in to approved content.
+Import `CapturePolicy` from `noinxtrace.capture`. Chat input capture includes
+text and supported roles. LangChain tool capture accepts structured inputs
+and successful `ToolMessage` content. Plain tool results can contain handled
+exceptions, so the callback omits them. Error callbacks record only the
+exception class. Use stable operation names and model identifiers. Enable
+chain capture only for approved state, since the [sanitizer](noinxtrace/README.md#capture-policy)
+recognizes specific keys and credential patterns in application data.
+
+### Compatibility matrix
+
+| Library | Lowest tested (`compat/lowest/uv.lock`) | Latest tested (`uv.lock`) |
+| --- | --- | --- |
+| LangChain Core | `1.4.7` | `1.9.5` |
+| LangGraph | `1.2.14` | `1.3.5` |
+| LiteLLM | `1.108.3` | `1.114.2` |
+
+The extras declare these lowest versions as their minimums. The `litellm`
+extra installs LiteLLM only on Python 3.11 or newer: on Python 3.10 its
+dependency chain resolves to a `filelock` release with published advisories
+and no patched version, so the LiteLLM callback is unsupported there. Earlier releases
+have known vulnerabilities and are unsupported. Both columns run the offline
+callback fixtures. The tests use LangChain fake models, compiled LangGraph
+graphs and LiteLLM mock completions. On Python 3.10 the SDK lock resolves
+LangChain Core `1.7.7` and LangGraph `1.2.25`, so the latest column there
+differs from the Python 3.12 lock.
+
+The SDK development group includes `integrations`, which selects both extras.
+The separate [lowest environment](compat/lowest/pyproject.toml) pins all three
+frameworks and uses the local SDK. It requires Python 3.11 or newer because the
+patched `filelock` release that LiteLLM pulls in no longer supports 3.10. From `packages/sdk`, with both locked
+environments already synced, reproduce the checks offline with
+
+```sh
+uv run --offline --no-sync --group integrations python -m pytest tests/integrations tests/test_import_cost.py
+uv run --offline --no-sync --project compat/lowest python -m pytest tests/integrations tests/test_import_cost.py
+```
+
 ## Exporter
 
 `noinxtrace.BatchExporter` is a sink that queues completed spans and sends them
-in batches from one background daemon thread. The SDK has zero runtime
-dependencies: the default `HttpTransport` uses only the standard library
+in batches from one background daemon thread. The base SDK has no required
+runtime dependencies: the default `HttpTransport` uses only the standard library
 (`http.client` with `ssl.create_default_context()`, a TLS 1.2 minimum,
 certificate and hostname verification, and explicit timeouts). The transport
 is a small `Transport` protocol, so an optional transport built on another HTTP
