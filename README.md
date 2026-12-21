@@ -4,7 +4,7 @@
 
 [Roadmap](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Browse issues](https://github.com/lsaldanach/NoinxTrace/issues) · [Contribute](CONTRIBUTING.md) · [Apache 2.0](LICENSE)
 
-> **Design stage** — This repository contains the project plan and module guides. There is no runnable stack or released SDK yet. The commands and interfaces below are targets for development.
+> **Development preview.** The local stack and Python SDK are available from this checkout. A package release is pending.
 
 ## Follow a failure from a trace to a test
 
@@ -29,8 +29,35 @@ flowchart LR
 
 Run `make up` to build and start PostgreSQL, FastAPI and the dashboard locally.
 See the [Compose guide](docs/LOCAL-COMPOSE.md) for prerequisites, first sign-in and
-recovery. The proposed Python import is `noinxtrace`. Package ownership and
-release are pending.
+recovery.
+
+## Run the offline trace demo
+
+Start the local stack and create an administrator for the `Local traces` project
+using the [Compose guide](docs/LOCAL-COMPOSE.md#first-administrator-and-secrets).
+From the repository root, run the verified recipe used by `make seed`.
+
+```sh
+PYTHONPATH=packages/sdk python3 -B examples/02_async_agent_tools.py
+```
+
+Enter the local administrator username and password at the prompts. The password
+input is hidden. The demo signs in on loopback, creates a five-minute ingest key for
+`Local traces`, and requests revocation of the key and session on exit.
+The model and tools use only synthetic data. A successful run confirms two traces
+and ten acknowledged spans. Each run adds a fresh pair of traces.
+
+In the [local dashboard](http://127.0.0.1:3000/traces), sign in and select
+`Local traces`. Open the two newest demo traces. Each starts with `demo.agent`,
+followed by `demo.lookup` with its child `demo.read_record`, a fake model span,
+and `demo.validate`. The failure trace marks both `demo.validate` and `demo.agent`
+as errors and shows the `DemoToolError` class. The model span shows masked input
+and output. The SDK masks a synthetic token before sending. With the default
+project settings, the API stores capture states without the text.
+
+The seed recipe was exercised against a local FastAPI and PostgreSQL 16 instance.
+The full Compose walkthrough remains unverified. Clean setup time has not been
+measured yet.
 
 ## Start here
 
