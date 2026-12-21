@@ -268,6 +268,132 @@ class SpanSearchText(Base):
     )
 
 
+class Dataset(Base):
+    __tablename__ = "datasets"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(sa.ForeignKey("projects.id"))
+    name: Mapped[str] = mapped_column(sa.String(128))
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.UniqueConstraint("project_id", "id"),
+        sa.CheckConstraint("char_length(name) > 0", name="name"),
+    )
+
+
+class DatasetRevision(Base):
+    __tablename__ = "dataset_revisions"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    project_id: Mapped[UUID]
+    dataset_id: Mapped[UUID]
+    version: Mapped[int]
+    case_count: Mapped[int]
+    publication_xid: Mapped[int] = mapped_column(
+        sa.BigInteger, server_default=sa.text("txid_current()")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "dataset_id"], ["datasets.project_id", "datasets.id"]
+        ),
+        sa.UniqueConstraint("dataset_id", "version"),
+        sa.UniqueConstraint("project_id", "id", "case_count"),
+        sa.CheckConstraint("version > 0", name="version"),
+        sa.CheckConstraint("case_count BETWEEN 1 AND 50", name="case_count"),
+    )
+
+
+class DatasetCase(Base):
+    __tablename__ = "dataset_cases"
+
+    project_id: Mapped[UUID]
+    revision_id: Mapped[UUID] = mapped_column(primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    case_count: Mapped[int]
+    provenance: Mapped[str] = mapped_column(sa.String(9))
+    input: Mapped[object | None] = mapped_column(JSONB(none_as_null=True))
+    expected_output: Mapped[object | None] = mapped_column(JSONB(none_as_null=True))
+    source_trace_id: Mapped[UUID | None]
+    source_span_id: Mapped[UUID | None]
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "revision_id", "case_count"],
+            [
+                "dataset_revisions.project_id",
+                "dataset_revisions.id",
+                "dataset_revisions.case_count",
+            ],
+        ),
+        sa.UniqueConstraint("project_id", "revision_id", "position", "source_span_id"),
+        sa.CheckConstraint("position BETWEEN 1 AND case_count", name="position"),
+        sa.CheckConstraint(
+            "(provenance = 'synthetic' AND input IS NOT NULL AND expected_output IS NOT NULL "
+            "AND source_trace_id IS NULL AND source_span_id IS NULL) OR "
+            "(provenance = 'capture' AND input IS NULL AND expected_output IS NULL "
+            "AND source_trace_id IS NOT NULL AND source_span_id IS NOT NULL)",
+            name="provenance",
+        ),
+    )
+
+
+class DatasetCaptureContent(Base):
+    __tablename__ = "dataset_capture_content"
+
+    project_id: Mapped[UUID]
+    revision_id: Mapped[UUID] = mapped_column(primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    source_span_id: Mapped[UUID]
+    input_field: Mapped[str] = mapped_column(sa.String(6), server_default="input")
+    output_field: Mapped[str] = mapped_column(sa.String(6), server_default="output")
+    input: Mapped[str] = mapped_column(sa.Text)
+    expected_output: Mapped[str] = mapped_column(sa.Text)
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "revision_id", "position", "source_span_id"],
+            [
+                "dataset_cases.project_id",
+                "dataset_cases.revision_id",
+                "dataset_cases.position",
+                "dataset_cases.source_span_id",
+            ],
+            name="fk_dataset_capture_content_case",
+        ),
+        sa.ForeignKeyConstraint(
+            ["project_id", "source_span_id", "input_field"],
+            [
+                "span_search_text.project_id",
+                "span_search_text.span_id",
+                "span_search_text.field",
+            ],
+            name="fk_dataset_capture_content_input",
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["project_id", "source_span_id", "output_field"],
+            [
+                "span_search_text.project_id",
+                "span_search_text.span_id",
+                "span_search_text.field",
+            ],
+            name="fk_dataset_capture_content_output",
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint(
+            "input_field = 'input' AND output_field = 'output'", name="fields"
+        ),
+        sa.Index("ix_dataset_capture_content_source", "project_id", "source_span_id"),
+    )
+
+
 class Price(Base):
     __tablename__ = "prices"
 

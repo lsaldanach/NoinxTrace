@@ -92,11 +92,75 @@ Authenticate and apply transport gates before decoding. A parser may stop at the
 | `GET /v1/metrics` | Return trace counts, elapsed latency, known tokens, unknown counts and estimated spend by currency and rate version. |
 | `POST /v1/replay/preview` | Resolve one eligible model span and permitted edits. Return destination label, sanitized diff, cost ceiling and expiring confirmation bound to actor, scope and request digest. |
 | `POST /v1/replay` and `GET /v1/replay/{id}` | Confirm unchanged preview with an idempotency key. Return 202 and a durable result handle. Never modify the original. |
-| `POST /v1/datasets` and revision routes | Store approved cases as immutable revisions with lineage. Mutation creates a new revision. |
+| `POST /v1/datasets` and revision routes | Store and read approved cases in [immutable dataset revisions](#dataset-revisions). |
 | `POST /v1/eval-runs` and `GET /v1/eval-runs/{id}` | Bind revision, candidate, baseline, evaluators and thresholds. Return a job handle and paged per-case results. |
 | Session, key and deletion routes | Require the appropriate credential class and project role. Revoke on logout and recheck rights before deferred work. |
 
 Use descending `(started_at, trace_id)` ordering for trace pages. Bind opaque cursors to scope and filters and recheck permissions for every page. Concurrent updates may change subsequent pages. A fresh query resets the view.
+
+## Dataset revisions
+
+Every route below requires a dashboard session and `?project_id=<uuid>`. POST
+also requires an allowed `Origin`, the session's `X-CSRF-Token` and an operator
+or admin membership in that project. An ingest key has no access. GET allows
+all project members and applies a separate content check for captured values.
+
+| Route | Body and result |
+| --- | --- |
+| `POST /v1/datasets` | `{"name":"Harbor library"}` (1–128 printable characters including a nonblank character). Returns 201 with `dataset_id` and `name`. |
+| `POST /v1/datasets/{dataset_id}/revisions` | A positive integer `version` (up to 2,147,483,647) and a `cases` array. Returns 201 with `dataset_id`, `revision_id` and `version` after all cases commit. |
+| `GET /v1/datasets/{dataset_id}/revisions/{revision_id}` | Returns both IDs, `version`, UTC `created_at` and ordered `cases`. A case is identified by the revision UUID and its one-based `position`. |
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {
+      "provenance": "synthetic",
+      "input": {"question": "When does the harbor library open?"},
+      "expected_output": "09:00"
+    },
+    {
+      "provenance": "capture",
+      "source_trace_id": "00000000-0000-0000-0000-000000000001",
+      "source_span_id": "00000000-0000-0000-0000-000000000002"
+    }
+  ]
+}
+```
+
+- Submit 1–50 cases as strict UTF-8 JSON with unique member names and no extra
+  properties in the request or case envelopes. The body and sum of stored
+  compact JSON values each have a 256 KiB limit. Each synthetic value accepts
+  any JSON type including null, with a 64 KiB compact UTF-8 JSON limit and at
+  most eight levels of nested arrays or objects. The ingestion JSON rules for
+  Unicode and safe numbers apply. Synthetic cases are visible to project
+  members and should contain fictional data.
+- Each capture case selects one existing span of the specified trace in the
+  same project. It requires `READ_CONTENT` with search text opted in. Both
+  fields need usable text in the credential-filtered search projection.
+  They are copied as JSON strings, with the SDK's masked placeholders removed
+  and the full projected text checked again for credential shapes. Captured
+  and truncated text can contribute. The projection flattens structured
+  content and may contain partial text. The 64 KiB limit applies to each copy.
+- The revision fixes case positions, synthetic values and capture lineage.
+  Each captured case includes both source IDs and `lineage_status`.
+  `available` means both projected fields remain linked to the snapshot.
+  Only callers with `READ_CONTENT` can see its `input` and `expected_output`.
+  Deleting either source projection row, deleting its span, or disabling
+  search deletes the snapshot and leaves a `tombstoned` case with its IDs and
+  position. Reads omit both values for a tombstone. Reingesting the same IDs
+  or enabling search again leaves the old case tombstoned. Evaluation
+  consumers must count that position as unavailable and preserve the original
+  denominator.
+- A duplicate version number for the dataset returns `409 revision_conflict`.
+  Concurrent write conflicts may also return 409. Choose another version for
+  a new case set. Existing revisions have no edit or delete method. Missing,
+  foreign and unavailable references share `404 forbidden`. Invalid
+  case shapes and value bounds return `400 malformed_json`. Oversized wire
+  requests return `413 payload_too_large`, unsupported representations
+  return 415, missing sessions return 401 and failed Origin or CSRF checks
+  return 403. Rejected revisions leave no partial case set.
 
 ## Logical data model
 
@@ -105,7 +169,7 @@ Use descending `(started_at, trace_id)` ordering for trace pages. Bind opaque cu
 | projects, principals, memberships, sessions, ingest_keys | Project roles and expiration. Store only credential digests where applicable. |
 | traces, spans | Unique project + trace and project + span. Composite project/trace reference on spans. Index project/time/ID and project/trace/start. |
 | prices, usage_estimates | Effective interval, provider, model, token class, rate unit, version and currency. Preserve historical calculations. |
-| datasets, dataset_revisions, cases | Immutable case set per revision with lineage and deletion policy. |
+| datasets, dataset_revisions, dataset_cases, dataset_capture_content | Immutable ordered cases with durable lineage and a removable capture snapshot. |
 | jobs, reservations, replays | Unique project, actor, operation and idempotency key. Bind a payload digest, source, attempt state, lease and budget. |
 | eval_runs, eval_results | Reference exact revisions. Unique run, case and evaluator version within project. |
 | audit_events, deletion_markers | Minimal action metadata with finite retention. Prevent resurrection during retries and restore. |

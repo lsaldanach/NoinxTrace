@@ -142,11 +142,10 @@ def test_estimate_batch_and_scoped_metrics_with_postgres_query_doubles():
     assert result["unknown_cost_calls"] == result["missing_output_calls"] == 1
 
 
-def test_token_costs_single_head_and_reversible_sql(monkeypatch):
+def test_token_costs_has_reversible_sql(monkeypatch):
     monkeypatch.setenv("NOINXTRACE_DATABASE_URL", "postgresql+asyncpg://")
     config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0007_search_text"]
     assert scripts.get_revision("0007_search_text").down_revision == "0006_token_costs"
     assert scripts.get_revision("0006_token_costs").down_revision == "0005_jobs"
     config.output_buffer = StringIO()

@@ -5,6 +5,7 @@
 Revision `0001_baseline` creates projects, trace summaries and completed spans.
 Revision `0002_ingest_keys` adds project-scoped ingest key digests.
 Revision `0003_sessions` adds principals, memberships, browser sessions and login throttles.
+Revision `0008_datasets` adds project dataset revisions, ordered cases and capture snapshots.
 Run migrations with the designated schema owner. Supply its
 `postgresql+asyncpg` URL through `NOINXTRACE_DATABASE_URL`.
 
@@ -25,6 +26,13 @@ drops ingest keys, spans, traces and projects with all their data. Downgrading
 only `0002_ingest_keys` deletes every ingest key, so clients must be issued
 new keys. Downgrading only `0003_sessions` deletes every account, membership,
 session and throttle row, so the operator must run the bootstrap command again.
+
+Downgrading from `0008_datasets` to `0007_search_text` drops all datasets,
+revisions, cases and capture snapshots. The trace and search projection tables
+remain available. Take a verified backup if dataset history must be recoverable.
+For logical restore, load schema and data into an empty database so the
+publication triggers are installed after the rows. A data-only import into
+an already migrated schema is subject to the publication checks.
 
 The baseline uses transactional PostgreSQL DDL. If an upgrade fails, keep writers
 stopped, check the current revision, and confirm that the failed revision left

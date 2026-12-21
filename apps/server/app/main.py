@@ -19,6 +19,7 @@ from app.api.http import (
     install_error_handlers,
 )
 from app.api.v1 import (
+    datasets,
     ingest,
     ingest_keys,
     metrics,
@@ -100,6 +101,7 @@ def create_app(
     app.include_router(search.router)
     app.include_router(traces.router)
     app.include_router(metrics.router)
+    app.include_router(datasets.router)
     health.install(app)
     if settings.otlp_enabled:
         app.include_router(otlp.router)

@@ -67,6 +67,12 @@ Next.js App Router, TypeScript, Tailwind CSS, shadcn/ui and React Flow share one
 
 A replay creates a new record tied to one source span. It cannot rewind external systems. Store the permitted input snapshot, model version when available, settings, actor, policy, timestamps, result and cost provenance. Model output can vary between attempts. A regression run fixes the dataset, candidate outputs, evaluator settings and baseline. Default checks run offline. A model judge requires a separate opt-in and budget.
 
+NT-24 keeps case positions and source IDs in an immutable revision and stores
+redacted capture snapshots separately. Source deletion or search opt-out
+removes the captured values while preserving an explicit unavailable case.
+This preserves the evaluation denominator and lets retention remove the
+derived content. See [dataset revisions](CONTRACTS.md#dataset-revisions).
+
 ### D6 · Interoperate with OpenTelemetry
 
 The [v1 ingestion contract](CONTRACTS.md#ingestion) is the primary SDK wire format. It carries stable IDs, a capture policy version and optional usage. The server derives cost and records price provenance. An optional [OTLP/HTTP](https://opentelemetry.io/docs/specs/otlp/) adapter could map protobuf and JSON payloads into v1 batches.

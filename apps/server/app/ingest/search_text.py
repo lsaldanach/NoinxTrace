@@ -4,8 +4,8 @@ Only a project that opted in gets rows. Only a capture that arrived with its
 value (``captured`` or ``truncated``) contributes text. A masked or omitted
 capture, a missing envelope and any string that looks like a credential never
 reach the projection. A string is also dropped when its nearest object key names
-a credential (``password``, ``token``, ``authorization`` and the like). The span itself still stores metadata only, so the
-projection is the single plaintext copy and the single place to purge.
+a credential (``password``, ``token``, ``authorization`` and the like). The span itself
+stores metadata only. Purging the projection also purges dependent dataset text.
 """
 
 import re
@@ -39,6 +39,7 @@ _SENSITIVE_KEYS = (
     "sessionid",
 )
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_MASK_PLACEHOLDER = re.compile(r"\[masked\]", re.IGNORECASE)
 # A second, server-side filter. Masking happens in the SDK and free text can
 # still carry credentials, so obvious credential shapes are dropped whole. This
 # lowers risk and is not a guarantee: the opt-in remains the real control.
@@ -112,6 +113,13 @@ def extract_text(capture: object) -> str | None:
             break
     body = " ".join(parts)[:MAX_BODY_CHARS].strip()
     return body or None
+
+
+def redact_projected_text(body: str) -> str | None:
+    """Drop SDK masked placeholders and recheck the complete, flattened field."""
+    body = _MASK_PLACEHOLDER.sub(" ", body)
+    body = " ".join(_CONTROL.sub(" ", body).split())
+    return body if body and _CREDENTIAL.search(body) is None else None
 
 
 def _may_have_text(span: dict) -> bool:

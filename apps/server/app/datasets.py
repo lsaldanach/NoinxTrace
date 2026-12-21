@@ -1,0 +1,214 @@
+"""Project-scoped dataset writes and immutable revision reads."""
+
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.dataset_validation import (
+    MAX_BODY_BYTES,
+    CaptureCase,
+    RevisionRequest,
+    value_size,
+)
+from app.db.models import (
+    Dataset,
+    DatasetCaptureContent,
+    DatasetCase,
+    DatasetRevision,
+    Span,
+    SpanSearchText,
+)
+from app.ingest.search_text import redact_projected_text
+from app.read.cursors import utc_text
+from app.read.search import search_enabled
+
+
+class RevisionConflict(Exception):
+    pass
+
+
+class SourceUnavailable(Exception):
+    pass
+
+
+async def _capture_texts(
+    db: AsyncSession, project_id: UUID, sources: list[CaptureCase]
+) -> dict[tuple[UUID, UUID, str], str]:
+    if not sources:
+        return {}
+    if not await search_enabled(db, project_id):
+        raise SourceUnavailable
+    text = SpanSearchText
+    scoped_source = sa.tuple_(text.trace_id, text.span_id)
+    rows = await db.execute(
+        sa.select(text.trace_id, text.span_id, text.field, text.body)
+        .join(
+            Span,
+            sa.and_(
+                Span.project_id == text.project_id,
+                Span.span_id == text.span_id,
+                Span.trace_id == text.trace_id,
+            ),
+        )
+        .where(
+            text.project_id == project_id,
+            scoped_source.in_(
+                {(case.source_trace_id, case.source_span_id) for case in sources}
+            ),
+        )
+    )
+    return {
+        (trace_id, span_id, field): clean
+        for trace_id, span_id, field, body in rows
+        if (clean := redact_projected_text(body)) is not None
+    }
+
+
+async def create_revision(
+    db: AsyncSession, project_id: UUID, dataset_id: UUID, payload: RevisionRequest
+) -> UUID | None:
+    dataset = await db.scalar(
+        sa.select(Dataset.id).where(
+            Dataset.project_id == project_id, Dataset.id == dataset_id
+        )
+    )
+    if dataset is None:
+        return None
+    texts = await _capture_texts(
+        db,
+        project_id,
+        [case for case in payload.cases if isinstance(case, CaptureCase)],
+    )
+    revision_id = uuid4()
+    count = len(payload.cases)
+    metadata, snapshots = [], []
+    total_size = 0
+    for position, case in enumerate(payload.cases, start=1):
+        key = {
+            "project_id": project_id,
+            "revision_id": revision_id,
+            "position": position,
+        }
+        row = {
+            **key,
+            "case_count": count,
+            "provenance": case.provenance,
+            "input": None,
+            "expected_output": None,
+            "source_trace_id": None,
+            "source_span_id": None,
+        }
+        if isinstance(case, CaptureCase):
+            trace_id, span_id = case.source_trace_id, case.source_span_id
+            source_input = texts.get((trace_id, span_id, "input"))
+            source_output = texts.get((trace_id, span_id, "output"))
+            if source_input is None or source_output is None:
+                raise SourceUnavailable
+            total_size += value_size(source_input) + value_size(source_output)
+            row.update(source_trace_id=trace_id, source_span_id=span_id)
+            snapshots.append(
+                {
+                    **key,
+                    "source_span_id": span_id,
+                    "input": source_input,
+                    "expected_output": source_output,
+                }
+            )
+        else:
+            total_size += value_size(case.input) + value_size(case.expected_output)
+            row.update(
+                input=sa.JSON.NULL if case.input is None else case.input,
+                expected_output=sa.JSON.NULL
+                if case.expected_output is None
+                else case.expected_output,
+            )
+        if total_size > MAX_BODY_BYTES:
+            raise ValueError("case values too large")
+        metadata.append(row)
+
+    created = await db.scalar(
+        insert(DatasetRevision)
+        .values(
+            id=revision_id,
+            project_id=project_id,
+            dataset_id=dataset_id,
+            version=payload.version,
+            case_count=count,
+        )
+        .on_conflict_do_nothing(
+            index_elements=[DatasetRevision.dataset_id, DatasetRevision.version]
+        )
+        .returning(DatasetRevision.id)
+    )
+    if created is None:
+        raise RevisionConflict
+    await db.execute(sa.insert(DatasetCase.__table__), metadata)
+    if snapshots:
+        await db.execute(sa.insert(DatasetCaptureContent.__table__), snapshots)
+    return revision_id
+
+
+async def read_revision(
+    db: AsyncSession,
+    project_id: UUID,
+    dataset_id: UUID,
+    revision_id: UUID,
+    *,
+    may_read_content: bool,
+) -> dict | None:
+    revision = await db.scalar(
+        sa.select(DatasetRevision).where(
+            DatasetRevision.project_id == project_id,
+            DatasetRevision.dataset_id == dataset_id,
+            DatasetRevision.id == revision_id,
+        )
+    )
+    if revision is None:
+        return None
+
+    capture = DatasetCaptureContent
+    case = DatasetCase
+    read_content = may_read_content and await search_enabled(db, project_id)
+    rows = await db.execute(
+        sa.select(
+            case,
+            capture.position.is_not(None).label("available"),
+            (capture.input if read_content else sa.null()).label("captured_input"),
+            (capture.expected_output if read_content else sa.null()).label(
+                "captured_output"
+            ),
+        )
+        .outerjoin(
+            capture,
+            sa.and_(
+                capture.project_id == case.project_id,
+                capture.revision_id == case.revision_id,
+                capture.position == case.position,
+            ),
+        )
+        .where(case.project_id == project_id, case.revision_id == revision_id)
+        .order_by(case.position)
+    )
+    cases = []
+    for item, available, captured_input, captured_output in rows:
+        result = {"position": item.position, "provenance": item.provenance}
+        if item.provenance == "synthetic":
+            result.update(input=item.input, expected_output=item.expected_output)
+        else:
+            result.update(
+                source_trace_id=str(item.source_trace_id),
+                source_span_id=str(item.source_span_id),
+                lineage_status="available" if available else "tombstoned",
+            )
+            if read_content and available:
+                result.update(input=captured_input, expected_output=captured_output)
+        cases.append(result)
+    return {
+        "dataset_id": str(dataset_id),
+        "revision_id": str(revision_id),
+        "version": revision.version,
+        "created_at": utc_text(revision.created_at),
+        "cases": cases,
+    }
