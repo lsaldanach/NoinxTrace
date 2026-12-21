@@ -18,6 +18,7 @@ from app.core.settings import IngestQuotaSettings, SettingsError, load_auth_sett
 from app.ingest import storage
 from app.ingest.decode import MAX_BODY_BYTES, MAX_TEXT_BYTES
 from app.ingest.quota import IngestQuota
+from app.ingest.search_text import search_rows
 
 FIXTURES = (
     Path(__file__).resolve().parents[3] / "docs" / "contracts" / "v1" / "fixtures"
@@ -54,6 +55,7 @@ class MemoryTransaction:
         self.traces = set()
         self.attempts = 0
         self.fail_commit = False
+        self.search_rows = []
 
     @asynccontextmanager
     async def session(self):
@@ -97,6 +99,12 @@ class MemoryTransaction:
         }
         assert len(set(span_ids)) == len(span_ids)
 
+    async def record_search_text(self, db, project, spans):
+        assert db is self
+        rows = search_rows(project, spans)
+        assert all(row["project_id"] == project for row in rows)
+        self.search_rows.extend(rows)
+
     async def update_traces(self, db, project, rows):
         assert db is self
         assert all((project, row["span_id"]) in self.staged for row in rows)
@@ -108,6 +116,7 @@ def endpoint(probe_app, monkeypatch):
     monkeypatch.setattr(storage, "_lock_trace", database.lock_trace)
     monkeypatch.setattr(storage, "_insert_spans", database.insert_spans)
     monkeypatch.setattr(storage, "record_estimates", database.record_estimates)
+    monkeypatch.setattr(storage, "record_search_text", database.record_search_text)
     monkeypatch.setattr(storage, "_update_traces", database.update_traces)
     app = probe_app(session_factory=database.session)
 
@@ -665,3 +674,28 @@ def test_acknowledgement_lost_after_commit_is_retryable(endpoint):
         "accepted": 0,
         "duplicates": 2,
     }
+
+
+def test_only_new_captured_text_is_offered_to_the_search_projection(endpoint):
+    _, client, db = endpoint
+    batch = json.loads(fixture_bytes())
+    first, second = batch["spans"]
+    first["input"] = {"state": "captured", "value": f"prompt {MARKER}"}
+    first["output"] = {"state": "masked"}
+    second["input"] = {"state": "omitted"}
+    second["output"] = {"state": "truncated", "value": ["reply", {"k": "text"}]}
+    assert client.post(PATH, json=batch).status_code == 200
+    offered = {(row["span_id"], row["field"]): row["body"] for row in db.search_rows}
+    assert offered == {
+        (UUID(first["span_id"]), "input"): f"prompt {MARKER}",
+        (UUID(second["span_id"]), "output"): "reply text",
+    }
+    # The span rows keep the capture state only.
+    stored = {key[1]: row for key, row in db.rows.items()}
+    assert stored[UUID(first["span_id"])]["input"] == {"state": "masked"}
+    assert stored[UUID(second["span_id"])]["output"] == {"state": "masked"}
+    assert MARKER not in repr([row["input"] for row in db.rows.values()])
+
+    # An identical retry adds no rows: nothing new was accepted.
+    assert client.post(PATH, json=batch).json()["duplicates"] == 2
+    assert len(db.search_rows) == 2

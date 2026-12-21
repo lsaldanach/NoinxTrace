@@ -152,6 +152,26 @@ class ContractTrustedHostMiddleware(TrustedHostMiddleware):
             await send({"type": "websocket.close", "code": 1008})
 
 
+async def read_json_bytes(request: Request) -> bytes:
+    """Read a bounded JSON body after authentication, without parsing it."""
+    declared = request.headers.get("content-length")
+    if declared is not None and (
+        not declared.isdigit() or int(declared) > MAX_BODY_BYTES
+    ):
+        raise ApiError(413, "payload_too_large")
+    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise ApiError(415, "unsupported_media_type")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_BODY_BYTES:
+            raise ApiError(413, "payload_too_large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 async def read_json[Model: BaseModel](
     request: Request, model: type[Model], *, allow_empty: bool = False
 ) -> Model:

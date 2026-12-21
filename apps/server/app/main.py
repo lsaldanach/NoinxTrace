@@ -18,7 +18,16 @@ from app.api.http import (
     UnhandledErrorMiddleware,
     install_error_handlers,
 )
-from app.api.v1 import ingest, ingest_keys, metrics, otlp, projects, sessions, traces
+from app.api.v1 import (
+    ingest,
+    ingest_keys,
+    metrics,
+    otlp,
+    projects,
+    search,
+    sessions,
+    traces,
+)
 from app.api.v1.deps import AppContext
 from app.core.ingest_keys import (
     IngestKeyService,
@@ -30,6 +39,7 @@ from app.core.passwords import PasswordService
 from app.core.sessions import SessionService
 from app.core.settings import AuthSettings, load_auth_settings
 from app.db.session import create_database_engine, create_session_factory
+from app.read.limits import ProjectReadLimiter
 
 
 def create_app(
@@ -74,6 +84,7 @@ def create_app(
         openapi_url=None,
     )
     app.state.context = context
+    app.state.read_limiter = ProjectReadLimiter(settings.read_limits.search_per_project)
     # The last middleware added is the outermost. The request context stamps every
     # response, including the 500 and the host rejection built inside it.
     app.add_middleware(UnhandledErrorMiddleware)
@@ -86,6 +97,7 @@ def create_app(
     app.include_router(projects.router)
     app.include_router(ingest_keys.router)
     app.include_router(ingest.router)
+    app.include_router(search.router)
     app.include_router(traces.router)
     app.include_router(metrics.router)
     health.install(app)

@@ -32,6 +32,7 @@ schema endpoint are off.
 ```sh
 uv run --no-sync python -m app.cli bootstrap --username <name> --project-name <name> --generate-password
 uv run --no-sync python -m app.cli set-password --username <name> --generate-password
+uv run --no-sync python -m app.cli set-search --project-id <uuid> --enable
 uv run --no-sync uvicorn app.main:create_app --factory
 ```
 
@@ -44,8 +45,12 @@ output and display the generated password once there. If standard output is
 non-interactive, the command exits with status 1 before accessing the database.
 Rerun in an interactive terminal or omit the flag to type a password. `set-password`
 replaces a password and ends every session of that account. The serving process
-uses the runtime role, which cannot create accounts. See
-[Runtime boundaries](app/core/README.md#dashboard-sessions) for settings.
+uses the runtime role, which cannot create accounts. `set-search` (also a host
+command run as the schema owner) enables or disables the opt-in text search of
+one project; `--disable` deletes that project's stored search text. See
+[Read paths and search](app/read/README.md#prompt-and-response-search).
+For settings see
+[Runtime boundaries](app/core/README.md#dashboard-sessions).
 
 ## Behind a reverse proxy
 

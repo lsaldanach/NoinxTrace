@@ -47,6 +47,7 @@ with patch(
         "prices",
         "usage_estimates",
         "project_job_budgets",
+        "span_search_text",
     }
 """,
         ],

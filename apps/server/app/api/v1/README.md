@@ -16,6 +16,7 @@ Validate caller, scope, media type and resource limits before passing data to do
 | `POST /v1/ingest` | bearer ingest key | Commit a completed span batch and return `batch_id`, `accepted` and `duplicates`. |
 | `GET /v1/traces` | cookie, viewer or above | List trace summaries with structured filters. |
 | `GET /v1/traces/{trace_id}` | cookie, viewer or above | Inspect one trace summary and a page of span metadata. |
+| `POST /v1/traces/search?project_id=` | cookie, operator or above on an opted-in project; origin and CSRF | Scoped search of permitted prompt and response text. Terms travel in the body only. See [search](../../read/README.md#prompt-and-response-search). |
 | `GET /v1/metrics` | cookie, viewer or above | Trace timing, leaf usage and spend by price version and currency. |
 
 `deps.py` provides `ingest_principal` (bearer key only), `dashboard_session` and
@@ -121,6 +122,7 @@ If either bucket is exhausted, the request returns `429 rate_limited` with
 | `NOINXTRACE_INGEST_KEY_REQUESTS_PER_MINUTE` | 30 requests per key | 1–60000 |
 | `NOINXTRACE_INGEST_BODY_TIMEOUT_SECONDS` | 10 seconds total to read the body | 1–300 |
 | `NOINXTRACE_INGEST_MAX_IN_FLIGHT` | 32 requests per worker | 1–1024 |
+| `NOINXTRACE_SEARCH_MAX_CONCURRENT_PER_PROJECT` | 2 searches per project and worker (`429 rate_limited`, `Retry-After: 1`) | 1–32 |
 
 The worker reserves a slot before reading the body and holds it through commit.
 A full worker rejects immediately. If the total read deadline expires, the

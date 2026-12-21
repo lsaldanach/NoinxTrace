@@ -88,7 +88,7 @@ Authenticate and apply transport gates before decoding. A parser may stop at the
 | Route family | Contract |
 | --- | --- |
 | `GET /v1/traces` and `GET /v1/traces/{id}` | Authorize project, time range, status and model. Use bounded cursors for lists and spans. Restrict payload fields by policy. |
-| `POST /v1/traces/search` | Body-only permitted text and structured filters. Apply scope before matching and snippets. Never log the body. |
+| `POST /v1/traces/search` | Body-only permitted text and structured filters. Apply scope before matching and snippets. Never log the body. The project travels in the query string, the caller needs operator rights on a project that opted in, and a hit exists only for captured, unmasked text of that project. See [search](../apps/server/app/read/README.md#prompt-and-response-search). |
 | `GET /v1/metrics` | Return trace counts, elapsed latency, known tokens, unknown counts and estimated spend by currency and rate version. |
 | `POST /v1/replay/preview` | Resolve one eligible model span and permitted edits. Return destination label, sanitized diff, cost ceiling and expiring confirmation bound to actor, scope and request digest. |
 | `POST /v1/replay` and `GET /v1/replay/{id}` | Confirm unchanged preview with an idempotency key. Return 202 and a durable result handle. Never modify the original. |
