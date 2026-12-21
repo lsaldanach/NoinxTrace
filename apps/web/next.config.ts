@@ -1,10 +1,20 @@
 import type { NextConfig } from "next";
 
+const apiOrigin = process.env.NOINXTRACE_API_ORIGIN;
+
 const config: NextConfig = {
+  ...(process.env.NOINXTRACE_STANDALONE === "1" ? { output: "standalone" } : {}),
   outputFileTracingRoot: process.cwd(),
   turbopack: { root: process.cwd() },
   poweredByHeader: false,
   devIndicators: false,
+  async rewrites() {
+    if (!apiOrigin) return [];
+    return ["/v1/session", "/v1/traces", "/v1/traces/:traceId"].map((source) => ({
+      source,
+      destination: `${apiOrigin}${source}`,
+    }));
+  },
   async headers() {
     return [
       {

@@ -1,0 +1,101 @@
+{
+  "services": {
+    "db": {
+      "image": "postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811",
+      "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
+      "read_only": true,
+      "security_opt": ["no-new-privileges:true"],
+      "cap_drop": ["ALL"],
+      "environment": {
+        "PGDATA": "/var/lib/postgresql/data/noinxtrace",
+        "POSTGRES_DB": "noinxtrace",
+        "POSTGRES_USER": "postgres",
+        "POSTGRES_PASSWORD_FILE": "/run/secrets/postgres_password",
+        "POSTGRES_INITDB_ARGS": "--auth-local=scram-sha-256 --auth-host=scram-sha-256"
+      },
+      "secrets": ["postgres_password", "owner_password", "runtime_password"],
+      "volumes": [
+        "postgres_data:/var/lib/postgresql/data",
+        "./compose/00-roles.sh:/docker-entrypoint-initdb.d/00-roles.sh:ro"
+      ],
+      "tmpfs": ["/tmp:mode=1777", "/var/run/postgresql:mode=1777"],
+      "networks": ["database"],
+      "healthcheck": {
+        "test": ["CMD-SHELL", "PGPASSWORD=$$(cat /run/secrets/postgres_password) psql -X -w -h 127.0.0.1 -U postgres -d noinxtrace -c 'SELECT 1' >/dev/null"],
+        "interval": "5s", "timeout": "3s", "retries": 12, "start_period": "10s"
+      }
+    },
+    "migrate": {
+      "image": "${COMPOSE_PROJECT_NAME}-server:local",
+      "build": "./apps/server",
+      "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
+      "read_only": true,
+      "security_opt": ["no-new-privileges:true"],
+      "cap_drop": ["ALL"],
+      "environment": {
+        "NOINXTRACE_DB_USER": "noinxtrace_owner",
+        "NOINXTRACE_DB_PASSWORD_FILE": "/run/secrets/owner_password"
+      },
+      "secrets": ["owner_password"],
+      "tmpfs": ["/tmp:mode=1777"],
+      "networks": ["database"],
+      "depends_on": {"db": {"condition": "service_healthy"}},
+      "restart": "no",
+      "command": ["python", "container-migrate.py"],
+      "healthcheck": {
+        "test": ["CMD", "test", "-f", "/tmp/migration-complete"],
+        "interval": "5s", "timeout": "3s", "retries": 12, "start_period": "10s"
+      }
+    },
+    "api": {
+      "image": "${COMPOSE_PROJECT_NAME}-server:local",
+      "build": "./apps/server",
+      "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
+      "read_only": true,
+      "security_opt": ["no-new-privileges:true"],
+      "cap_drop": ["ALL"],
+      "environment": {
+        "NOINXTRACE_DB_USER": "noinxtrace_runtime",
+        "NOINXTRACE_DB_PASSWORD_FILE": "/run/secrets/runtime_password",
+        "NOINXTRACE_INGEST_KEY_PEPPER_FILE": "/run/secrets/ingest_pepper",
+        "NOINXTRACE_ALLOWED_ORIGINS": "http://127.0.0.1:3000",
+        "NOINXTRACE_ALLOWED_HOSTS": "127.0.0.1,api",
+        "NOINXTRACE_COOKIE_SECURE": "false"
+      },
+      "secrets": ["runtime_password", "ingest_pepper"],
+      "tmpfs": ["/tmp:mode=1777"],
+      "networks": ["database", "web"],
+      "ports": ["127.0.0.1:8000:8000"],
+      "depends_on": {"migrate": {"condition": "service_completed_successfully"}},
+      "healthcheck": {
+        "test": ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/readyz', timeout=3).close()"],
+        "interval": "5s", "timeout": "4s", "retries": 12, "start_period": "10s"
+      }
+    },
+    "dashboard": {
+      "build": {
+        "context": "./apps/web",
+        "args": {"NOINXTRACE_API_ORIGIN": "http://api:8000"}
+      },
+      "read_only": true,
+      "security_opt": ["no-new-privileges:true"],
+      "cap_drop": ["ALL"],
+      "tmpfs": ["/tmp:mode=1777", "/app/.next/cache:mode=1777"],
+      "networks": ["web"],
+      "ports": ["127.0.0.1:3000:3000"],
+      "depends_on": {"api": {"condition": "service_healthy"}},
+      "healthcheck": {
+        "test": ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/traces').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"],
+        "interval": "5s", "timeout": "4s", "retries": 12, "start_period": "10s"
+      }
+    }
+  },
+  "networks": {"database": {"internal": true}, "web": {}},
+  "volumes": {"postgres_data": {}},
+  "secrets": {
+    "postgres_password": {"file": "./.compose-secrets/postgres_password"},
+    "owner_password": {"file": "./.compose-secrets/owner_password"},
+    "runtime_password": {"file": "./.compose-secrets/runtime_password"},
+    "ingest_pepper": {"file": "./.compose-secrets/ingest_pepper"}
+  }
+}

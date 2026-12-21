@@ -72,6 +72,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE TEMPORARY ON DATABASE noinxtrace FROM PUBLIC;
 GRANT CONNECT ON DATABASE noinxtrace TO noinxtrace_runtime;
 GRANT USAGE ON SCHEMA public TO noinxtrace_runtime;
+GRANT SELECT ON public.alembic_version TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.traces TO noinxtrace_runtime;
 GRANT SELECT, INSERT ON public.spans TO noinxtrace_runtime;
 GRANT SELECT ON public.prices TO noinxtrace_runtime;
@@ -92,3 +93,7 @@ cannot grant itself a role; the host-side bootstrap command does that as the
 owner. Retention will use a separate
 role. The runtime grants cover both tables across all projects. The application
 must authorize the project and scope every query to it.
+
+Compose sets database-level privileges at initialization. Its migration service
+applies the schema and table grants after `upgrade head`. The readiness probe
+uses the `alembic_version` grant to check the current revision.

@@ -27,7 +27,10 @@ flowchart LR
     API -. Approved replay or judge .-> Model[Configured model]
 ```
 
-The local target is `docker compose up` for PostgreSQL, FastAPI and the dashboard. A synthetic demo should run without a cloud account. The proposed Python import is `noinxtrace`. Package ownership and release are pending.
+Run `make up` to build and start PostgreSQL, FastAPI and the dashboard locally.
+See the [Compose guide](docs/LOCAL-COMPOSE.md) for prerequisites, first sign-in and
+recovery. The proposed Python import is `noinxtrace`. Package ownership and
+release are pending.
 
 ## Start here
 
