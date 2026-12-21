@@ -34,6 +34,19 @@ Keep referenced prices immutable and publish changes as new versions. Existing
 spans without a snapshot stay unpriced. Downgrading to `0005_jobs` drops both
 pricing tables and all estimates. Restore a backup to recover price history.
 
+## Search text
+
+`0007_search_text` adds `projects.search_text_enabled` (default false) and
+`span_search_text`: one row per span field (`input` or `output`) holding the
+permitted text, its project, trace and start time, and a stored `tsvector`
+generated from `to_tsvector('simple', body)`. A GIN index serves text lookups
+and `(project_id, started_at DESC, span_id DESC)` serves scoped pages. The
+foreign key to `spans` cascades, so deleting a span deletes its text. Ingestion
+writes rows for opted-in projects only and `python -m app.cli set-search
+--disable` deletes them. Downgrading to `0006_token_costs` drops the table and
+the flag, which also removes every stored search text. See
+[Read paths and search](../read/README.md#prompt-and-response-search).
+
 ## Ingest keys
 
 `ingest_keys` holds one row per key: the public ID, the project, a 32-byte
@@ -63,6 +76,7 @@ GRANT SELECT, INSERT, UPDATE ON public.traces TO noinxtrace_runtime;
 GRANT SELECT, INSERT ON public.spans TO noinxtrace_runtime;
 GRANT SELECT ON public.prices TO noinxtrace_runtime;
 GRANT SELECT, INSERT ON public.usage_estimates TO noinxtrace_runtime;
+GRANT SELECT, INSERT ON public.span_search_text TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime;
 GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime;
 GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime;
@@ -71,7 +85,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.auth_throttles TO noinxtrace_runt
 ```
 
 The migration owner manages the schema and project records. The runtime role
-has no DDL, span update or delete privileges and cannot delete ingest keys; a
+has no DDL, span or search text update or delete privileges and cannot switch search on or off and cannot delete ingest keys; a
 key ends by revocation or expiry. It cannot create, rename or delete accounts or
 memberships and can change only a password hash, so a compromised server process
 cannot grant itself a role; the host-side bootstrap command does that as the

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import Span, Trace
 from app.ingest.errors import IngestError
+from app.ingest.search_text import record_search_text
 from app.ingest.validation import Batch, started_at
 from app.pricing import record_estimates
 
@@ -155,6 +156,7 @@ async def commit_batch(
     sessions: async_sessionmaker[AsyncSession], project_id: UUID, batch: Batch
 ) -> dict[str, str | int]:
     rows = {}
+    submitted = {}
     entries = []
     for span in batch.spans:
         span_id = UUID(span["span_id"])
@@ -162,6 +164,7 @@ async def commit_batch(
         entries.append((span_id, fingerprint))
         if span_id not in rows:
             rows[span_id] = _span_row(project_id, span, fingerprint)
+            submitted[span_id] = span
 
     trace_starts = {}
     for row in rows.values():
@@ -177,6 +180,17 @@ async def commit_batch(
             if fingerprints[span_id] != fingerprint:
                 raise IngestError(409, "span_conflict", f"/spans/{index}")
         inserted = [rows[span_id] for span_id in accepted]
+        # The submitted value is dropped from the span row. Only an opted-in
+        # project keeps its permitted text, in the search projection.
+        await record_search_text(
+            db,
+            project_id,
+            (
+                (span_id, row["trace_id"], row["started_at"], submitted[span_id])
+                for span_id, row in rows.items()
+                if span_id in accepted
+            ),
+        )
         await record_estimates(
             db,
             project_id,

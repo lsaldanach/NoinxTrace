@@ -27,6 +27,7 @@ INGEST_KEY_BURST_ENV = "NOINXTRACE_INGEST_KEY_BURST"
 INGEST_KEY_PER_MINUTE_ENV = "NOINXTRACE_INGEST_KEY_REQUESTS_PER_MINUTE"
 INGEST_BODY_TIMEOUT_ENV = "NOINXTRACE_INGEST_BODY_TIMEOUT_SECONDS"
 INGEST_MAX_IN_FLIGHT_ENV = "NOINXTRACE_INGEST_MAX_IN_FLIGHT"
+SEARCH_CONCURRENCY_ENV = "NOINXTRACE_SEARCH_MAX_CONCURRENT_PER_PROJECT"
 ARGON2_MEMORY_ENV = "NOINXTRACE_ARGON2_MEMORY_KIB"
 ARGON2_TIME_ENV = "NOINXTRACE_ARGON2_TIME_COST"
 ARGON2_PARALLELISM_ENV = "NOINXTRACE_ARGON2_PARALLELISM"
@@ -173,6 +174,16 @@ class IngestLimitsSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class ReadLimitsSettings:
+    """Concurrent expensive reads one project may have in flight per worker."""
+
+    search_per_project: int = 2
+
+    def __post_init__(self) -> None:
+        _check_range(SEARCH_CONCURRENCY_ENV, self.search_per_project, 1, 32)
+
+
+@dataclass(frozen=True, slots=True)
 class AuthSettings:
     allowed_origins: frozenset[str]
     allowed_hosts: frozenset[str] = frozenset()
@@ -187,6 +198,7 @@ class AuthSettings:
     passwords: PasswordSettings = PasswordSettings()
     ingest_quota: IngestQuotaSettings = IngestQuotaSettings()
     ingest_limits: IngestLimitsSettings = IngestLimitsSettings()
+    read_limits: ReadLimitsSettings = ReadLimitsSettings()
     otlp_enabled: bool = False
 
     def __post_init__(self) -> None:
@@ -335,6 +347,13 @@ def load_auth_settings(environ: Mapping[str, str] | None = None) -> AuthSettings
             max_in_flight=_read_int(
                 environ, INGEST_MAX_IN_FLIGHT_ENV, limit_defaults.max_in_flight
             ),
+        ),
+        read_limits=ReadLimitsSettings(
+            search_per_project=_read_int(
+                environ,
+                SEARCH_CONCURRENCY_ENV,
+                ReadLimitsSettings().search_per_project,
+            )
         ),
         otlp_enabled=_read_bool(environ, "NOINXTRACE_OTLP_ENABLED", False),
     )

@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -25,6 +25,10 @@ class Project(Base):
     name: Mapped[str] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+    # Opt-in to a plaintext projection of captured prompts and responses.
+    search_text_enabled: Mapped[bool] = mapped_column(
+        sa.Boolean, server_default=sa.text("false")
     )
 
 
@@ -223,6 +227,43 @@ class Span(Base):
         ),
         sa.Index(
             "ix_spans_project_trace_parent", "project_id", "trace_id", "parent_span_id"
+        ),
+    )
+
+
+class SpanSearchText(Base):
+    """Permitted text of one span field, kept only for projects that opted in.
+
+    Rows hold captured, unmasked text and nothing else. They are written with the
+    span, removed with it and purged when the project turns search off.
+    """
+
+    __tablename__ = "span_search_text"
+
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    span_id: Mapped[UUID] = mapped_column(primary_key=True)
+    field: Mapped[str] = mapped_column(sa.String(6), primary_key=True)
+    trace_id: Mapped[UUID]
+    started_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    body: Mapped[str] = mapped_column(sa.Text)
+    document: Mapped[str] = mapped_column(
+        TSVECTOR, sa.Computed("to_tsvector('simple'::regconfig, body)", persisted=True)
+    )
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "span_id"],
+            ["spans.project_id", "spans.span_id"],
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint("field IN ('input', 'output')", name="field"),
+        sa.CheckConstraint("char_length(body) BETWEEN 1 AND 16384", name="body"),
+        sa.Index("ix_span_search_text_document", document, postgresql_using="gin"),
+        sa.Index(
+            "ix_span_search_text_project_time",
+            project_id,
+            started_at.desc(),
+            span_id.desc(),
         ),
     )
 

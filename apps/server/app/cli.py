@@ -1,8 +1,11 @@
-"""Host-side commands: ``py -m app.cli bootstrap`` and ``py -m app.cli set-password``.
+"""Host-side commands: ``bootstrap``, ``set-password`` and ``set-search``.
+
+Run them as ``py -m app.cli <command>``.
 
 Run them with ``NOINXTRACE_DATABASE_URL`` set to the schema owner, on the host.
 The password is typed at a hidden prompt or generated and printed once to the
 terminal. It never appears in arguments, the environment, files or logs.
+``set-search`` switches the opt-in text projection of one project.
 """
 
 import argparse
@@ -10,6 +13,7 @@ import asyncio
 import getpass
 import sys
 from collections.abc import Sequence
+from uuid import UUID
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -22,6 +26,7 @@ from app.core.bootstrap import (
 from app.core.passwords import PasswordPolicyError, PasswordService
 from app.core.settings import SettingsError, load_password_settings
 from app.db.session import create_database_engine, create_session_factory
+from app.ingest.search_text import set_search_enabled
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -34,6 +39,14 @@ def _parser() -> argparse.ArgumentParser:
     reset = commands.add_parser("set-password", help="replace a password")
     reset.add_argument("--username", required=True)
     reset.add_argument("--generate-password", action="store_true")
+    search = commands.add_parser(
+        "set-search",
+        help="enable or disable the prompt and response text search of a project",
+    )
+    search.add_argument("--project-id", required=True)
+    switch = search.add_mutually_exclusive_group(required=True)
+    switch.add_argument("--enable", dest="enabled", action="store_const", const=True)
+    switch.add_argument("--disable", dest="enabled", action="store_const", const=False)
     return parser
 
 
@@ -75,6 +88,29 @@ async def _run(args: argparse.Namespace, password: str, generated: bool) -> None
         await engine.dispose()
 
 
+async def _run_search(args: argparse.Namespace) -> None:
+    try:
+        project_id = UUID(args.project_id)
+    except ValueError:
+        raise BootstrapError("The project ID is not a UUID") from None
+    engine = create_database_engine()
+    try:
+        found = await set_search_enabled(
+            create_session_factory(engine), project_id, args.enabled
+        )
+    finally:
+        await engine.dispose()
+    if not found:
+        raise BootstrapError("No such project")
+    if args.enabled:
+        print(
+            "Search enabled. Prompt and response text captured from now on is "
+            "stored in plaintext for search."
+        )
+    else:
+        print("Search disabled and every stored search text row deleted.")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.generate_password and not _stdout_is_interactive():
@@ -87,8 +123,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     password = None
     try:
-        password, generated = _read_password(args.generate_password)
-        asyncio.run(_run(args, password, generated))
+        if args.command == "set-search":
+            asyncio.run(_run_search(args))
+        else:
+            password, generated = _read_password(args.generate_password)
+            asyncio.run(_run(args, password, generated))
     except (BootstrapError, PasswordPolicyError, SettingsError, RuntimeError) as error:
         message = str(error)
         if password and password in message:
