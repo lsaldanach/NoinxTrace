@@ -24,6 +24,8 @@ uv run --no-sync pytest
 
 ## Run and bootstrap
 
+For the container setup, see [Local Compose](../../docs/LOCAL-COMPOSE.md).
+
 `app.main:create_app` is an ASGI factory. It reads and validates every
 server-owned setting before it returns, so an invalid pepper, origin list or
 cookie setting stops the process at startup. Interactive API docs and the
@@ -88,10 +90,6 @@ uvicorn app.main:create_app --factory --proxy-headers --forwarded-allow-ips=<pro
 Dependencies added for this: `fastapi` (HTTP framework named by the
 architecture), `argon2-cffi` (Argon2id, which the standard library lacks) and,
 for tests only, `httpx2` (the client Starlette's test client uses).
-
-## Planned contents
-
-Evaluation runner and container image.
 
 ## Review checkpoint
 

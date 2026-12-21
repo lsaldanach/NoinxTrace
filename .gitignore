@@ -223,6 +223,7 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Secrets and local data
+/.compose-secrets/
 .env.*
 !.env.example
 *.pem

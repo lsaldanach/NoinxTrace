@@ -1,0 +1,51 @@
+"""Run the local Compose schema upgrade and apply the runtime grants as owner."""
+
+import asyncio
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+
+from app.db.session import create_database_engine
+
+# See app/db/README.md. The readiness probe also reads the Alembic revision.
+GRANTS = (
+    "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+    "GRANT USAGE ON SCHEMA public TO noinxtrace_runtime",
+    "GRANT SELECT ON public.alembic_version TO noinxtrace_runtime",
+    "GRANT SELECT, INSERT, UPDATE ON public.traces TO noinxtrace_runtime",
+    "GRANT SELECT, INSERT ON public.spans TO noinxtrace_runtime",
+    "GRANT SELECT ON public.prices TO noinxtrace_runtime",
+    "GRANT SELECT, INSERT ON public.usage_estimates TO noinxtrace_runtime",
+    # Grant opt-in search access when its migration is installed.
+    """
+    DO $search_grants$
+    BEGIN
+        IF to_regclass('public.span_search_text') IS NOT NULL THEN
+            GRANT SELECT, INSERT ON public.span_search_text TO noinxtrace_runtime;
+        END IF;
+    END;
+    $search_grants$;
+    """,
+    "GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime",
+    "GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime",
+    "GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime",
+    "GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions TO noinxtrace_runtime",
+    "GRANT SELECT, INSERT, UPDATE, DELETE ON public.auth_throttles TO noinxtrace_runtime",
+)
+
+
+async def apply_grants() -> None:
+    engine = create_database_engine()
+    try:
+        async with engine.begin() as connection:
+            for statement in GRANTS:
+                await connection.exec_driver_sql(statement)
+    finally:
+        await engine.dispose()
+
+
+if __name__ == "__main__":
+    command.upgrade(Config("alembic.ini"), "head")
+    asyncio.run(apply_grants())
+    Path("/tmp/migration-complete").touch()

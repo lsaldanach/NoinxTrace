@@ -1,0 +1,14 @@
+*
+!Dockerfile
+!README.md
+!pyproject.toml
+!uv.lock
+!app/
+!app/**
+!tests/
+!tests/**
+!alembic.ini
+!container-entrypoint.sh
+!container-migrate.py
+**/__pycache__/
+**/.env*

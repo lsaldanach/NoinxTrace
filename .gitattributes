@@ -1,0 +1,2 @@
+/compose/00-roles.sh text eol=lf
+/apps/server/container-entrypoint.sh text eol=lf
