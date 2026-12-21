@@ -417,13 +417,18 @@ test("model replay in Chromium", {
 
   await t.test("a result that is still running is polled with status reads, never resent", async () => {
     await ready();
-    await evaluate("api.confirmMode = 'dispatching'");
+    // The handle and every status read stay "dispatching" until the test releases them, so the
+    // intermediate state cannot be missed.
+    await evaluate("api.confirmMode = 'dispatching'; api.statusMode = 'dispatching'; api.statusReads.length = 0");
     await previewed();
     await evaluate("clickButton('Confirm and send')");
     await waitFor("hasText('Replay dispatching')");
+    await waitFor("api.statusReads.length >= 2");
+    assert.equal(await evaluate("hasText('Replay dispatching')"), true);
+    assert.equal(await evaluate("api.confirms.length"), 1);
+    await evaluate("api.statusMode = 'succeeded'");
     await waitFor("hasText('Replay succeeded')");
     assert.equal(await evaluate("api.confirms.length"), 1);
-    assert.ok(await evaluate("api.statusReads.length") >= 1);
     assert.match(await evaluate("api.statusReads[0]"), /^\/v1\/replay\/99999999-9999-9999-9999-999999999999\?project_id=/);
   });
 });
