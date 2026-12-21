@@ -99,3 +99,6 @@ Dataset endpoints require schema revision `0008_datasets` and the
 [runtime grants](app/db/README.md#runtime-grants). See the
 [dataset contract](../../docs/CONTRACTS.md#dataset-revisions) for the API and
 capture deletion behavior.
+
+NT-25 provides [offline deterministic evaluators](app/evaluators/README.md)
+as a Python library for authorized case values.
