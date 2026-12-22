@@ -74,6 +74,9 @@ GRANTS = (
     END;
     $eval_grants$;
     """,
+    "GRANT SELECT (project_id, trace_id, completed_at) ON public.trace_deletions TO noinxtrace_runtime",
+    "GRANT SELECT (project_id, span_id) ON public.deleted_spans TO noinxtrace_runtime",
+    "GRANT EXECUTE ON FUNCTION public.request_trace_deletion(uuid, uuid, uuid) TO noinxtrace_runtime",
     "GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime",
     "GRANT SELECT, INSERT, UPDATE (units, refilled_at) ON public.ingest_quota_buckets TO noinxtrace_runtime",
     "GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime",

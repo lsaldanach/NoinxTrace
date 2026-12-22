@@ -16,33 +16,38 @@ from app.db.models import Project, Span, Trace
 STARTED_AT = datetime(2025, 1, 1, tzinfo=UTC)
 BASELINE = "0001_baseline"
 INGEST_KEYS = "0002_ingest_keys"
-HEAD = "0011_ingest_quota"
+HEAD = "0012_retention"
 EVAL_RUNS = "0010_eval_runs"
+RETENTION_TABLES = {"trace_deletions", "deleted_spans", "retention_events"}
 REPLAY = "0009_replay"
 DATASETS = "0008_datasets"
 BASELINE_TABLES = {"projects", "traces", "spans"}
 INGEST_KEY_TABLES = BASELINE_TABLES | {"ingest_keys"}
-TABLES = INGEST_KEY_TABLES | {
-    "principals",
-    "memberships",
-    "sessions",
-    "auth_throttles",
-    "project_job_budgets",
-    "jobs",
-    "prices",
-    "usage_estimates",
-    "span_search_text",
-    "datasets",
-    "dataset_revisions",
-    "dataset_cases",
-    "dataset_capture_content",
-    "replay_results",
-    "eval_runs",
-    "eval_run_outputs",
-    "eval_results",
-    "eval_summaries",
-    "ingest_quota_buckets",
-}
+TABLES = (
+    INGEST_KEY_TABLES
+    | RETENTION_TABLES
+    | {
+        "principals",
+        "memberships",
+        "sessions",
+        "auth_throttles",
+        "project_job_budgets",
+        "jobs",
+        "prices",
+        "usage_estimates",
+        "span_search_text",
+        "datasets",
+        "dataset_revisions",
+        "dataset_cases",
+        "dataset_capture_content",
+        "replay_results",
+        "eval_runs",
+        "eval_run_outputs",
+        "eval_results",
+        "eval_summaries",
+        "ingest_quota_buckets",
+    }
+)
 
 CONSTRAINTS = sa.text("""
     SELECT conname, pg_get_constraintdef(pg_constraint.oid)

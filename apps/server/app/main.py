@@ -20,6 +20,7 @@ from app.api.http import (
 )
 from app.api.v1 import (
     datasets,
+    deletions,
     eval_runs,
     ingest,
     ingest_keys,
@@ -135,6 +136,7 @@ def create_app(
     app.include_router(ingest.router)
     app.include_router(search.router)
     app.include_router(traces.router)
+    app.include_router(deletions.router)
     app.include_router(metrics.router)
     app.include_router(datasets.router)
     app.include_router(eval_runs.router)

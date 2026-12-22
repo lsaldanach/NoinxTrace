@@ -9,6 +9,7 @@ Revision `0008_datasets` adds project dataset revisions, ordered cases and captu
 Revision `0009_replay` adds project replay opt-in and immutable replay results.
 Revision `0010_eval_runs` adds immutable regression runs, candidate outputs, per-case results and verdicts.
 Revision `0011_ingest_quota` adds shared ingest quota buckets and an index over unfinished jobs.
+Revision `0012_retention` adds expiry boundaries, deletion markers, retention events and the trace deletion function.
 Run migrations with the designated schema owner. Supply its
 `postgresql+asyncpg` URL through `NOINXTRACE_DATABASE_URL`.
 
@@ -50,6 +51,13 @@ operation `evaluation` remain as history and then have no run to read. Export
 results first, stop the evaluation workers and revoke the eval grants listed in
 [Runtime grants](../README.md#runtime-grants). A later upgrade does not restore
 removed runs.
+
+Upgrading to `0012_retention` only adds columns, tables, indexes and one
+function. It deletes nothing and enables no expiry. Index creation blocks writes
+to the indexed tables, so keep writers stopped. Downgrading to `0011_ingest_quota`
+drops the deletion markers, expiry boundaries and retention events, so late
+delivery or a restore could bring deleted traces back. Export the markers first
+and revoke nothing by hand: the dropped objects take their grants with them.
 
 The baseline uses transactional PostgreSQL DDL. If an upgrade fails, keep writers
 stopped, check the current revision, and confirm that the failed revision left

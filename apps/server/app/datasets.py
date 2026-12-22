@@ -20,7 +20,8 @@ from app.db.models import (
     Span,
     SpanSearchText,
 )
-from app.ingest.search_text import redact_projected_text
+from app.ingest.search_text import lock_search_project, redact_projected_text
+from app.lifecycle_scope import revision_in_window, trace_is_live
 from app.read.cursors import utc_text
 from app.read.search import search_enabled
 
@@ -54,6 +55,7 @@ async def _capture_texts(
         )
         .where(
             text.project_id == project_id,
+            trace_is_live(text.project_id, text.trace_id),
             scoped_source.in_(
                 {(case.source_trace_id, case.source_span_id) for case in sources}
             ),
@@ -69,6 +71,7 @@ async def _capture_texts(
 async def create_revision(
     db: AsyncSession, project_id: UUID, dataset_id: UUID, payload: RevisionRequest
 ) -> UUID | None:
+    await lock_search_project(db, project_id, shared=True)
     dataset = await db.scalar(
         sa.select(Dataset.id).where(
             Dataset.project_id == project_id, Dataset.id == dataset_id
@@ -163,6 +166,7 @@ async def read_revision(
             DatasetRevision.project_id == project_id,
             DatasetRevision.dataset_id == dataset_id,
             DatasetRevision.id == revision_id,
+            revision_in_window(DatasetRevision.project_id, DatasetRevision.created_at),
         )
     )
     if revision is None:
@@ -186,6 +190,7 @@ async def read_revision(
                 capture.project_id == case.project_id,
                 capture.revision_id == case.revision_id,
                 capture.position == case.position,
+                trace_is_live(case.project_id, case.source_trace_id),
             ),
         )
         .where(case.project_id == project_id, case.revision_id == revision_id)

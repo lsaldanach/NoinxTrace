@@ -242,7 +242,7 @@ def test_scrape_contains_only_fixed_series_even_during_outage(probe_app, monkeyp
             project_id=UUID(int=1), public_id="synthetic-public-key-id", name=PROJECT
         )
 
-    async def commit(sessions, project_id, batch):
+    async def commit(sessions, project_id, batch, metrics=None):
         assert project_id == UUID(int=1)
         assert batch.spans[0]["name"] == PROMPT
         if db.down:
@@ -321,7 +321,7 @@ def test_scrape_contains_only_fixed_series_even_during_outage(probe_app, monkeyp
 
     before, after = samples(initial), samples(final)
     assert before.keys() == after.keys()
-    assert len(after) == 14
+    assert len(after) == 15
     assert set(re.findall(r"[{,](\w+)=", final)) == {"result", "code"}
     for series, count in {
         'noinxtrace_ingest_spans_total{result="accepted"}': len(payload["spans"]),

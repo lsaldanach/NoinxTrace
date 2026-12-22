@@ -58,6 +58,9 @@ with patch(
         "eval_run_outputs",
         "eval_results",
         "eval_summaries",
+        "trace_deletions",
+        "deleted_spans",
+        "retention_events",
     }
 """,
         ],

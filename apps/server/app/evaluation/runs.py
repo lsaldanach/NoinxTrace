@@ -32,6 +32,7 @@ from app.evaluation.compare import (
 from app.evaluation.validation import RunRequest
 from app.evaluators import ENGINE_VERSION
 from app.jobs.service import JobIntent
+from app.lifecycle_scope import revision_is_clean
 from app.read.cursors import utc_text
 
 MAX_ACTIVE_PER_ACTOR = 3
@@ -124,6 +125,10 @@ def submission_authorizer(prepared: Prepared):
     async def authorize(db: AsyncSession, _: JobIntent) -> bool:
         await db.execute(sa.text("SET LOCAL statement_timeout = '5s'"))
         project_id = intent.project_id
+        if not await db.scalar(
+            sa.select(revision_is_clean(project_id, request.revision_id))
+        ):
+            return False
         if await db.scalar(
             sa.select(EvalRun.id).where(
                 EvalRun.project_id == project_id, EvalRun.id == prepared.run_id
@@ -233,6 +238,7 @@ async def worker_authorize(db: AsyncSession, intent: JobIntent) -> bool:
                     EvalRun.id == intent.grant_id,
                     EvalRun.actor_id == intent.actor_id,
                     EvalRun.revision_id == intent.source_id,
+                    revision_is_clean(EvalRun.project_id, EvalRun.revision_id),
                 )
                 .exists()
             )
@@ -298,7 +304,11 @@ async def read_run(
                     EvalSummary.run_id == EvalRun.id,
                 ),
             )
-            .where(EvalRun.project_id == project_id, EvalRun.id == run_id)
+            .where(
+                EvalRun.project_id == project_id,
+                EvalRun.id == run_id,
+                revision_is_clean(EvalRun.project_id, EvalRun.revision_id),
+            )
         )
     ).one_or_none()
     job = await find_job(db, project_id, run_id)

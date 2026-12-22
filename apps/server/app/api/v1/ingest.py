@@ -128,7 +128,10 @@ async def ingest(
                 raise _temporarily_unavailable() from None
             batch = await run_in_threadpool(_parse_batch, body)
             acknowledgement = await commit_batch(
-                context.session_factory, principal.project_id, batch
+                context.session_factory,
+                principal.project_id,
+                batch,
+                request.app.state.metrics,
             )
     except IngestError as error:
         if error.pointer is None:

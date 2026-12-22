@@ -187,6 +187,9 @@ GRANT INSERT (project_id, id, revision_id, case_count, actor_id, label,
     ON public.eval_runs TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime;
 GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime;
+GRANT SELECT (project_id, trace_id, completed_at) ON public.trace_deletions TO noinxtrace_runtime;
+GRANT SELECT (project_id, span_id) ON public.deleted_spans TO noinxtrace_runtime;
+GRANT EXECUTE ON FUNCTION public.request_trace_deletion(uuid, uuid, uuid) TO noinxtrace_runtime;
 GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.auth_throttles TO noinxtrace_runtime;
@@ -197,8 +200,13 @@ has no DDL, span or search text update or delete privileges and cannot switch se
 key ends by revocation or expiry. It cannot create, rename or delete accounts or
 memberships and can change only a password hash, so a compromised server process
 cannot grant itself a role; the host-side bootstrap command does that as the
-owner. Retention will use a separate
-role. The runtime grants cover tables across all projects. The application
+owner. [Retention](../../../../docs/OPERATIONS.md#retention-and-deletion)
+runs as the owner. For deletion the runtime role can only read marker IDs and
+call `request_trace_deletion`, which marks one trace per call when the actor ID it
+is given belongs to a current project admin. The function cannot verify who is
+calling: a compromised API process can read admin IDs and mark traces, which
+hides them at once and queues their removal, under a false author. The marker's
+`actor_id` is therefore not proof of who asked. The runtime grants cover tables across all projects. The application
 must authorize the project and scope every query to it.
 
 Compose sets database-level privileges at initialization. Its migration service

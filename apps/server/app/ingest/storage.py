@@ -10,9 +10,10 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import Span, Trace
+from app.core.metrics import Metrics
+from app.db.models import DeletedSpan, Project, Span, Trace, TraceDeletion
 from app.ingest.errors import IngestError
-from app.ingest.search_text import record_search_text
+from app.ingest.search_text import lock_search_project, record_search_text
 from app.ingest.validation import Batch, started_at
 from app.pricing import record_estimates
 
@@ -78,6 +79,15 @@ def _span_row(project_id: UUID, span: dict, fingerprint: bytes) -> dict:
         "capture_policy_version": span["capture_policy_version"],
         "ingest_fingerprint": fingerprint,
     }
+
+
+async def _lock_project(db: AsyncSession, project_id: UUID) -> None:
+    # Retention and deletion hold this lock exclusively. A caller keeps an
+    # ingest slot while it waits, so give up and let the client retry. Only
+    # this wait is bounded.
+    await db.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+    await lock_search_project(db, project_id, shared=True)
+    await db.execute(sa.text("SET LOCAL lock_timeout TO DEFAULT"))
 
 
 async def _lock_trace(
@@ -152,8 +162,51 @@ async def _update_traces(
         )
 
 
+async def _deleted_spans(
+    db: AsyncSession, project_id: UUID, rows: dict[UUID, dict]
+) -> set[UUID]:
+    """Return the submitted spans that deletion or expiry no longer lets in."""
+    trace_ids = {row["trace_id"] for row in rows.values()}
+    cutoff, traces, spans = (
+        await db.execute(
+            sa.select(
+                sa.select(Project.ingest_before)
+                .where(Project.id == project_id)
+                .scalar_subquery(),
+                sa.func.array(
+                    sa.select(TraceDeletion.trace_id)
+                    .where(
+                        TraceDeletion.project_id == project_id,
+                        TraceDeletion.trace_id.in_(trace_ids),
+                    )
+                    .scalar_subquery()
+                ),
+                sa.func.array(
+                    sa.select(DeletedSpan.span_id)
+                    .where(
+                        DeletedSpan.project_id == project_id,
+                        DeletedSpan.span_id.in_(rows),
+                    )
+                    .scalar_subquery()
+                ),
+            )
+        )
+    ).one()
+    traces, spans = set(traces), set(spans)
+    return {
+        span_id
+        for span_id, row in rows.items()
+        if row["trace_id"] in traces
+        or span_id in spans
+        or (cutoff is not None and row["started_at"] < cutoff)
+    }
+
+
 async def commit_batch(
-    sessions: async_sessionmaker[AsyncSession], project_id: UUID, batch: Batch
+    sessions: async_sessionmaker[AsyncSession],
+    project_id: UUID,
+    batch: Batch,
+    metrics: Metrics | None = None,
 ) -> dict[str, str | int]:
     rows = {}
     submitted = {}
@@ -165,19 +218,32 @@ async def commit_batch(
         if span_id not in rows:
             rows[span_id] = _span_row(project_id, span, fingerprint)
             submitted[span_id] = span
-
-    trace_starts = {}
-    for row in rows.values():
-        trace_id, start = row["trace_id"], row["started_at"]
-        trace_starts[trace_id] = min(start, trace_starts.get(trace_id, start))
+    # Kept apart from rows so that a discarded ID repeated with other content
+    # in the same batch is still a conflict.
+    expected = {span_id: row["ingest_fingerprint"] for span_id, row in rows.items()}
 
     async with sessions() as db, db.begin():
+        # Lifecycle marking and ingestion must linearize before any trace or
+        # span row is touched, including batches with metadata-only spans.
+        await _lock_project(db, project_id)
+        # Deleted and expired spans are acknowledged and discarded: rejecting
+        # the batch would also lose the live spans delivered with them.
+        dropped = await _deleted_spans(db, project_id, rows)
+        for span_id in dropped:
+            del rows[span_id]
+        trace_starts = {}
+        for row in rows.values():
+            trace_id, start = row["trace_id"], row["started_at"]
+            trace_starts[trace_id] = min(start, trace_starts.get(trace_id, start))
         # Take trace locks before touching span uniqueness, in a common order.
         for trace_id, start in sorted(trace_starts.items()):
             await _lock_trace(db, project_id, trace_id, start)
-        accepted, fingerprints = await _insert_spans(db, project_id, rows)
+        accepted, fingerprints = (
+            await _insert_spans(db, project_id, rows) if rows else (set(), {})
+        )
+        expected.update(fingerprints)
         for index, (span_id, fingerprint) in enumerate(entries):
-            if fingerprints[span_id] != fingerprint:
+            if expected[span_id] != fingerprint:
                 raise IngestError(409, "span_conflict", f"/spans/{index}")
         inserted = [rows[span_id] for span_id in accepted]
         # The submitted value is dropped from the span row. Only an opted-in
@@ -198,6 +264,9 @@ async def commit_batch(
         )
         await _update_traces(db, project_id, inserted)
 
+    # The response counts these as duplicates; only this tells them apart.
+    if metrics is not None and dropped:
+        metrics.discarded(sum(span_id in dropped for span_id, _ in entries))
     return {
         "batch_id": batch.batch_id,
         "accepted": len(accepted),

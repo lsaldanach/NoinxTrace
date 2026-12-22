@@ -4,7 +4,7 @@ import asyncio
 import json
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
@@ -27,6 +27,7 @@ from app.db.models import (
 )
 from app.db.session import create_session_factory
 from app.main import create_app
+from app.retention import reconcile_trace, sweep
 
 USERNAME = "synthetic-admin"
 PASSWORD = "synthetic seed administrator password"
@@ -290,3 +291,24 @@ def test_the_wire_payload_carries_no_key_or_prompt_text(stack, monkeypatch):
     seed.seed(url, USERNAME, PASSWORD)
     assert len(sent) == 12
     assert all("nxt_" not in body for body in sent)
+
+
+def test_seeding_again_after_deleting_the_first_trace_says_why_it_fails(
+    stack, monkeypatch, capsys
+):
+    _, url, sessions = stack
+    assert run_main(monkeypatch, capsys, url)[0] == 0
+    project = seed.PROJECTS[0].id
+
+    async def delete_first_trace():
+        async with sessions.begin() as db:
+            await reconcile_trace(db, project, uuid.UUID(seed.layout()[0][0]))
+        processed = 1
+        while processed:
+            async with sessions.begin() as db:
+                processed = await sweep(db, project, "deletions", days=None, limit=100)
+
+    asyncio.run(delete_first_trace())
+    later = datetime.now(UTC) + timedelta(seconds=5)
+    with pytest.raises(seed.SeedError, match="Seed an empty database"):
+        seed.seed(url, USERNAME, PASSWORD, now=lambda: later)

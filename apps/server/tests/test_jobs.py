@@ -52,6 +52,14 @@ def test_lease_duration_is_bounded(duration):
         JobService(None, authorize=None, lease_duration=duration)
 
 
+LATER_INDEXES = {
+    "ix_jobs_evaluation_run",
+    "ix_jobs_replay_source",
+    "ix_jobs_terminal_created",
+    "ix_jobs_unfinished",
+}
+
+
 def test_jobs_migration_sql_matches_models_and_reverses_in_dependency_order(
     monkeypatch,
 ):
@@ -71,22 +79,29 @@ def test_jobs_migration_sql_matches_models_and_reverses_in_dependency_order(
         for line in expected.splitlines():
             assert line.strip().rstrip(",") in upgrade
         for index in table.indexes:
-            if index.name in {"ix_jobs_evaluation_run", "ix_jobs_unfinished"}:
+            if index.name in LATER_INDEXES:
                 continue  # added by later revisions, checked below
             assert str(CreateIndex(index).compile(dialect=dialect)) in upgrade
 
     config.output_buffer = StringIO()
     command.upgrade(config, "0009_replay:0010_eval_runs", sql=True)
     evaluation = config.output_buffer.getvalue()
-    index = next(i for i in Job.__table__.indexes if i.name == "ix_jobs_evaluation_run")
+    indexes = {index.name: index for index in Job.__table__.indexes}
+    index = indexes["ix_jobs_evaluation_run"]
     assert str(CreateIndex(index).compile(dialect=dialect)) in evaluation
 
     config.output_buffer = StringIO()
     command.upgrade(config, "0010_eval_runs:0011_ingest_quota", sql=True)
-    index = next(i for i in Job.__table__.indexes if i.name == "ix_jobs_unfinished")
-    assert str(CreateIndex(index).compile(dialect=dialect)) in (
-        config.output_buffer.getvalue()
+    quota = config.output_buffer.getvalue()
+    assert str(CreateIndex(indexes["ix_jobs_unfinished"]).compile(dialect=dialect)) in (
+        quota
     )
+
+    config.output_buffer = StringIO()
+    command.upgrade(config, "0011_ingest_quota:0012_retention", sql=True)
+    retention = config.output_buffer.getvalue()
+    for name in ("ix_jobs_replay_source", "ix_jobs_terminal_created"):
+        assert str(CreateIndex(indexes[name]).compile(dialect=dialect)) in retention
 
     config.output_buffer = StringIO()
     command.downgrade(config, f"{REVISION}:{PREVIOUS}", sql=True)
