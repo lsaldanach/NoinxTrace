@@ -90,6 +90,7 @@ NoinxTrace/
 - [Schema history](../apps/server/app/db/migrations/README.md) in `apps/server/app/db/migrations/`
 - [HTTP boundary](../apps/server/app/api/v1/README.md) in `apps/server/app/api/v1/`
 - [Evaluation engines](../apps/server/app/evaluators/README.md) in `apps/server/app/evaluators/`
+- [Evaluation runs](../apps/server/app/evaluation/README.md) in `apps/server/app/evaluation/`
 - [Dashboard](../apps/web/README.md) in `apps/web/`
 - [Routes](../apps/web/src/app/README.md) in `apps/web/src/app/`
 - [Inspection views](../apps/web/src/components/README.md) in `apps/web/src/components/`

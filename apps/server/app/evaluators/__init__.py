@@ -9,7 +9,18 @@ from ._regex import regex_match
 from ._result import ErrorCode, EvaluationError, EvaluationResult
 from ._settings import BoundedRegex, ExactMatch, parse_settings
 
-__all__ = ["ErrorCode", "EvaluationResult", "evaluate"]
+__all__ = [
+    "ENGINE_VERSION",
+    "ErrorCode",
+    "EvaluationResult",
+    "evaluate",
+    "normalize_settings",
+]
+
+# Recorded with every regression run. Raise it with any change that can alter
+# a verdict for settings that stay valid, so a run is never compared with a
+# baseline produced by different matching rules.
+ENGINE_VERSION = 1
 
 _MISSING = object()
 
@@ -32,6 +43,27 @@ def _json_validity(candidate: object) -> EvaluationResult:
             raise EvaluationError("input_limit_exceeded") from None
         return EvaluationResult("fail", "invalid_json")
     return EvaluationResult("pass")
+
+
+def normalize_settings(settings: object) -> dict[str, object]:
+    """Return strict, fully defaulted settings or raise ValueError.
+
+    A run freezes this form. A pattern the grammar or its limits reject fails
+    here, before any case is scored.
+    """
+    try:
+        config = parse_settings(settings)
+    except EvaluationError as error:
+        raise ValueError(error.code) from None
+    normalized = config.model_dump()
+    if isinstance(config, BoundedRegex):
+        probe = evaluate(normalized, "")
+        if probe.status == "error" and probe.code in (
+            "invalid_pattern",
+            "pattern_limit_exceeded",
+        ):
+            raise ValueError(probe.code)
+    return normalized
 
 
 def evaluate(

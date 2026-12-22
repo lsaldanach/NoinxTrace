@@ -84,3 +84,34 @@ def test_password_is_omitted_from_failure_output(
     assert captured.out == ""
     assert captured.err.startswith("error: ")
     assert GENERATED_PASSWORD not in captured.err
+
+
+def test_regress_exit_statuses_are_distinct_and_leave_usage_errors_alone(monkeypatch):
+    from app.evaluation import cli as regress
+
+    codes = {
+        regress.PASSED,
+        regress.REGRESSED,
+        regress.INFRASTRUCTURE_ERROR,
+        regress.CANCELLED,
+        regress.PENDING,
+    }
+    # argparse owns 2 and the shared failure path owns 1.
+    assert len(codes) == 5 and not codes & {1, 2}
+    run = Mock(return_value=regress.REGRESSED)
+    monkeypatch.setattr(cli, "run_regress", run)
+    argv = ["regress", "--project-id", "p", "--run-id", "r"]
+    assert cli.main(argv) == regress.REGRESSED
+    run.assert_called_once()
+    with pytest.raises(SystemExit) as usage:
+        cli.main(["regress", "--project-id", "p"])
+    assert usage.value.code == 2
+
+
+def test_set_search_does_not_need_password_options(monkeypatch):
+    operation = AsyncMock()
+    monkeypatch.setattr(cli, "_run_search", operation)
+    monkeypatch.setattr(cli, "_stdout_is_interactive", lambda: False)
+    project = "00000000-0000-4000-8000-000000000001"
+    assert cli.main(["set-search", "--project-id", project, "--enable"]) == 0
+    operation.assert_awaited_once()

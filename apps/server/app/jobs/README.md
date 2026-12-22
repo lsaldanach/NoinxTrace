@@ -28,11 +28,13 @@ boundaries.
   marker can still finish after revocation. Features that need to order grants
   against dispatch must serialize grant revocation with the marker commit
   through the callback's database transaction.
-- `claim(project_id)` uses `FOR UPDATE SKIP LOCKED` and returns a lease and
-  the stored intent. Poll again after an empty result. Each poll examines up to
-  one expired dispatch and claims up to one runnable job. Expiry before dispatch
-  allows reclaim with a new version and the existing reservation. PostgreSQL
-  supplies the clock across workers and expiry is exclusive.
+- `claim(project_id, operation=...)` uses `FOR UPDATE SKIP LOCKED` and examines
+  only jobs for that operation. Each call handles up to one expired dispatch
+  and one runnable job. It returns a lease and the stored intent, a
+  `ClaimCancelled` when the actor or grant is no longer authorized, or
+  `None` when no job is claimable. A project drain continues after cancellation.
+  Expiry before dispatch allows reclaim with a new version and the existing
+  reservation. PostgreSQL supplies the clock across workers and expiry is exclusive.
 - After `begin_dispatch(lease)` returns true, make at most one external attempt
   and disable all automatic transport and provider retries. Keep the call
   within the lease deadline. A false return, failed commit or lost commit
@@ -46,6 +48,15 @@ boundaries.
   result ID references a durable, project-scoped result managed by the
   feature caller. `get` filters by project and actor. The API caller must
   authorize access before reading the handle or resolving its result ID.
+- `cancel_queued(project_id, job_id, operation=...)` settles a matching job
+  no worker has claimed, with zero usage. The
+  feature caller authorizes who may cancel. `cancel_unauthorized` settles a
+  live leased job whose actor or feature authorization has ended since the
+  claim, so a revoked actor's work never produces a result. A claimed job
+  has no caller-facing cancellation.
+- `claim` reads the clock before it changes the job. A query between the
+  state change and the lease expiry would flush a leased job without an expiry
+  and fail the `ck_jobs_lease` check.
 
 ## Uncertain outcomes and recovery
 

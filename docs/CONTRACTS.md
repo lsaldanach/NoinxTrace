@@ -93,7 +93,7 @@ Authenticate and apply transport gates before decoding. A parser may stop at the
 | `POST /v1/replay/preview` | Resolve one eligible model span and permitted edits. Return destination label, sanitized diff, cost ceiling and expiring confirmation bound to actor, scope and request digest. |
 | `POST /v1/replay` and `GET /v1/replay/{id}` | Confirm unchanged preview with an idempotency key. Return 202 and a durable result handle. Never modify the original. |
 | `POST /v1/datasets` and revision routes | Store and read approved cases in [immutable dataset revisions](#dataset-revisions). |
-| `POST /v1/eval-runs` and `GET /v1/eval-runs/{id}` | Bind revision, candidate, baseline, evaluators and thresholds. Return a job handle and paged per-case results. |
+| `POST /v1/eval-runs`, `GET /v1/eval-runs/{id}` and `POST /v1/eval-runs/{id}/cancel` | Bind revision, candidate outputs, an explicit baseline, evaluators and thresholds. Return a job handle and paged per-case results. See [evaluation runs](../apps/server/app/evaluation/README.md). |
 | Session, key and deletion routes | Require the appropriate credential class and project role. Revoke on logout and recheck rights before deferred work. |
 
 Use descending `(started_at, trace_id)` ordering for trace pages. Bind opaque cursors to scope and filters and recheck permissions for every page. Concurrent updates may change subsequent pages. A fresh query resets the view.
@@ -184,3 +184,8 @@ All project relationships include the project key. A caller cannot supply truste
 2. Claim a lease and recheck authorization before dispatch. Cancel queued work after revocation. Record dispatch intent before an outbound request. Disable hidden provider retries.
 3. Complete once against the current lease version and settle actual usage. A pre-dispatch failure can release its reservation. An ambiguous dispatch holds the reservation in an unknown state pending reconciliation.
 4. Evaluate every expected case as pass, fail, error or skipped. Report counts and the total expected denominator. Missing required results or infrastructure errors prevent a passing verdict. Freeze baseline selection and threshold rules per run. Keep probabilistic judge results separate by default.
+
+   Offline regressions count transitions from a baseline pass to a candidate
+   non-pass. A baseline may pass with failed cases under its own thresholds.
+   The API and offline command expose the chosen baseline ID, its thresholds,
+   and its failed-case count. Baseline selection is explicit.

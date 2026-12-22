@@ -546,6 +546,12 @@ class Job(Base):
             id,
             postgresql_where=sa.text("lease_until IS NOT NULL"),
         ),
+        sa.Index(
+            "ix_jobs_evaluation_run",
+            "project_id",
+            "grant_id",
+            postgresql_where=sa.text("operation = 'evaluation'"),
+        ),
     )
 
 
@@ -588,4 +594,178 @@ class ReplayResult(Base):
             name="tokens",
         ),
         sa.Index("ix_replay_results_source", "project_id", "source_span_id"),
+    )
+
+
+class EvalRun(Base):
+    """A frozen regression run: revision, candidate digest, evaluators, baseline."""
+
+    __tablename__ = "eval_runs"
+
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    revision_id: Mapped[UUID]
+    case_count: Mapped[int]
+    actor_id: Mapped[UUID] = mapped_column(sa.ForeignKey("principals.id"))
+    label: Mapped[str] = mapped_column(sa.String(64))
+    engine_version: Mapped[int]
+    evaluators: Mapped[list] = mapped_column(JSONB)
+    evaluator_digest: Mapped[bytes] = mapped_column(sa.LargeBinary)
+    candidate_digest: Mapped[bytes] = mapped_column(sa.LargeBinary)
+    min_pass_bp: Mapped[int]
+    max_regressions: Mapped[int]
+    baseline_run_id: Mapped[UUID | None]
+    publication_xid: Mapped[int] = mapped_column(
+        sa.BigInteger, server_default=sa.text("txid_current()")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "revision_id", "case_count"],
+            [
+                "dataset_revisions.project_id",
+                "dataset_revisions.id",
+                "dataset_revisions.case_count",
+            ],
+        ),
+        sa.ForeignKeyConstraint(
+            ["project_id", "baseline_run_id", "revision_id", "evaluator_digest"],
+            [
+                "eval_runs.project_id",
+                "eval_runs.id",
+                "eval_runs.revision_id",
+                "eval_runs.evaluator_digest",
+            ],
+            name="fk_eval_runs_baseline",
+        ),
+        sa.UniqueConstraint("project_id", "id", "case_count"),
+        sa.UniqueConstraint("project_id", "id", "revision_id", "evaluator_digest"),
+        sa.CheckConstraint("char_length(label) BETWEEN 1 AND 64", name="label"),
+        sa.CheckConstraint("engine_version >= 1", name="engine_version"),
+        sa.CheckConstraint(
+            "jsonb_typeof(evaluators) = 'array' AND "
+            "jsonb_array_length(evaluators) BETWEEN 1 AND 3",
+            name="evaluators",
+        ),
+        sa.CheckConstraint(
+            "octet_length(evaluator_digest) = 32 AND octet_length(candidate_digest) = 32",
+            name="digests",
+        ),
+        sa.CheckConstraint("min_pass_bp BETWEEN 0 AND 10000", name="min_pass_bp"),
+        sa.CheckConstraint("max_regressions BETWEEN 0 AND 50", name="max_regressions"),
+        sa.CheckConstraint(
+            "baseline_run_id IS NULL OR baseline_run_id <> id", name="baseline"
+        ),
+        sa.Index("ix_eval_runs_project_created", "project_id", "created_at", "id"),
+    )
+
+
+class EvalRunOutput(Base):
+    """Temporary candidate output, subject to settlement and capture retention."""
+
+    __tablename__ = "eval_run_outputs"
+
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    capture_revision_id: Mapped[UUID | None]
+    output: Mapped[object] = mapped_column(JSONB(none_as_null=True))
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "run_id"], ["eval_runs.project_id", "eval_runs.id"]
+        ),
+        sa.ForeignKeyConstraint(
+            ["capture_revision_id", "position"],
+            ["dataset_capture_content.revision_id", "dataset_capture_content.position"],
+            name="fk_eval_run_outputs_capture",
+            ondelete="CASCADE",
+        ),
+        sa.Index(
+            "ix_eval_run_outputs_capture",
+            "capture_revision_id",
+            "position",
+            postgresql_where=sa.text("capture_revision_id IS NOT NULL"),
+        ),
+        sa.CheckConstraint("position BETWEEN 1 AND 50", name="position"),
+        sa.CheckConstraint("octet_length(output::text) <= 262144", name="output"),
+    )
+
+
+class EvalResult(Base):
+    """One evaluator verdict for one case. Skipped cases keep their rows."""
+
+    __tablename__ = "eval_results"
+
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    evaluator_index: Mapped[int] = mapped_column(sa.SmallInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(sa.String(13))
+    version: Mapped[int]
+    status: Mapped[str] = mapped_column(sa.String(7))
+    code: Mapped[str | None] = mapped_column(sa.String(24))
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "run_id"], ["eval_runs.project_id", "eval_runs.id"]
+        ),
+        sa.CheckConstraint("position BETWEEN 1 AND 50", name="position"),
+        sa.CheckConstraint("evaluator_index BETWEEN 0 AND 2", name="evaluator_index"),
+        sa.CheckConstraint("version >= 1", name="version"),
+        sa.CheckConstraint(
+            "kind IN ('exact_match', 'json_validity', 'bounded_regex')", name="kind"
+        ),
+        sa.CheckConstraint(
+            "status IN ('pass', 'fail', 'error', 'skipped')", name="status"
+        ),
+        sa.CheckConstraint(
+            "(status = 'pass' AND code IS NULL) OR "
+            "(status = 'fail' AND (code IS NULL OR code = 'invalid_json')) OR "
+            "(status IN ('error', 'skipped') AND code IS NOT NULL)",
+            name="code",
+        ),
+    )
+
+
+class EvalSummary(Base):
+    """The run's verdict, written once with its complete result set."""
+
+    __tablename__ = "eval_summaries"
+
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(primary_key=True)
+    case_count: Mapped[int]
+    outcome: Mapped[str] = mapped_column(sa.String(9))
+    pass_count: Mapped[int]
+    fail_count: Mapped[int]
+    error_count: Mapped[int]
+    skipped_count: Mapped[int]
+    regressed_count: Mapped[int]
+    reasons: Mapped[list] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "run_id", "case_count"],
+            ["eval_runs.project_id", "eval_runs.id", "eval_runs.case_count"],
+        ),
+        sa.CheckConstraint("outcome IN ('passed', 'regressed')", name="outcome"),
+        sa.CheckConstraint(
+            "pass_count >= 0 AND fail_count >= 0 AND error_count >= 0 AND "
+            "skipped_count >= 0 AND regressed_count >= 0 AND "
+            "pass_count + fail_count + error_count + skipped_count = case_count AND "
+            "regressed_count <= case_count",
+            name="counts",
+        ),
+        sa.CheckConstraint(
+            "jsonb_typeof(reasons) = 'array' AND jsonb_array_length(reasons) <= 4 AND "
+            "((outcome = 'passed') = (jsonb_array_length(reasons) = 0))",
+            name="reasons",
+        ),
     )

@@ -21,6 +21,7 @@ Validate caller, scope, media type and resource limits before passing data to do
 | `GET /v1/datasets/{id}/revisions/{revision_id}?project_id=` | cookie, project member | Read an exact [dataset revision](../../../../../docs/CONTRACTS.md#dataset-revisions), with captured values visible by policy. |
 | `GET /v1/metrics` | cookie, viewer or above | Trace timing, leaf usage and spend by price version and currency. |
 | `POST /v1/replay/preview`, `POST /v1/replay`, `GET /v1/replay/{id}` | cookie, operator or admin with project opt-in; writes need Origin and CSRF | Preview and confirm a single text-only model replay, then read its status. |
+| `POST /v1/eval-runs?project_id=`, `GET /v1/eval-runs/{id}?project_id=`, `POST /v1/eval-runs/{id}/cancel?project_id=` | cookie; operator or admin to submit and cancel (the creator or an admin cancels), any member reads; writes need Origin and CSRF | Queue an offline regression run, read its verdict and paged per-case statuses, cancel it before a worker claims it. See [evaluation runs](../../evaluation/README.md). |
 
 `deps.py` provides `ingest_principal` (bearer key only), `dashboard_session` and
 `project_access(action)`. Every response carries

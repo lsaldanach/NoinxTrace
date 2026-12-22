@@ -16,6 +16,7 @@ from app.db.models import Job, Membership, Principal, ProjectJobBudget
 _MAX_UNITS = (1 << 63) - 1
 _KEY = re.compile(r"[!-~]{1,128}")
 _CURRENCY = re.compile(r"[A-Z]{3}")
+Operation = Literal["replay", "evaluation"]
 
 
 class IdempotencyConflict(Exception):
@@ -34,7 +35,7 @@ class JobForbidden(Exception):
 class JobIntent:
     project_id: UUID
     actor_id: UUID
-    operation: Literal["replay", "evaluation"]
+    operation: Operation
     source_id: UUID
     grant_id: UUID
     request_digest: bytes
@@ -57,6 +58,13 @@ class Lease:
     job_id: UUID
     version: int
     expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimCancelled:
+    """The claim consumed a revoked job, so more work may still be runnable."""
+
+    grant_id: UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,32 +269,48 @@ class JobService:
             )
 
     async def _expired(
-        self, db: AsyncSession, project_id: UUID, state: str, now: datetime
+        self,
+        db: AsyncSession,
+        project_id: UUID,
+        operation: Operation,
+        state: str,
+        now: datetime,
     ) -> Job | None:
         return await db.scalar(
             sa.select(Job)
             .where(
-                Job.project_id == project_id, Job.state == state, Job.lease_until <= now
+                Job.project_id == project_id,
+                Job.operation == operation,
+                Job.state == state,
+                Job.lease_until <= now,
             )
             .order_by(Job.lease_until, Job.id)
             .limit(1)
             .with_for_update(skip_locked=True)
         )
 
-    async def claim(self, project_id: UUID) -> tuple[Lease, JobIntent] | None:
+    async def claim(
+        self, project_id: UUID, *, operation: Operation
+    ) -> tuple[Lease, JobIntent] | ClaimCancelled | None:
         """Make one bounded recovery pass and claim at most one runnable job."""
         async with self._sessions.begin() as db:
             now = await self._now(db)
-            abandoned = await self._expired(db, project_id, "dispatching", now)
+            abandoned = await self._expired(
+                db, project_id, operation, "dispatching", now
+            )
             if abandoned is not None:
                 abandoned.state = "uncertain"
                 abandoned.lease_until = None
 
-            job = await self._expired(db, project_id, "leased", now)
+            job = await self._expired(db, project_id, operation, "leased", now)
             if job is None:
                 job = await db.scalar(
                     sa.select(Job)
-                    .where(Job.project_id == project_id, Job.state == "queued")
+                    .where(
+                        Job.project_id == project_id,
+                        Job.operation == operation,
+                        Job.state == "queued",
+                    )
                     .order_by(Job.created_at, Job.id)
                     .limit(1)
                     .with_for_update(skip_locked=True)
@@ -298,10 +322,13 @@ class JobService:
             if not await self._authorized(db, intent):
                 budget = await self._lock_budget(db, project_id)
                 self._settle(job, budget, "cancelled", 0, None)
-                return None
+                return ClaimCancelled(intent.grant_id)
+            # Read the clock first: a query between these assignments would flush
+            # a leased job without a lease expiry.
+            lease_until = await self._now(db) + self._lease_duration
             job.state = "leased"
             job.lease_version += 1
-            job.lease_until = await self._now(db) + self._lease_duration
+            job.lease_until = lease_until
             return Lease(project_id, job.id, job.lease_version, job.lease_until), intent
 
     @staticmethod
@@ -372,6 +399,43 @@ class JobService:
                 budget = await self._lock_budget(db, job.project_id)
                 self._settle(job, budget, "cancelled", 0, None)
             return False
+
+    async def cancel_queued(
+        self, project_id: UUID, job_id: UUID, *, operation: Operation
+    ) -> bool:
+        """Settle a job that no worker has claimed. The caller authorizes it."""
+        async with self._sessions.begin() as db:
+            job = await db.scalar(
+                sa.select(Job)
+                .where(
+                    Job.project_id == project_id,
+                    Job.id == job_id,
+                    Job.operation == operation,
+                )
+                .with_for_update()
+            )
+            if job is None or job.state != "queued":
+                return False
+            budget = await self._lock_budget(db, project_id)
+            self._settle(job, budget, "cancelled", 0, None)
+            return True
+
+    async def cancel_unauthorized(self, lease: Lease) -> bool:
+        """Settle a live lease whose actor or feature authorization has ended."""
+        async with self._sessions.begin() as db:
+            job = await self._lock_job(
+                db, lease.project_id, lease.job_id, lease.version
+            )
+            if (
+                job is None
+                or job.state != "leased"
+                or not await self._lease_live(db, job)
+                or await self._authorized(db, self._intent(job))
+            ):
+                return False
+            budget = await self._lock_budget(db, job.project_id)
+            self._settle(job, budget, "cancelled", 0, None)
+            return True
 
     async def mark_uncertain(self, lease: Lease) -> bool:
         async with self._sessions.begin() as db:

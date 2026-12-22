@@ -109,6 +109,14 @@ capture deletion behavior.
 NT-25 provides [offline deterministic evaluators](app/evaluators/README.md)
 as a Python library for authorized case values.
 
+### Regression runs
+
+The [evaluation run API and offline command](app/evaluation/README.md) require
+schema revision `0010_eval_runs`, the evaluation [runtime grants](app/db/README.md#regression-runs)
+and a `project_job_budgets` row for each project (a zero limit is enough, because runs
+never call a provider or spend). Run one queued run offline with
+`python -m app.cli regress --project-id <uuid> --run-id <uuid>`.
+
 ### Model replay configuration
 
 The [replay API](app/api/v1/README.md#model-replay) requires schema revision

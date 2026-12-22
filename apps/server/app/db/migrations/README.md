@@ -7,6 +7,7 @@ Revision `0002_ingest_keys` adds project-scoped ingest key digests.
 Revision `0003_sessions` adds principals, memberships, browser sessions and login throttles.
 Revision `0008_datasets` adds project dataset revisions, ordered cases and capture snapshots.
 Revision `0009_replay` adds project replay opt-in and immutable replay results.
+Revision `0010_eval_runs` adds immutable regression runs, candidate outputs, per-case results and verdicts.
 Run migrations with the designated schema owner. Supply its
 `postgresql+asyncpg` URL through `NOINXTRACE_DATABASE_URL`.
 
@@ -41,6 +42,13 @@ for uncertain attempts first. A subsequent upgrade does not recreate removed
 results. Revoke the replay job and budget grants documented in
 [Runtime grants](../README.md#runtime-grants) if the rolled-back runtime no
 longer runs jobs. Prefer a forward fix once replay results exist.
+
+Downgrading to `0009_replay` drops every regression run, its candidate outputs,
+results and verdicts, and the `ix_jobs_evaluation_run` index. Job rows with
+operation `evaluation` remain as history and then have no run to read. Export
+results first, stop the evaluation workers and revoke the eval grants listed in
+[Runtime grants](../README.md#runtime-grants). A later upgrade does not restore
+removed runs.
 
 The baseline uses transactional PostgreSQL DDL. If an upgrade fails, keep writers
 stopped, check the current revision, and confirm that the failed revision left
