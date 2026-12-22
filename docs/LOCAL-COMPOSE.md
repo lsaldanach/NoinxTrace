@@ -19,8 +19,8 @@ marked in the Dockerfiles pending digest verification. The server image installs
 separately from the server project and its lockfile.
 
 Open the [dashboard](http://127.0.0.1:3000/traces). The dashboard forwards the
-session and trace routes to the API on the internal service name. SDKs on the
-host can use `http://127.0.0.1:8000`. PostgreSQL has no published port and is on
+session, trace, replay and evaluation read routes to the API on the internal
+service name. SDKs on the host can use `http://127.0.0.1:8000`. PostgreSQL has no published port and is on
 an internal network shared with the migration and API containers. These HTTP
 ports and the dashboard's non-Secure session cookie are for local loopback use.
 

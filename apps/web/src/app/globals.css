@@ -313,6 +313,23 @@
 .replay-output, .prompt-diff pre { max-height: 320px; overflow: auto; padding: 8px; border-radius: 6px; background: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
 .replay-link { margin-top: 10px; }
 .replay-link button, .replay-back { display: inline-flex; align-items: center; min-height: 40px; color: var(--primary); text-decoration: underline; font-weight: 650; }
+
+.review-layout { display: grid; gap: 16px; max-width: 1050px; }
+.review-layout .replay-card { min-width: 0; }
+.review-ids { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; }
+.review-layout .project-field { max-width: 360px; }
+.review-baseline, .review-totals, .review-values { display: grid; gap: 6px; }
+.review-baseline { border-block: 1px solid var(--border); padding-block: 12px; }
+.review-counts { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; }
+.review-counts li { background: var(--muted); border-radius: 6px; padding: 5px 8px; }
+.review-cases { display: grid; gap: 6px; min-width: 0; }
+.review-case { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; min-width: 0; }
+.review-case summary { cursor: pointer; min-height: 36px; align-content: center; }
+.review-case-status { margin-inline-start: 10px; }
+.review-case-status strong { color: #a42940; }
+.review-evaluators { list-style: decimal inside; margin-top: 6px; }
+.review-values { padding-block: 12px; }
+.review-values .replay-columns { margin-top: 0; }
 .prompt-diff { display: grid; gap: 8px; margin: 0; }
 .prompt-diff figcaption { font-weight: 650; }
 .prompt-diff ins { background: #dff4eb; color: #16694f; text-decoration: underline; }
