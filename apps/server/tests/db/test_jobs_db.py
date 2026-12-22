@@ -175,7 +175,7 @@ def test_workers_skip_locked_claim_and_fence_expired_lease(migrated_database):
             service, sessions, clock, intent, other_project, *_ = store
             project = intent.project_id
             job_id = await service.enqueue(intent, "claim")
-            assert await service.claim(other_project) is None
+            assert await service.claim(other_project, operation="replay") is None
             acquired, release = asyncio.Event(), asyncio.Event()
 
             async def pause_under_lock(db, request):
@@ -189,19 +189,26 @@ def test_workers_skip_locked_claim_and_fence_expired_lease(migrated_database):
                 clock=clock,
                 lease_duration=LEASE_DURATION,
             )
-            first_claim = asyncio.create_task(paused_worker.claim(project))
+            first_claim = asyncio.create_task(
+                paused_worker.claim(project, operation="replay")
+            )
             try:
                 await asyncio.wait_for(acquired.wait(), 10)
-                assert await asyncio.wait_for(service.claim(project), 5) is None
+                assert (
+                    await asyncio.wait_for(
+                        service.claim(project, operation="replay"), 5
+                    )
+                    is None
+                )
             finally:
                 release.set()
                 first, claimed_intent = await asyncio.wait_for(first_claim, 10)
             assert first.job_id == job_id and claimed_intent == intent
-            assert await service.claim(project) is None
+            assert await service.claim(project, operation="replay") is None
 
             clock.expire_lease()
             assert not await service.complete(first, actual_units=0, succeeded=False)
-            second, _ = await service.claim(project)
+            second, _ = await service.claim(project, operation="replay")
             assert second.job_id == first.job_id and second.version == first.version + 1
             assert not await service.begin_dispatch(first)
             assert not await service.complete(first, actual_units=0, succeeded=False)
@@ -229,7 +236,7 @@ def test_worker_lost_after_dispatch_holds_reservation_until_reconciled(
             service, sessions, clock, intent, other_project, *_ = store
             project = intent.project_id
             job_id = await service.enqueue(intent, "charge")
-            lease, _ = await service.claim(project)
+            lease, _ = await service.claim(project, operation="replay")
             sent = asyncio.Event()
             billed = []
 
@@ -251,11 +258,11 @@ def test_worker_lost_after_dispatch_holds_reservation_until_reconciled(
 
             clock.expire_lease()
             assert not await service.complete(lease, actual_units=25)
-            assert await service.claim(project) is None
+            assert await service.claim(project, operation="replay") is None
             snapshot = await service.get(project, intent.actor_id, job_id)
             assert snapshot.state == "uncertain" and snapshot.actual_units is None
             assert await service.enqueue(intent, "charge") == job_id
-            assert await service.claim(project) is None
+            assert await service.claim(project, operation="replay") is None
             assert not await service.begin_dispatch(lease)
             with pytest.raises(BudgetExceeded):
                 await service.enqueue(intent, "attempt-over-held-budget")
@@ -276,7 +283,7 @@ def test_worker_lost_after_dispatch_holds_reservation_until_reconciled(
             )
             assert await accounting(sessions, project) == (0, 25, 1)
             assert await service.enqueue(intent, "charge") == job_id
-            assert await service.claim(project) is None
+            assert await service.claim(project, operation="replay") is None
             assert billed == [job_id]
 
     asyncio.run(exercise())
@@ -288,7 +295,7 @@ def test_revocation_before_dispatch_releases_budget(migrated_database, revocatio
         async with job_store(migrated_database) as store:
             service, sessions, _, intent, _, _, granted = store
             job_id = await service.enqueue(intent, "revoked")
-            lease, _ = await service.claim(intent.project_id)
+            lease, _ = await service.claim(intent.project_id, operation="replay")
             if revocation == "grant":
                 granted.clear()
             else:
@@ -313,7 +320,7 @@ def test_membership_revoked_during_grant_lookup_blocks_dispatch(migrated_databas
         async with job_store(migrated_database) as store:
             service, sessions, clock, intent, *_ = store
             job_id = await service.enqueue(intent, "concurrent-revocation")
-            lease, _ = await service.claim(intent.project_id)
+            lease, _ = await service.claim(intent.project_id, operation="replay")
             lookup, release = asyncio.Event(), asyncio.Event()
 
             async def lookup_grant(db, request):
@@ -349,13 +356,13 @@ def test_ambiguous_failure_can_be_marked_before_expiry(migrated_database):
             service, sessions, _, intent, *_ = store
             project = intent.project_id
             job_id = await service.enqueue(intent, "ambiguous")
-            lease, _ = await service.claim(project)
+            lease, _ = await service.claim(project, operation="replay")
             assert await service.begin_dispatch(lease)
             with pytest.raises(BudgetExceeded):
                 await service.complete(lease, actual_units=71)
             assert await service.mark_uncertain(lease)
             assert not await service.complete(lease, actual_units=25)
-            assert await service.claim(project) is None
+            assert await service.claim(project, operation="replay") is None
             assert await accounting(sessions, project) == (70, 0, 1)
             assert await service.reconcile(
                 project, job_id, lease.version, actual_units=0, succeeded=False

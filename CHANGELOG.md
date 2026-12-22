@@ -12,6 +12,7 @@ There are no releases yet. Everything below is unreleased.
 - Independent Python workspaces for the SDK (`packages/sdk`) and the server (`apps/server`), each with its own `pyproject.toml`, lockfile and tests (NT-02).
 - Dashboard shell in `apps/web` using Next.js, React and Tailwind CSS, bound to loopback in development (NT-03).
 - Planning documents: roadmap, architecture decisions, repository map, proposed contracts, threat model and operations plan in `docs/`.
+- Regression runs: immutable runs against dataset revisions with frozen evaluator settings, explicit baselines, per-case results, a verdict and an offline `regress` command with distinct exit statuses (NT-26).
 - Contributor guides: `README.md`, `CONTRIBUTING.md`, `AGENTS.md` and `SECURITY.md`.
 - Issue templates for bugs and feature proposals, and a pull request template.
 - Apache 2.0 license.

@@ -1,4 +1,4 @@
-"""Host-side commands: ``bootstrap``, ``set-password`` and ``set-search``.
+"""Host-side commands: ``bootstrap``, ``set-password``, ``set-search`` and ``regress``.
 
 Run them as ``py -m app.cli <command>``.
 
@@ -6,6 +6,9 @@ Run them with ``NOINXTRACE_DATABASE_URL`` set to the schema owner, on the host.
 The password is typed at a hidden prompt or generated and printed once to the
 terminal. It never appears in arguments, the environment, files or logs.
 ``set-search`` switches the opt-in text projection of one project.
+``regress`` runs one queued regression run offline and reports it by exit status:
+0 passed, 10 regressed, 20 infrastructure error, 30 cancelled, 40 still pending.
+Usage errors exit 2 and any other failure exits 1. It never calls a provider.
 """
 
 import argparse
@@ -26,6 +29,7 @@ from app.core.bootstrap import (
 from app.core.passwords import PasswordPolicyError, PasswordService
 from app.core.settings import SettingsError, load_password_settings
 from app.db.session import create_database_engine, create_session_factory
+from app.evaluation.cli import add_regress_command, run_regress
 from app.ingest.search_text import set_search_enabled
 
 
@@ -47,6 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     switch = search.add_mutually_exclusive_group(required=True)
     switch.add_argument("--enable", dest="enabled", action="store_const", const=True)
     switch.add_argument("--disable", dest="enabled", action="store_const", const=False)
+    add_regress_command(commands)
     return parser
 
 
@@ -113,7 +118,7 @@ async def _run_search(args: argparse.Namespace) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.generate_password and not _stdout_is_interactive():
+    if getattr(args, "generate_password", False) and not _stdout_is_interactive():
         print(
             "error: --generate-password requires an interactive terminal on stdout. "
             "Rerun in an interactive terminal or omit --generate-password to type a password.",
@@ -123,6 +128,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     password = None
     try:
+        if args.command == "regress":
+            return run_regress(args)
         if args.command == "set-search":
             asyncio.run(_run_search(args))
         else:

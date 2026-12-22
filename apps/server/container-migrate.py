@@ -54,6 +54,26 @@ GRANTS = (
     END;
     $replay_grants$;
     """,
+    # Regression runs are append-only. The publication transaction ID stays
+    # server-assigned, and no runtime privilege updates or deletes a run.
+    """
+    DO $eval_grants$
+    BEGIN
+        IF to_regclass('public.eval_summaries') IS NOT NULL THEN
+            GRANT SELECT, INSERT ON public.eval_results,
+                public.eval_summaries TO noinxtrace_runtime;
+            GRANT SELECT ON public.eval_run_outputs TO noinxtrace_runtime;
+            GRANT INSERT (project_id, run_id, position, output)
+                ON public.eval_run_outputs TO noinxtrace_runtime;
+            GRANT SELECT ON public.eval_runs TO noinxtrace_runtime;
+            GRANT INSERT (project_id, id, revision_id, case_count, actor_id, label,
+                engine_version, evaluators, evaluator_digest, candidate_digest,
+                min_pass_bp, max_regressions, baseline_run_id)
+                ON public.eval_runs TO noinxtrace_runtime;
+        END IF;
+    END;
+    $eval_grants$;
+    """,
     "GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime",
     "GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime",
     "GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime",

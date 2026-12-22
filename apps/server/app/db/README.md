@@ -83,6 +83,48 @@ the job history. The runtime role cannot update, delete or truncate results.
 Keep uncertain reservations held until reconciliation establishes the outcome
 and the old sender can no longer dispatch. See [Durable jobs](../jobs/README.md).
 
+## Regression runs
+
+Apply `0010_eval_runs` before enabling `/v1/eval-runs`. The tables are
+append-only for the runtime role:
+
+- `eval_runs` freezes one run: the dataset revision and its case count (the
+  denominator), the actor, a label, the evaluator engine version, the
+  evaluator settings and their digest, the candidate digest, the thresholds and
+  an optional baseline. A foreign key on the baseline row also requires the
+  same revision and evaluator digest, so a baseline can never be measured
+  differently. No column changes after insert.
+- `eval_run_outputs` holds candidate outputs while the job is queued or leased.
+  Only the run publishing transaction can insert them. The job settlement
+  trigger deletes them on success, failure or cancellation. Outputs for captured
+  cases are tied to live snapshots by a foreign key with `ON DELETE CASCADE`.
+  Search opt-out purges the snapshots and their candidate copies in the same
+  transaction. Unavailable snapshots receive no output row.
+- `eval_results` holds one row per case and evaluator: kind, version, status
+  (`pass`, `fail`, `error` or `skipped`) and a content-free code. Skipped
+  rows keep tombstoned and missing cases in the denominator.
+- `eval_summaries` holds the verdict, counts and reasons. A deferred trigger
+  commits it only with exactly one result per case and evaluator. Inserts into
+  results and summaries lock the same run row. Result inserts enforce the run's
+  case and evaluator bounds and reject additions after the verdict.
+
+A run's job uses operation `evaluation`, the run ID as `grant_id`, the revision
+as `source_id` and a zero ceiling. Provision a `project_job_budgets` row for
+the project (a zero limit is enough) before submitting runs; without it the
+API answers 409. Runs make no provider call and spend nothing.
+
+The runtime role needs `SELECT, INSERT` on `eval_results` and `eval_summaries`,
+and `SELECT` plus column-level `INSERT` on `eval_runs` and `eval_run_outputs`.
+PostgreSQL assigns the publication fields and capture link. Owner-run triggers
+handle row locks and output cleanup. See the grants below.
+Downgrading to `0009_replay` drops all runs, candidate outputs and results.
+Their jobs remain, and the downgrade removes the `ix_jobs_evaluation_run`
+index. Export results first.
+For a local database already stamped with a development version of
+`0010_eval_runs`, rebuild the database or run the downgrade and upgrade after
+exporting results. Alembic applies the updated revision when upgrading from
+`0009_replay`.
+
 ## Ingest keys
 
 `ingest_keys` holds one row per key: the public ID, the project, a 32-byte
@@ -124,6 +166,16 @@ GRANT UPDATE (state, lease_version, lease_until, dispatched_at, actual_units, re
     ON public.jobs TO noinxtrace_runtime;
 GRANT SELECT, UPDATE (held_units, spent_units)
     ON public.project_job_budgets TO noinxtrace_runtime;
+GRANT SELECT, INSERT ON public.eval_results,
+    public.eval_summaries TO noinxtrace_runtime;
+GRANT SELECT ON public.eval_run_outputs TO noinxtrace_runtime;
+GRANT INSERT (project_id, run_id, position, output)
+    ON public.eval_run_outputs TO noinxtrace_runtime;
+GRANT SELECT ON public.eval_runs TO noinxtrace_runtime;
+GRANT INSERT (project_id, id, revision_id, case_count, actor_id, label,
+    engine_version, evaluators, evaluator_digest, candidate_digest,
+    min_pass_bp, max_regressions, baseline_run_id)
+    ON public.eval_runs TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime;
 GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime;
 GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime;

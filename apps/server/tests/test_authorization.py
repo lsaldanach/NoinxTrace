@@ -15,6 +15,7 @@ EXPECTED = {
     Action.READ_SUMMARIES: (False, True, True, True),
     Action.READ_CONTENT: (False, False, "cond", "cond"),
     Action.CREATE_DATASET: (False, False, True, True),
+    Action.RUN_EVALUATION: (False, False, True, True),
     Action.REQUEST_REPLAY: (False, False, "cond", "cond"),
     Action.MANAGE_KEYS: (False, False, False, True),
     Action.MANAGE_MEMBERS: (False, False, False, True),
@@ -84,6 +85,7 @@ def test_matrix_matches_the_published_table():
         Action.READ_SUMMARIES: rows["Read authorized trace and run summaries"],
         Action.READ_CONTENT: rows["Read approved message content"],
         Action.CREATE_DATASET: rows["Create datasets and run local checks"],
+        Action.RUN_EVALUATION: rows["Create datasets and run local checks"],
         Action.REQUEST_REPLAY: rows["Request replay or paid judge"],
         Action.MANAGE_KEYS: rows["Revoke keys, manage members, purge data"],
     }

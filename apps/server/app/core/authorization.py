@@ -26,6 +26,7 @@ class Action(StrEnum):
     READ_CONTENT = "read_content"
     CREATE_DATASET = "create_dataset"
     REQUEST_REPLAY = "request_replay"
+    RUN_EVALUATION = "run_evaluation"
     MANAGE_KEYS = "manage_keys"
     MANAGE_MEMBERS = "manage_members"
     PURGE_DATA = "purge_data"
@@ -50,6 +51,7 @@ RULES: dict[Action, Rule] = {
     Action.READ_CONTENT: Rule(Credential.SESSION, _OPERATORS, needs_condition=True),
     Action.CREATE_DATASET: Rule(Credential.SESSION, _OPERATORS),
     Action.REQUEST_REPLAY: Rule(Credential.SESSION, _OPERATORS, needs_condition=True),
+    Action.RUN_EVALUATION: Rule(Credential.SESSION, _OPERATORS),
     Action.MANAGE_KEYS: Rule(Credential.SESSION, _ADMINS),
     Action.MANAGE_MEMBERS: Rule(Credential.SESSION, _ADMINS),
     Action.PURGE_DATA: Rule(Credential.SESSION, _ADMINS),

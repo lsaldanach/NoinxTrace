@@ -53,6 +53,10 @@ with patch(
         "dataset_cases",
         "dataset_capture_content",
         "replay_results",
+        "eval_runs",
+        "eval_run_outputs",
+        "eval_results",
+        "eval_summaries",
     }
 """,
         ],

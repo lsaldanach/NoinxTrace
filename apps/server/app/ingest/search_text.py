@@ -119,6 +119,11 @@ def extract_text(capture: object) -> str | None:
     return body or None
 
 
+def has_credential_shape(text: str) -> bool:
+    """Report whether the text contains an obvious credential shape."""
+    return _CREDENTIAL.search(text) is not None
+
+
 def redact_projected_text(body: str) -> str | None:
     """Drop SDK masked placeholders and recheck the complete, flattened field."""
     body = _MASK_PLACEHOLDER.sub(" ", body)

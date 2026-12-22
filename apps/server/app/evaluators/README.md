@@ -99,5 +99,6 @@ the compiled program. The budget is independent of wall-clock time.
 
 The library reports only these status and code values. The caller owns the
 authorized dataset read and must retain tombstoned cases as unavailable in
-the denominator. A future runner owns off-event-loop scheduling, aggregate
-work limits, version provenance and persistence.
+the denominator. The [regression runner](../evaluation/README.md) owns
+off-event-loop scheduling, aggregate work limits, version provenance and
+persistence.
