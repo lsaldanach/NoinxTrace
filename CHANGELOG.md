@@ -16,6 +16,7 @@ There are no releases yet. Everything below is unreleased.
 - Opt-in model judge for one case of a regression run, with a versioned rubric, per-project model approval, project budget, strict verdict schema and advisory results only (NT-27). Adds schema revision `0013_judge`.
 - API replicas: ingest quotas and concurrency limits shared through PostgreSQL, one project limited to a quarter of the ingest in-flight limit, a separate evaluation runner process, an optional replica Compose file and replica tests (NT-40). Adds schema revision `0011_ingest_quota`.
 - Retention and deletion: per-project expiry run by an operator command, trace deletion for project admins, markers that stop late or restored data from returning, and a restore procedure that reapplies deletions (NT-29). Upgrading deletes nothing. Adds schema revision `0012_retention`.
+- Recovery rehearsal: a tested backup, isolated restore and failed-upgrade path, the owner commands `quarantine-outbound` and `revoke-key` for a restored copy, and candidate backup rotation and recovery objectives (NT-30). Quarantine holds replay and judge work and turns both off. Also keeps the function revocations of the migrations in place after a restore.
 - Contributor guides: `README.md`, `CONTRIBUTING.md`, `AGENTS.md` and `SECURITY.md`.
 - Issue templates for bugs and feature proposals, and a pull request template.
 - Apache 2.0 license.

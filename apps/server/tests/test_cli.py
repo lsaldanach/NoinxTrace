@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
@@ -115,3 +116,24 @@ def test_set_search_does_not_need_password_options(monkeypatch):
     project = "00000000-0000-4000-8000-000000000001"
     assert cli.main(["set-search", "--project-id", project, "--enable"]) == 0
     operation.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "public_id",
+    [
+        "0" * 32 + "\r",
+        "0" * 32 + "\r\n",
+        "0" * 31,
+        "A" * 32,
+        "0" * 32 + "|extra",
+    ],
+    ids=["cr", "crlf", "truncated", "uppercase", "extra column"],
+)
+def test_revoke_key_refuses_a_damaged_public_id(public_id, capsys):
+    arguments = ["revoke-key", "--project-id", str(uuid4()), "--apply"]
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([*arguments, "--public-id", public_id])
+    assert stopped.value.code == 2
+    error = capsys.readouterr().err
+    assert "32 lowercase hexadecimal digits" in error
+    assert public_id.strip() not in error

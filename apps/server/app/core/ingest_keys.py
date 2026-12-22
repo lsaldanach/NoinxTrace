@@ -317,6 +317,16 @@ def key_prefix(public_id: str) -> str:
     return public_id[:_LOG_PREFIX_LENGTH]
 
 
+def is_public_id(value: str) -> bool:
+    """Whether ``value`` has exactly the form of an issued public id."""
+    return _PUBLIC_ID_PATTERN.fullmatch(value) is not None
+
+
+def log_event(action: str, public_id: str) -> None:
+    """Log a lifecycle intent before the caller commits it."""
+    logger.info("ingest key %s phase=pre_commit key=%s", action, key_prefix(public_id))
+
+
 def _info(row: IngestKey) -> IngestKeyInfo:
     return IngestKeyInfo(
         public_id=row.public_id,
@@ -621,7 +631,7 @@ class IngestKeyService:
         successor: str | None = None,
     ) -> None:
         prefix = key_prefix(public_id)
-        logger.info("ingest key %s phase=pre_commit key=%s", action, prefix)
+        log_event(action, public_id)
         if self._audit is not None:
             self._audit(
                 IngestKeyEvent(

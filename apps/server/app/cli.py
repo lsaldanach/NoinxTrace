@@ -1,4 +1,4 @@
-"""Host-side commands: ``bootstrap``, ``set-password``, ``set-search`` and ``regress``.
+"""Host-side commands, including ``bootstrap``, ``set-password`` and ``regress``.
 
 Run them as ``py -m app.cli <command>``.
 
@@ -9,17 +9,21 @@ terminal. It never appears in arguments, the environment, files or logs.
 ``regress`` runs one queued regression run offline and reports it by exit status:
 0 passed, 10 regressed, 20 infrastructure error, 30 cancelled, 40 still pending.
 Usage errors exit 2 and any other failure exits 1. It never calls a provider.
+``quarantine-outbound``, ``revoke-key`` and ``reconcile-deletion`` are for a
+restored copy, before the runtime role may connect to it.
 """
 
 import argparse
 import asyncio
 import getpass
+import logging
 import sys
 from collections.abc import Sequence
 from uuid import UUID
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core import ingest_keys
 from app.core.bootstrap import (
     BootstrapError,
     create_first_administrator,
@@ -31,7 +35,16 @@ from app.core.settings import SettingsError, load_password_settings
 from app.db.session import create_database_engine, create_session_factory
 from app.evaluation.cli import add_regress_command, run_regress
 from app.ingest.search_text import set_search_enabled
+from app.recovery import quarantine_outbound, revoke_restored_key
 from app.retention import DATA_CLASSES, MAX_BATCH_SIZE, reconcile_trace, sweep
+
+
+def _public_id(value: str) -> str:
+    # A damaged record line must stop the restore, not pass as an unknown key.
+    # The message never repeats the value: it could be a whole key.
+    if not ingest_keys.is_public_id(value):
+        raise argparse.ArgumentTypeError("expected 32 lowercase hexadecimal digits")
+    return value
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -83,6 +96,15 @@ def _parser() -> argparse.ArgumentParser:
     restore.add_argument("--project-id", required=True, type=UUID)
     restore.add_argument("--trace-id", required=True, type=UUID)
     restore.add_argument("--apply", action="store_true", required=True)
+    quarantine = commands.add_parser(
+        "quarantine-outbound",
+        help="on a restored copy, hold provider work and turn replay and judge off",
+    )
+    quarantine.add_argument("--apply", action="store_true", required=True)
+    revoke = commands.add_parser("revoke-key", help="reapply one key revocation")
+    revoke.add_argument("--project-id", required=True, type=UUID)
+    revoke.add_argument("--public-id", required=True, type=_public_id)
+    revoke.add_argument("--apply", action="store_true", required=True)
     return parser
 
 
@@ -181,6 +203,36 @@ async def _run_retention(args: argparse.Namespace) -> None:
         await engine.dispose()
 
 
+async def _run_recovery(args: argparse.Namespace) -> None:
+    engine = create_database_engine()
+    # Show the key lifecycle event, which no handler would print otherwise.
+    handler = logging.StreamHandler(sys.stderr)
+    level = ingest_keys.logger.level
+    ingest_keys.logger.addHandler(handler)
+    ingest_keys.logger.setLevel(logging.INFO)
+    try:
+        async with create_session_factory(engine).begin() as db:
+            if args.command == "revoke-key":
+                found = await revoke_restored_key(db, args.project_id, args.public_id)
+            else:
+                held, replay_off, judge_off = await quarantine_outbound(db)
+    finally:
+        ingest_keys.logger.removeHandler(handler)
+        ingest_keys.logger.setLevel(level)
+        await engine.dispose()
+    # Printed after the commit.
+    if args.command == "quarantine-outbound":
+        print(
+            f"Held {held} unfinished jobs as uncertain. "
+            f"Turned replay off for {replay_off} projects "
+            f"and judging off for {judge_off} projects."
+        )
+    elif found:
+        print("Key revoked.")
+    else:
+        print("This copy has no such key in that project. Nothing changed.")
+
+
 def _timed_out(error: Exception) -> bool:
     # PostgreSQL query_canceled (statement_timeout) and lock_not_available.
     state = getattr(getattr(error, "orig", None), "sqlstate", None)
@@ -210,6 +262,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             asyncio.run(_run_search(args))
         elif args.command in ("retention", "reconcile-deletion"):
             asyncio.run(_run_retention(args))
+        elif args.command in ("quarantine-outbound", "revoke-key"):
+            asyncio.run(_run_recovery(args))
         else:
             password, generated = _read_password(args.generate_password)
             asyncio.run(_run(args, password, generated))
