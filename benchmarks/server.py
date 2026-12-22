@@ -462,12 +462,13 @@ def recovery_report(events, outage: dict, warmup: float) -> dict:
         for e in events
         if e[0] == "ingest" and e[3] == "200" and e[1] >= warmup and e[1] + e[2] < down
     ]
-    limit = 2 * stats.percentile(before, 95)
+    # Without a success before the outage there is no normal to return to.
+    limit = 2 * stats.percentile(before, 95) if before else 0.0
     ingest = sorted((e for e in events if e[0] == "ingest"), key=lambda e: e[1])
     completions = [e[1] + e[2] for e in ingest if e[3] == "200" and e[1] + e[2] >= up]
     ordered = [e for e in ingest if e[1] >= up]
     normal = None
-    for index, event in enumerate(ordered):
+    for index, event in enumerate(ordered if before else []):
         if event[1] + 5 > ingest[-1][1]:
             break
         window = [e for e in ordered[index:] if e[1] < event[1] + 5]

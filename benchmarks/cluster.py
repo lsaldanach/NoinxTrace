@@ -48,24 +48,37 @@ class Cluster:
             raise SystemExit("PostgreSQL 16 is required")
         self.directory = Path(tempfile.mkdtemp(prefix="noinxtrace-bench-pg-"))
         try:
-            password_file = self.directory / "password"
-            password_file.write_text(self.password, encoding="ascii")
             self.data = self.directory / "data"
             self._run(
                 self._tool("initdb"),
                 f"--pgdata={self.data}",
                 "--username=postgres",
-                f"--pwfile={password_file}",
-                "--auth=scram-sha-256",
+                "--auth=trust",
                 "--encoding=UTF8",
                 "--no-locale",
             )
-            password_file.unlink()
+            self._require_password()
             self.start()
         except BaseException:
             self.__exit__(None, None, None)
             raise
         return self
+
+    def _require_password(self) -> None:
+        """Before the first start, allow only password logins over loopback."""
+        (self.data / "pg_hba.conf").write_text(
+            "host all all 127.0.0.1/32 scram-sha-256\n", encoding="ascii"
+        )
+        # Single-user mode reads the statement from stdin, so no file holds it.
+        subprocess.run(
+            [self._tool("postgres"), "--single", "-D", str(self.data), "postgres"],
+            input=f"ALTER ROLE postgres PASSWORD '{self.password}'\n",
+            text=True,
+            check=True,
+            timeout=120,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
     def start(self) -> None:
         options = f"-p {self.port} -c listen_addresses=127.0.0.1"
