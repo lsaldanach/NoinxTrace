@@ -242,7 +242,7 @@ def test_scrape_contains_only_fixed_series_even_during_outage(probe_app, monkeyp
             project_id=UUID(int=1), public_id="synthetic-public-key-id", name=PROJECT
         )
 
-    async def commit(sessions, project_id, batch, metrics=None):
+    async def commit(sessions, project_id, batch, metrics=None, keyring=None):
         assert project_id == UUID(int=1)
         assert batch.spans[0]["name"] == PROMPT
         if db.down:
