@@ -60,6 +60,8 @@ For settings see
 
 ## Behind a reverse proxy
 
+For the single-host Compose setup, see the [operator hardening guide](../../docs/HARDENING.md#1-expose-the-stack-through-a-tls-reverse-proxy).
+
 The app trusts no forwarded header. It takes the client address from the ASGI
 connection and checks `Host` against `NOINXTRACE_ALLOWED_HOSTS` (default: the
 hosts of `NOINXTRACE_ALLOWED_ORIGINS`; set it when the API is served on another

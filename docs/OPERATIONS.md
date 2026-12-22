@@ -48,7 +48,7 @@ reset when that process restarts.
 Watch ingest rejection rates by contract code, accepted and duplicate span
 rates, request duration, pool checkout time and the in-use connection gauge.
 Request duration and pool checkout time export counts and cumulative seconds.
-Oldest queued job age awaits the persisted job service (NT-21).
+The persisted job service (NT-21) is available. The operator listener does not export oldest queued job age yet. For a manual check, measure the time since the earliest `created_at` in `public.jobs` with `state = 'queued'`.
 
 ## Capacity experiment
 
@@ -77,6 +77,8 @@ The operator sets finite retention before accepting traffic. Document separate w
 | Restore required | Restore encrypted backup to isolation, keep egress off, reconcile external effects and reapply deletions and revocations from an independent record | Verify counts, scoped reads, permissions, job state and an offline smoke test |
 
 The operator owns backup frequency, protected off-host storage, separate key custody and restore drills. Measure actual recovery time and data loss against agreed objectives. If deletion or revocation history is missing, quarantine restored data and invalidate credentials before access. Expire backup copies on their own schedule. Application rollback alone cannot undo schema changes or external calls.
+
+The [hardening guide](HARDENING.md) has the proxy, rotation, backup, restore, upgrade and rollback procedures and a verification checklist, each marked as verified against the shipped stack or proposed.
 
 ## Maintaining the project
 

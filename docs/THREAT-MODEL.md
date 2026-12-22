@@ -57,7 +57,7 @@ Verify package control before advertising installation, as required by [Operatio
 ## Data path
 
 - Generate one-time bootstrap access through a local operator channel. No shared default password. Use maintained password hashing and session libraries. Keep provider secrets in server-side secret storage. Scope and rotate ingest keys independently.
-- Bind local services to loopback. For remote use require TLS, trusted proxy configuration, host validation and strict same-origin defaults. Use private no-store responses for protected views. Exclude payloads from reverse proxy logs, analytics, browser persistence and shared caches.
+- Bind local services to loopback. For remote use require TLS, trusted proxy configuration, host validation and strict same-origin defaults. Use private no-store responses for protected views. Exclude payloads from proxy access logs, analytics, browser persistence and shared caches. Restrict access to diagnostic logs and limit retention ([operator hardening guide](HARDENING.md)).
 - Enforce a second server-side filter. Free text can still contain secrets after masking. Make captured fields, storage duration and external destination visible before consent. Disable replay of missing or non-approved content.
 - Audit key changes, access changes, deletion, confirmations, dispatch and budget decisions using opaque IDs, times, actor, result and policy version. Exclude bodies, provider credentials, session IDs and raw exception strings.
 - A search index, case, job result or backup can retain the same sensitive information as a trace. Apply the [lifecycle plan](OPERATIONS.md) to every copy.
