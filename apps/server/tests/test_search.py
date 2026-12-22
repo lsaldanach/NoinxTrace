@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from datetime import datetime, timedelta
 from io import StringIO
 from pathlib import Path
+from time import process_time
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -357,6 +358,68 @@ def test_projection_drops_provider_shaped_values(text):
 )
 def test_projection_keeps_ordinary_prose_near_credential_words(text):
     assert extract_text({"state": "captured", "value": text}) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "detected"),
+    [
+        ("x://user:pass@example.test", True),
+        ("a0.+-" * 4096 + "://user:pass@example.test", True),
+        ("1-a://user:pass@example.test", True),
+        ("\u00e9-a://user:pass@example.test", True),
+        ("1a://user:pass@example.test", False),
+        ("\u00e9a://user:pass@example.test", False),
+        ("a://user@example.test", False),
+        ("a://user:pass/path@example.test", False),
+        ("pre-eyJabcdefgh.abcdefgh.abcdefgh", True),
+        ("preeyJabcdefgh.abcdefgh.abcdefgh", False),
+        ("eyJabcdefg.abcdefgh.abcdefgh", False),
+        ("eyJabcdefgh.abcdefg.abcdefgh", False),
+        ("eyJabcdefgh.abcdefgh.abcdefg", False),
+        ("BASIC\tABCDEFGHIJ+1", True),
+        ("Basic abcdefghijkl", False),
+        ("BEARER\t" + "a" * 16, True),
+        ("Bearer " + "a" * 15, False),
+        ("demoApi-Key \t= \t123456", True),
+        ("demoApi-Key \t= \t12345", False),
+    ],
+)
+def test_credential_detection_preserves_previous_classification(text, detected):
+    assert bool(search_text._CREDENTIAL.search(text)) is detected
+
+
+@pytest.mark.parametrize(
+    ("prefix", "repeat", "suffix"),
+    [
+        pytest.param("", "a.", "", id="url-scheme"),
+        pytest.param("", "x://user:pass/", "", id="url-userinfo"),
+        pytest.param("", "eyJ-", ".abcdefgh.abcdefg", id="jwt"),
+        pytest.param("basic ", "A", "!", id="basic-marker"),
+        pytest.param("bearer", "\t ", "too-short", id="bearer"),
+        pytest.param("-----BEGIN ", "A ", "PRIVATE KE", id="private-key"),
+        pytest.param("password", "\t ", ";", id="key-separator"),
+        pytest.param("password =", "\t ", "short", id="key-value"),
+        pytest.param("", "nxt_" + "0" * 32 + "_ ", "", id="ingest-key"),
+        pytest.param("", "sk-" + "a" * 15 + " ", "", id="provider-key"),
+        pytest.param("", "AKIA" + "A" * 16 + "a ", "", id="access-key"),
+        pytest.param("", "ghp_" + "a" * 19 + " ", "", id="github-token"),
+        pytest.param("", "github_pat_" + "a" * 19 + " ", "", id="github-pat"),
+        pytest.param("", "xoxb-" + "a" * 9 + " ", "", id="slack-token"),
+        pytest.param("", "sk_test_" + "a" * 7 + " ", "", id="stripe-key"),
+        pytest.param("", "AIza" + "a" * 34 + " ", "", id="google-key"),
+    ],
+)
+def test_credential_scan_is_fast_on_256_kib_near_misses(prefix, repeat, suffix):
+    # Try a smaller input first so a regression can fail before scanning 256 KiB.
+    for kib, ceiling in ((32, 0.5), (256, 2.0)):
+        width = kib * 1024 - len(prefix) - len(suffix)
+        padding = (repeat * (width // len(repeat) + 1))[:width]
+        text = prefix + padding + suffix
+        started = process_time()
+        matched = bool(search_text._CREDENTIAL.search(text))
+        elapsed = process_time() - started
+        assert not matched
+        assert elapsed < ceiling, f"{kib} KiB took {elapsed:.3f} CPU seconds"
 
 
 class OptInSession:
