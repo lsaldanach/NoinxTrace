@@ -1,12 +1,13 @@
 "use client";
 
-import { Activity, ArrowUpRight, ChevronRight, FlaskConical, ScanLine } from "lucide-react";
+import { Activity, ArrowUpRight, ChevronRight, FlaskConical, ListChecks, ScanLine } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const destinations = [
   { href: "/traces", label: "Trace explorer", icon: Activity },
   { href: "/traces/states", label: "State preview", icon: FlaskConical },
+  { href: "/traces/evaluations", label: "Evaluations", icon: ListChecks, prefetch: false },
 ];
 
 export default function TraceLayout({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -24,8 +25,8 @@ export default function TraceLayout({ children }: Readonly<{ children: React.Rea
         </div>
         <nav aria-label="Workspace" className="sidebar-nav">
           <p className="sidebar-label">Workspace</p>
-          {destinations.map(({ href, label, icon: Icon }) => (
-            <Link key={href} href={href} aria-current={current.href === href ? "page" : undefined}>
+          {destinations.map(({ href, label, icon: Icon, prefetch }) => (
+            <Link key={href} href={href} prefetch={prefetch} aria-current={current.href === href ? "page" : undefined}>
               <Icon size={17} aria-hidden="true" /> {label}
               {current.href === href && <ChevronRight className="nav-indicator" size={15} aria-hidden="true" />}
             </Link>

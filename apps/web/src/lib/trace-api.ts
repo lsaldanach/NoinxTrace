@@ -114,6 +114,10 @@ async function json(response: Response): Promise<unknown> {
   return response.json();
 }
 
+export async function readDashboardJson(path: string, signal: AbortSignal): Promise<unknown> {
+  return json(await request(path, signal));
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

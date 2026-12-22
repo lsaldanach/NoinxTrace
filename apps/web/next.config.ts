@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const apiOrigin = process.env.NOINXTRACE_API_ORIGIN;
+const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
 const config: NextConfig = {
   ...(process.env.NOINXTRACE_STANDALONE === "1" ? { output: "standalone" } : {}),
@@ -10,13 +11,24 @@ const config: NextConfig = {
   devIndicators: false,
   async rewrites() {
     if (!apiOrigin) return [];
-    return [
+    const existing = [
       "/v1/session", "/v1/traces", "/v1/traces/:traceId", "/v1/metrics",
       "/v1/replay/preview", "/v1/replay", "/v1/replay/:replayId",
     ].map((source) => ({
       source,
       destination: `${apiOrigin}${source}`,
     }));
+    return [
+      ...existing,
+      {
+        source: `/v1/datasets/:datasetId(${uuid})/revisions/:revisionId(${uuid})`,
+        destination: `${apiOrigin}/v1/datasets/:datasetId/revisions/:revisionId`,
+      },
+      {
+        source: `/v1/eval-runs/:runId(${uuid})`,
+        destination: `${apiOrigin}/v1/eval-runs/:runId`,
+      },
+    ];
   },
   async headers() {
     return [
