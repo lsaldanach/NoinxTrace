@@ -125,6 +125,15 @@ For a local database already stamped with a development version of
 exporting results. Alembic applies the updated revision when upgrading from
 `0009_replay`.
 
+## Ingest quota buckets
+
+Apply `0011_ingest_quota` before starting this version of the API.
+`ingest_quota_buckets` holds one row per project and one per ingest key, with
+the remaining allowance and its refill time. The runtime role needs
+`SELECT, INSERT` and column-level `UPDATE (units, refilled_at)`. Downgrading
+drops the buckets, which refills every quota, and the `ix_jobs_unfinished`
+index.
+
 ## Ingest keys
 
 `ingest_keys` holds one row per key: the public ID, the project, a 32-byte

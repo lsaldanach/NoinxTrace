@@ -2,6 +2,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -11,13 +12,12 @@ from fastapi.testclient import TestClient
 from httpx2 import ASGITransport, AsyncClient, ReadError
 from sqlalchemy.exc import OperationalError
 
-from app.api.v1 import ingest as ingest_api
 from app.api.v1.deps import IngestPrincipal, ingest_principal
 from app.api.v1.ingest import get_quota
-from app.core.settings import IngestQuotaSettings, SettingsError, load_auth_settings
+from app.core.settings import SettingsError, load_auth_settings
 from app.ingest import storage
 from app.ingest.decode import MAX_BODY_BYTES, MAX_TEXT_BYTES
-from app.ingest.quota import IngestQuota
+from app.ingest.quota import TOKEN, available_units
 from app.ingest.search_text import search_rows
 
 FIXTURES = (
@@ -494,17 +494,10 @@ def test_changed_in_batch_duplicate_rolls_back_and_same_id_in_other_project_is_a
     assert (PROJECT_A, UUID(int=42)) not in db.traces
 
 
-def test_project_and_key_quotas_are_jointly_admitted_scoped_and_refill(endpoint):
+def test_quota_rejects_before_reading_body(endpoint):
     app, client, db = endpoint
-    tick = [100.0]
-    quota = IngestQuota(
-        IngestQuotaSettings(burst=2, per_minute=1, key_burst=1, key_per_minute=1),
-        clock=lambda: tick[0],
-    )
-    app.dependency_overrides[get_quota] = lambda: quota
-    assert (
-        client.post(PATH, content=fixture_bytes(), headers=HEADERS).status_code == 200
-    )
+    quota = app.dependency_overrides[get_quota]()
+    quota.take.return_value = 60
 
     def unread():
         raise AssertionError("body read after quota rejection")
@@ -513,81 +506,20 @@ def test_project_and_key_quotas_are_jointly_admitted_scoped_and_refill(endpoint)
     rejected = client.post(PATH, content=unread(), headers=HEADERS)
     assert_error(rejected, 429, "rate_limited")
     assert rejected.headers["retry-after"] == "60"
-    assert db.attempts == 1
-    other_key = HEADERS | {"X-Test-Key": "other-key-id"}
-    assert (
-        client.post(PATH, content=fixture_bytes(), headers=other_key).status_code == 200
-    )
-    third_key = HEADERS | {"X-Test-Key": "third-key-id"}
-    rejected = client.post(PATH, content=unread(), headers=third_key)
-    assert_error(rejected, 429, "rate_limited")
-    assert rejected.headers["retry-after"] == "60"
-    assert db.attempts == 2
-    separate = client.post(
-        PATH, content=fixture_bytes(), headers=HEADERS | {"X-Test-Project": "b"}
-    )
-    assert separate.json()["accepted"] == 2
-    tick[0] += 60
-    retry = client.post(PATH, content=fixture_bytes(), headers=HEADERS)
-    assert retry.json()["duplicates"] == 2
+    quota.take.assert_awaited_once_with(PROJECT_A, "synthetic-key-id")
+    assert db.attempts == 0
 
 
-def test_production_buckets_use_server_settings(endpoint, monkeypatch):
-    app, client, _ = endpoint
-    monkeypatch.setattr(
-        ingest_api,
-        "IngestQuota",
-        lambda settings: IngestQuota(settings, clock=lambda: 0),
+def test_refill_is_exact_capped_and_does_not_double_count_a_clock_step():
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    assert available_units(2, 1, now, None) == (2 * TOKEN, now)
+    assert available_units(2, 1, now, (0, now - timedelta(seconds=30))) == (
+        TOKEN // 2,
+        now,
     )
-    app.state.context = replace(
-        app.state.context,
-        settings=load_auth_settings(
-            {
-                "NOINXTRACE_ALLOWED_ORIGINS": ORIGIN,
-                "NOINXTRACE_INGEST_BURST": "2",
-                "NOINXTRACE_INGEST_REQUESTS_PER_MINUTE": "1",
-                "NOINXTRACE_INGEST_KEY_BURST": "1",
-                "NOINXTRACE_INGEST_KEY_REQUESTS_PER_MINUTE": "2",
-            }
-        ),
-    )
-    assert (
-        client.post(PATH, content=fixture_bytes(), headers=HEADERS).status_code == 200
-    )
-    response = client.post(PATH, content=fixture_bytes(), headers=HEADERS)
-    assert_error(response, 429, "rate_limited")
-    assert response.headers["retry-after"] == "30"
-    assert (
-        client.post(
-            PATH,
-            content=fixture_bytes(),
-            headers=HEADERS | {"X-Test-Key": "other-key-id"},
-        ).status_code
-        == 200
-    )
-    response = client.post(
-        PATH, content=fixture_bytes(), headers=HEADERS | {"X-Test-Key": "third-key-id"}
-    )
-    assert_error(response, 429, "rate_limited")
-    assert response.headers["retry-after"] == "60"
-
-
-def test_worker_quotas_are_independent(probe_app, auth_settings, stub_session_factory):
-    settings = auth_settings(ingest_quota=IngestQuotaSettings(burst=1))
-
-    async def principal():
-        return IngestPrincipal(PROJECT_A, "synthetic-key-id")
-
-    for _ in range(2):
-        app = probe_app(settings=settings, session_factory=stub_session_factory)
-        app.dependency_overrides[ingest_principal] = principal
-        with TestClient(app, base_url=ORIGIN) as client:
-            assert_error(
-                client.post(PATH, content=b"{", headers=HEADERS), 400, "malformed_json"
-            )
-            assert_error(
-                client.post(PATH, content=b"{", headers=HEADERS), 429, "rate_limited"
-            )
+    assert available_units(2, 1, now, (0, now - timedelta(days=1))) == (2 * TOKEN, now)
+    future = now + timedelta(seconds=1)
+    assert available_units(2, 1, now, (0, future)) == (0, future)
 
 
 @pytest.mark.parametrize(

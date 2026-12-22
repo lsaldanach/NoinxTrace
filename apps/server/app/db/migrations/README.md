@@ -8,6 +8,7 @@ Revision `0003_sessions` adds principals, memberships, browser sessions and logi
 Revision `0008_datasets` adds project dataset revisions, ordered cases and capture snapshots.
 Revision `0009_replay` adds project replay opt-in and immutable replay results.
 Revision `0010_eval_runs` adds immutable regression runs, candidate outputs, per-case results and verdicts.
+Revision `0011_ingest_quota` adds shared ingest quota buckets and an index over unfinished jobs.
 Run migrations with the designated schema owner. Supply its
 `postgresql+asyncpg` URL through `NOINXTRACE_DATABASE_URL`.
 

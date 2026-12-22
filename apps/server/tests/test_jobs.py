@@ -71,8 +71,8 @@ def test_jobs_migration_sql_matches_models_and_reverses_in_dependency_order(
         for line in expected.splitlines():
             assert line.strip().rstrip(",") in upgrade
         for index in table.indexes:
-            if index.name == "ix_jobs_evaluation_run":
-                continue  # added by 0010_eval_runs, checked below
+            if index.name in {"ix_jobs_evaluation_run", "ix_jobs_unfinished"}:
+                continue  # added by later revisions, checked below
             assert str(CreateIndex(index).compile(dialect=dialect)) in upgrade
 
     config.output_buffer = StringIO()
@@ -80,6 +80,13 @@ def test_jobs_migration_sql_matches_models_and_reverses_in_dependency_order(
     evaluation = config.output_buffer.getvalue()
     index = next(i for i in Job.__table__.indexes if i.name == "ix_jobs_evaluation_run")
     assert str(CreateIndex(index).compile(dialect=dialect)) in evaluation
+
+    config.output_buffer = StringIO()
+    command.upgrade(config, "0010_eval_runs:0011_ingest_quota", sql=True)
+    index = next(i for i in Job.__table__.indexes if i.name == "ix_jobs_unfinished")
+    assert str(CreateIndex(index).compile(dialect=dialect)) in (
+        config.output_buffer.getvalue()
+    )
 
     config.output_buffer = StringIO()
     command.downgrade(config, f"{REVISION}:{PREVIOUS}", sql=True)

@@ -54,6 +54,28 @@ class IngestKey(Base):
     )
 
 
+ingest_quota_buckets = sa.Table(
+    "ingest_quota_buckets",
+    Base.metadata,
+    sa.Column(
+        "project_id",
+        sa.Uuid(),
+        sa.ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    sa.Column(
+        "key_id",
+        sa.String(32),
+        sa.ForeignKey("ingest_keys.public_id", ondelete="CASCADE"),
+    ),
+    sa.Column("units", sa.BigInteger, nullable=False),
+    sa.Column("refilled_at", sa.DateTime(timezone=True), nullable=False),
+    sa.UniqueConstraint("project_id", "key_id", postgresql_nulls_not_distinct=True),
+    sa.CheckConstraint("units >= 0", name="units"),
+    sa.Index("ix_ingest_quota_buckets_key", "key_id"),
+)
+
+
 class Principal(Base):
     __tablename__ = "principals"
 
@@ -501,6 +523,12 @@ class Job(Base):
         ),
         sa.UniqueConstraint(
             "project_id", "actor_id", "operation", "idempotency_digest"
+        ),
+        sa.Index(
+            "ix_jobs_unfinished",
+            "operation",
+            "project_id",
+            postgresql_where=sa.text("state IN ('queued', 'leased', 'dispatching')"),
         ),
         sa.CheckConstraint("operation IN ('replay', 'evaluation')", name="operation"),
         sa.CheckConstraint(

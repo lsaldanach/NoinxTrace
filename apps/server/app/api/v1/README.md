@@ -114,9 +114,10 @@ their reservation. The same request is never retried against the provider.
 The final authorization statement rechecks live session, actor membership,
 project flags and price before the durable dispatch commit. A request already
 authorized by that statement can finish after revocation. Up to four
-confirmations per API worker can hold dispatch slots, and one operator in one
-project can hold at most two previews and two dispatches at once; further
-requests return `429 rate_limited` with `Retry-After: 1`. Lone surrogates in a
+confirmations across all API instances can hold dispatch slots, and one operator in one
+project can hold at most two previews and two dispatches at once, and four
+previews can be in flight across all operators; further requests return
+`429 rate_limited` with `Retry-After: 1`. Lone surrogates in a
 request return `400`. Any failure after the provider call leaves the job
 `uncertain` with its reservation held. Replay payloads and results are text
 data and must be rendered as text.
@@ -180,7 +181,7 @@ client-supplied, so keep sensitive data out of them.
 Each admitted request spends one token from the project bucket and one from the
 verified ingest key's bucket, including requests that later fail validation.
 If either bucket is exhausted, the request returns `429 rate_limited` with
-`Retry-After` in seconds. These settings configure each worker.
+`Retry-After` in seconds. These settings apply across all API instances.
 
 | Variable | Default | Range |
 | --- | --- | --- |
@@ -189,18 +190,22 @@ If either bucket is exhausted, the request returns `429 rate_limited` with
 | `NOINXTRACE_INGEST_KEY_BURST` | 10 requests per key | 1–1000 |
 | `NOINXTRACE_INGEST_KEY_REQUESTS_PER_MINUTE` | 30 requests per key | 1–60000 |
 | `NOINXTRACE_INGEST_BODY_TIMEOUT_SECONDS` | 10 seconds total to read the body | 1–300 |
-| `NOINXTRACE_INGEST_MAX_IN_FLIGHT` | 32 requests per worker | 1–1024 |
-| `NOINXTRACE_SEARCH_MAX_CONCURRENT_PER_PROJECT` | 2 searches per project and worker (`429 rate_limited`, `Retry-After: 1`) | 1–32 |
+| `NOINXTRACE_INGEST_MAX_IN_FLIGHT` | 32 requests across all API instances | 1–1024 |
+| `NOINXTRACE_SEARCH_MAX_CONCURRENT_PER_PROJECT` | 2 searches per project across all instances (`429 rate_limited`, `Retry-After: 1`) | 1–32 |
 
-The worker reserves a slot before reading the body and holds it through commit.
-A full worker rejects immediately. If the total read deadline expires, the
+The server reserves a slot before reading the body and holds it through commit.
+One project may hold at most `max(1, MAX_IN_FLIGHT // 4)` of them (8 by
+default), even when it is the only project. A full deployment or project share
+rejects immediately. If the total read deadline expires, the
 worker stops reading without opening a span transaction. Both cases return
 `503 temporarily_unavailable` with `Retry-After: 5`.
 
 ### Known limits
 
-- Quotas are per process and refill on restart. Shared quotas across replicas
-  are tracked in [NT-40](https://github.com/lsaldanach/NoinxTrace/issues/47).
+- Quota state is stored in PostgreSQL, so it applies across instances and
+  survives restarts. Each admitted request adds a short write transaction,
+  serialized per project. See
+  [replicas](../../../../../docs/OPERATIONS.md#run-more-than-one-api-instance).
 - Bearer verification touches the database before quota admission. Configure
   pre-authentication rate limiting at the edge proxy. Operator guidance is
   tracked in [NT-43](https://github.com/lsaldanach/NoinxTrace/issues/50).

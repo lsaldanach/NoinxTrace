@@ -3,6 +3,7 @@ import builtins
 import importlib.util
 import json
 from base64 import b64encode
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -12,12 +13,13 @@ from fastapi.testclient import TestClient
 from httpx2 import ASGITransport, AsyncClient
 
 from app.api.v1.deps import IngestPrincipal, ingest_principal
+from app.api.v1.ingest import get_quota
 from app.core.settings import (
     IngestLimitsSettings,
-    IngestQuotaSettings,
     SettingsError,
     load_auth_settings,
 )
+from app.db.admission import AdmissionBusy
 from app.db.models import Span, Trace
 from app.ingest import storage
 from app.ingest.decode import MAX_BODY_BYTES, MAX_TEXT_BYTES
@@ -358,13 +360,22 @@ def test_protobuf_bounds_and_reserved_values(endpoint, caplog):
     assert "synthetic-protobuf-marker" not in caplog.text
 
 
-def test_otlp_shares_sdk_quota_and_in_flight_slots(endpoint):
-    app, db = endpoint(ingest_quota=IngestQuotaSettings(key_burst=1, key_per_minute=1))
+def test_otlp_shares_sdk_quota_and_in_flight_slots(endpoint, monkeypatch):
+    app, db = endpoint()
+    quota = app.dependency_overrides[get_quota]()
+    quota.take.side_effect = [None, 60]
     data = fixture_json()
     with TestClient(app, base_url=ORIGIN) as client:
         assert client.post("/v1/ingest", json=map_batch(data)).status_code == 200
         assert_error(client.post(PATH, json=data), 429, "rate_limited")
-        app.state.ingest_slots = asyncio.Semaphore(0)
+
+        @asynccontextmanager
+        async def busy(sessions, *slots):
+            assert slots[-1][0] == "ingest"
+            raise AdmissionBusy
+            yield
+
+        monkeypatch.setattr("app.api.v1.ingest.held_slot", busy)
         response = client.post(PATH, json=data)
         assert_error(response, 503, "temporarily_unavailable")
         assert response.headers["retry-after"] == "5"

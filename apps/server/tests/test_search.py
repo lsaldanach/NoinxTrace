@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-from contextlib import ExitStack
 from datetime import datetime, timedelta
 from io import StringIO
 from pathlib import Path
@@ -28,13 +27,13 @@ from app.core.settings import (
     SettingsError,
     load_auth_settings,
 )
+from app.db.admission import AdmissionBusy
 from app.db.models import SpanSearchText
 from app.ingest import search_text
 from app.ingest.search_text import MAX_BODY_CHARS, extract_text, search_rows
 from app.main import create_app
 from app.read import search
 from app.read.cursors import UTC, Position, utc_text
-from app.read.limits import ProjectBusy, ProjectReadLimiter
 
 PROJECT = UUID(int=1)
 OTHER_PROJECT = UUID(int=2)
@@ -72,6 +71,8 @@ def search_client(auth_settings, peppers, monkeypatch):
         "roles": {PROJECT: Role.OPERATOR, OTHER_PROJECT: Role.OPERATOR},
         "enabled": {PROJECT, OTHER_PROJECT},
         "calls": [],
+        "slots": [],
+        "busy": set(),
     }
 
     async def authenticate(self, db, token):
@@ -89,6 +90,12 @@ def search_client(auth_settings, peppers, monkeypatch):
         hit = {"trace_id": str(UUID(int=7)), "span_id": str(UUID(int=8))}
         return [hit], Position(NOW, UUID(int=8))
 
+    async def take_slot(db, scope, limit):
+        state["slots"].append((scope, limit))
+        if scope in state["busy"]:
+            raise AdmissionBusy
+
+    monkeypatch.setattr("app.api.v1.search.take_slot", take_slot)
     monkeypatch.setattr(SessionService, "authenticate", authenticate)
     monkeypatch.setattr(SessionService, "role_in_project", role_in_project)
     monkeypatch.setattr(read_access, "search_enabled", enabled)
@@ -680,85 +687,26 @@ def test_search_terms_and_snippets_never_reach_logs(search_client, monkeypatch, 
 # --- per-project read concurrency --------------------------------------------
 
 
-def test_limiter_admits_up_to_the_limit_and_releases_every_slot():
-    limiter = ProjectReadLimiter(2)
-    with limiter.slot(PROJECT), limiter.slot(PROJECT):
-        assert limiter.in_flight(PROJECT) == 2
-        with pytest.raises(ProjectBusy), limiter.slot(PROJECT):
-            raise AssertionError("the third read must not start")
-        # Another project keeps its own share.
-        with limiter.slot(OTHER_PROJECT):
-            assert limiter.tracked_projects() == 2
-    assert limiter.tracked_projects() == 0
-
-    with pytest.raises(RuntimeError), limiter.slot(PROJECT):
-        raise RuntimeError("synthetic failure")
-    assert limiter.tracked_projects() == 0
-    with pytest.raises(ValueError):
-        ProjectReadLimiter(0)
-
-
-def test_limiter_table_does_not_grow_with_distinct_projects():
-    limiter = ProjectReadLimiter(1)
-    for number in range(1000):
-        with limiter.slot(UUID(int=10_000 + number)):
-            pass
-    assert limiter.tracked_projects() == 0
-
-
 def test_search_returns_429_when_the_project_share_is_used(search_client):
-    post, state, client = search_client
-    limiter = client.app.state.read_limiter
-    with ExitStack() as stack:
-        for _ in range(
-            client.app.state.context.settings.read_limits.search_per_project
-        ):
-            stack.enter_context(limiter.slot(PROJECT))
-        busy = post()
-        assert_error(busy, 429, "rate_limited")
-        assert busy.headers["retry-after"] == "1"
-        assert state["calls"] == []  # refused before any search query
-        # Another project is unaffected.
-        assert post(project=OTHER_PROJECT).status_code == 200
+    post, state, _ = search_client
+    state["busy"].add(f"search:{PROJECT}")
+    busy = post()
+    assert_error(busy, 429, "rate_limited")
+    assert busy.headers["retry-after"] == "1"
+    assert state["slots"] == [(f"search:{PROJECT}", 2)]
+    assert state["calls"] == []
+    assert post(project=OTHER_PROJECT).status_code == 200
+    state["busy"].clear()
     assert post().status_code == 200
-    assert limiter.tracked_projects() == 0
 
 
 def test_search_share_is_taken_only_after_authorization(search_client):
-    post, state, client = search_client
-    limiter = client.app.state.read_limiter
+    post, state, _ = search_client
     state["roles"][OTHER_PROJECT] = Role.VIEWER
-    stranger = UUID(int=77)
-    with ExitStack() as stack:
-        for project in (PROJECT, OTHER_PROJECT, stranger):
-            for _ in range(2):
-                stack.enter_context(limiter.slot(project))
-        # A viewer, a stranger and a bad scope get the usual 404, never a 429
-        # that would reveal the project exists or is busy.
-        assert_error(post(project=OTHER_PROJECT), 404, "forbidden")
-        assert_error(post(project=stranger), 404, "forbidden")
-        assert_error(post(params={"project_id": "x"}), 404, "forbidden")
-        assert state["calls"] == []
-    # Denied calls took and left nothing.
-    assert limiter.tracked_projects() == 0
-
-
-def test_search_releases_the_share_after_an_error(search_client, monkeypatch):
-    post, _, client = search_client
-    limiter = client.app.state.read_limiter
-
-    async def explode(db, project_id, window, params, after):
-        assert limiter.in_flight(project_id) == 1  # held while the query runs
-        raise RuntimeError("synthetic failure")
-
-    async def no_lexemes(db, project_id, window, params, after):
-        raise search.InvalidTerm
-
-    for failing, expected in ((explode, 500), (no_lexemes, 400)):
-        monkeypatch.setattr(search, "search_spans", failing)
-        for _ in range(5):
-            assert post().status_code == expected
-            assert limiter.tracked_projects() == 0
+    assert_error(post(project=OTHER_PROJECT), 404, "forbidden")
+    assert_error(post(project=UUID(int=77)), 404, "forbidden")
+    assert_error(post(params={"project_id": "x"}), 404, "forbidden")
+    assert state["calls"] == state["slots"] == []
 
 
 def test_search_share_setting_is_validated_and_defaults_to_two(monkeypatch):

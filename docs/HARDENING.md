@@ -867,4 +867,5 @@ Controls this guide would like to rely on and cannot. Each should become an issu
 | No retention or purge tooling (NT-29) and no encryption of captured content at rest (NT-42). | Data and backups persist until you remove them. Backups are encrypted as files only. |
 | No backup, restore or upgrade rehearsal in the repository (NT-30). | Section 3 and 4.2 are procedures, not rehearsed ones. |
 | No dashboard route or screen for ingest-key administration, replay or datasets. | Use the loopback API from the host (2.3). |
+| The evaluation runner connects as `noinxtrace_runtime`; there is no narrower role for it. | It can write sessions, ingest keys and `principals.password_hash`. Treat a runner host as sensitive as an API host. |
 | No Compose-level test ran: the Docker daemon was unavailable. | Every `docker compose exec`, `run` and `up` command here still needs its first real run. |

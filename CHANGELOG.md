@@ -13,6 +13,7 @@ There are no releases yet. Everything below is unreleased.
 - Dashboard shell in `apps/web` using Next.js, React and Tailwind CSS, bound to loopback in development (NT-03).
 - Planning documents: roadmap, architecture decisions, repository map, proposed contracts, threat model and operations plan in `docs/`.
 - Regression runs: immutable runs against dataset revisions with frozen evaluator settings, explicit baselines, per-case results, a verdict and an offline `regress` command with distinct exit statuses (NT-26).
+- API replicas: ingest quotas and concurrency limits shared through PostgreSQL, one project limited to a quarter of the ingest in-flight limit, a separate evaluation runner process, an optional replica Compose file and replica tests (NT-40). Adds schema revision `0011_ingest_quota`.
 - Contributor guides: `README.md`, `CONTRIBUTING.md`, `AGENTS.md` and `SECURITY.md`.
 - Issue templates for bugs and feature proposals, and a pull request template.
 - Apache 2.0 license.

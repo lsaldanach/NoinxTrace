@@ -271,6 +271,8 @@ test("model replay in Chromium", {
     assert.ok(await evaluate(fits));
     await evaluate("(() => { const confirm = button('Confirm and send'); confirm.click(); confirm.click(); })()");
     await waitFor("hasText('Replay succeeded')");
+    // The heading appears before the result content is read.
+    await waitFor("document.querySelector('.replay-compare')");
     assert.equal(await evaluate("api.confirms.length"), 1);
     assert.equal(await evaluate("api.confirms[0].key === api.previews[0] && 0 || api.confirms[0].key"), "0".repeat(31) + "1");
     assert.equal(await evaluate("api.confirms[0].token.startsWith(api.confirms[0].key)"), true);
@@ -351,6 +353,7 @@ test("model replay in Chromium", {
       await waitFor("hasText('Replay succeeded')");
       assert.equal(await evaluate("api.confirms.length"), 2);
       assert.equal(await evaluate("api.confirms[1].key === api.confirms[0].key && api.confirms[1].token === api.confirms[0].token"), true);
+      await waitFor("document.querySelector('.replay-compare')");
       assert.ok(compareText(await evaluate("document.querySelector('.replay-compare').innerText")));
       await evaluate("api.confirms.length = 0");
     }

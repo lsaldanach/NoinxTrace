@@ -75,6 +75,7 @@ GRANTS = (
     $eval_grants$;
     """,
     "GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime",
+    "GRANT SELECT, INSERT, UPDATE (units, refilled_at) ON public.ingest_quota_buckets TO noinxtrace_runtime",
     "GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime",
     "GRANT UPDATE (password_hash) ON public.principals TO noinxtrace_runtime",
     "GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions TO noinxtrace_runtime",

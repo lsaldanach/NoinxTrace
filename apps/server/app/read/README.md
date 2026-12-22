@@ -53,16 +53,14 @@ decides. `_WORD` stays as a cheap first filter.
 
 ### Read concurrency share
 
-Each project may have at most 2 searches in flight per worker. The share is
-checked after authorization and the opt-in, so a stranger, a viewer or an
+Each project may have at most 2 searches in flight across all API instances. The
+share is taken after authorization and the opt-in, so a stranger, a viewer or an
 unknown project always sees the same `404 forbidden` and can neither probe nor
 use up another project's share. A project at its limit gets
-`429 rate_limited` with `Retry-After: 1` before any query runs, and other
-projects are unaffected. The slot is released in a `finally`, including on
-errors, and entries exist only while a search is running, so the table cannot
-grow with the number of projects. The limit is per process (with several workers
-the project total is the limit times the worker count); set it with
-`NOINXTRACE_SEARCH_MAX_CONCURRENT_PER_PROJECT` (1–32).
+`429 rate_limited` with `Retry-After: 1` before the search query runs, and other
+projects are unaffected. The slot is a PostgreSQL advisory lock held by the read
+transaction, so it is released on success, error or process exit. Set the limit
+with `NOINXTRACE_SEARCH_MAX_CONCURRENT_PER_PROJECT` (1–32).
 
 ### Who may search, and what can be found
 
@@ -170,4 +168,4 @@ Zipf vocabulary, four projects).
   log statement parameters (see Logging).
 * Search is exact on lowercase `simple` tokens. There is no stemming, accent
   folding or typo tolerance.
-* The concurrency share is per worker process, not shared across replicas.
+* The concurrency share is shared across replicas through PostgreSQL.

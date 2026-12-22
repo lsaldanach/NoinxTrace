@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app import provider_gateway
 from app.api.v1 import playground
 from app.core.sessions import csrf_token, session_digest
+from app.db.admission import take_slot
 from app.db.models import (
     BrowserSession,
     Job,
@@ -806,8 +807,6 @@ def test_one_operator_cannot_take_every_replay_slot(
                 gateway.release.set()
             # Slots return when work ends.
             assert (await confirm(client, project, *grants[2])).status_code == 202
-            limiter = client.app.state.replay_dispatch_limiter
-            assert limiter.tracked() == 0
 
     asyncio.run(exercise())
 
@@ -817,25 +816,18 @@ def test_preview_is_limited_per_operator_and_project(
 ):
     async def exercise():
         async with dashboard(migrated_database, auth_settings(), peppers) as ctx:
-            client, _, _, projects, edits, _, actor = ctx
+            client, owner, _, projects, edits, _, actor = ctx
             home = projects["home"]
-            limiter = client.app.state.replay_preview_limiter
-            first = limiter.slot((home, actor))
-            second = limiter.slot((home, actor))
-            first.__enter__()
-            second.__enter__()
-            try:
+            scope = f"replay-preview:{home}:{actor}"
+            async with owner.begin() as first, owner.begin() as second:
+                await take_slot(first, scope, 2)
+                await take_slot(second, scope, 2)
                 busy = await preview(client, home, edits)
                 assert busy.status_code == 429
                 assert busy.headers["Retry-After"] == "1"
-                # Another project is unaffected.
                 assert (
                     await preview(client, projects["other"], edits)
                 ).status_code == 404
-            finally:
-                second.__exit__(None, None, None)
-                first.__exit__(None, None, None)
             assert (await preview(client, home, edits)).status_code == 200
-            assert limiter.tracked() == 0
 
     asyncio.run(exercise())
