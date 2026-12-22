@@ -95,6 +95,7 @@ Authenticate and apply transport gates before decoding. A parser may stop at the
 | `POST /v1/datasets` and revision routes | Store and read approved cases in [immutable dataset revisions](#dataset-revisions). |
 | `POST /v1/eval-runs`, `GET /v1/eval-runs/{id}` and `POST /v1/eval-runs/{id}/cancel` | Bind revision, candidate outputs, an explicit baseline, evaluators and thresholds. Return a job handle and paged per-case results. See [evaluation runs](../apps/server/app/evaluation/README.md). |
 | `DELETE /v1/projects/{project_id}/traces/{trace_id}` | Project admin session with Origin and CSRF. Return 202 once the trace is marked and hidden. Repeats return 202. Unknown and foreign traces return 404. |
+| `POST` and `GET /v1/eval-runs/{id}/judgements` | Opt-in, budgeted, advisory model verdict on one case. One provider attempt per request. Never part of the run verdict. See [model judge](../apps/server/app/evaluation/README.md#model-judge). |
 | Session, key and deletion routes | Require the appropriate credential class and project role. Revoke on logout and recheck rights before deferred work. |
 
 Use descending `(started_at, trace_id)` ordering for trace pages. Bind opaque cursors to scope and filters and recheck permissions for every page. Concurrent updates may change subsequent pages. A fresh query resets the view.

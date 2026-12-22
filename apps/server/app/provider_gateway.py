@@ -46,7 +46,13 @@ class Gateway(Protocol):
     def contains_credential(self, text: str) -> bool: ...
 
     async def complete(
-        self, route: Route, prompt: str, max_output_tokens: int, *, deadline: float
+        self,
+        route: Route,
+        prompt: str,
+        max_output_tokens: int,
+        *,
+        deadline: float,
+        instructions: str | None = None,
     ) -> Completion: ...
 
 
@@ -176,16 +182,32 @@ class OpenAIGateway:
         return bool(self._credential and self._credential in text)
 
     async def complete(
-        self, route: Route, prompt: str, max_output_tokens: int, *, deadline: float
+        self,
+        route: Route,
+        prompt: str,
+        max_output_tokens: int,
+        *,
+        deadline: float,
+        instructions: str | None = None,
     ) -> Completion:
+        """Send one text request. ``instructions`` is server-owned text only.
+
+        Untrusted text belongs in ``prompt``, which is always the user message.
+        No tools are offered and a reply that calls one is rejected.
+        """
         if self.route(route.provider, route.model) != route:
             raise GatewayError("route disabled")
-        if self.contains_credential(prompt):
+        if self.contains_credential(prompt) or self.contains_credential(
+            instructions or ""
+        ):
             raise GatewayError("credential in prompt")
+        messages = [{"role": "user", "content": prompt}]
+        if instructions is not None:
+            messages.insert(0, {"role": "system", "content": instructions})
         body = json.dumps(
             {
                 "model": route.model,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": messages,
                 "max_completion_tokens": max_output_tokens,
                 "store": False,
             },

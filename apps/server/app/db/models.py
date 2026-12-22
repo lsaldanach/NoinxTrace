@@ -34,6 +34,9 @@ class Project(Base):
     ingest_before: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     dataset_before: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
+    # The model approved to judge this project's content. NULL keeps judging off.
+    judge_model: Mapped[str | None] = mapped_column(sa.String(128))
+
 
 class TraceDeletion(Base):
     __tablename__ = "trace_deletions"
@@ -607,7 +610,9 @@ class Job(Base):
             "project_id",
             postgresql_where=sa.text("state IN ('queued', 'leased', 'dispatching')"),
         ),
-        sa.CheckConstraint("operation IN ('replay', 'evaluation')", name="operation"),
+        sa.CheckConstraint(
+            "operation IN ('replay', 'evaluation', 'judge')", name="operation"
+        ),
         sa.CheckConstraint(
             "octet_length(idempotency_digest) = 32 AND octet_length(request_digest) = 32",
             name="digests",
@@ -663,6 +668,13 @@ class Job(Base):
             "source_id",
             "id",
             postgresql_where=sa.text("operation = 'replay'"),
+        ),
+        sa.Index(
+            "ix_jobs_judge_source",
+            "project_id",
+            "source_id",
+            "id",
+            postgresql_where=sa.text("operation = 'judge'"),
         ),
         sa.Index(
             "ix_jobs_terminal_created",
@@ -889,4 +901,51 @@ class EvalSummary(Base):
             "((outcome = 'passed') = (jsonb_array_length(reasons) = 0))",
             name="reasons",
         ),
+    )
+
+
+class EvalJudgement(Base):
+    """One advisory model verdict on one case of a completed regression run.
+
+    It holds no content and no release decision reads it.
+    """
+
+    __tablename__ = "eval_judgements"
+
+    project_id: Mapped[UUID] = mapped_column(primary_key=True)
+    job_id: Mapped[UUID] = mapped_column(primary_key=True)
+    run_id: Mapped[UUID]
+    position: Mapped[int]
+    rubric_version: Mapped[int]
+    judge_version: Mapped[int]
+    provider: Mapped[str] = mapped_column(sa.String(64))
+    model: Mapped[str] = mapped_column(sa.String(128))
+    price_id: Mapped[UUID] = mapped_column(sa.ForeignKey("prices.id"))
+    input_tokens: Mapped[int]
+    output_tokens: Mapped[int]
+    verdict: Mapped[str] = mapped_column(sa.String(6))
+    score: Mapped[int] = mapped_column(sa.SmallInteger)
+    uncertainty: Mapped[str] = mapped_column(sa.String(6))
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["project_id", "job_id"], ["jobs.project_id", "jobs.id"]
+        ),
+        sa.ForeignKeyConstraint(
+            ["project_id", "run_id"], ["eval_runs.project_id", "eval_runs.id"]
+        ),
+        sa.CheckConstraint("position BETWEEN 1 AND 50", name="position"),
+        sa.CheckConstraint(
+            "rubric_version >= 1 AND judge_version >= 1", name="versions"
+        ),
+        sa.CheckConstraint("input_tokens >= 0 AND output_tokens >= 0", name="tokens"),
+        sa.CheckConstraint("verdict IN ('pass', 'fail', 'unsure')", name="verdict"),
+        sa.CheckConstraint("score BETWEEN 1 AND 5", name="score"),
+        sa.CheckConstraint(
+            "uncertainty IN ('low', 'medium', 'high')", name="uncertainty"
+        ),
+        sa.Index("ix_eval_judgements_run", "project_id", "run_id"),
     )

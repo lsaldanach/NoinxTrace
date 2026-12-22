@@ -61,6 +61,7 @@ with patch(
         "trace_deletions",
         "deleted_spans",
         "retention_events",
+        "eval_judgements",
     }
 """,
         ],

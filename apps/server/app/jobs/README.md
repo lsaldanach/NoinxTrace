@@ -1,7 +1,8 @@
 # Durable jobs
 
-NT-21 provides a PostgreSQL service for replay and evaluation. The replay and
-evaluation callers supply authorized intent, immutable source and grant IDs,
+NT-21 provides a PostgreSQL service for replay, evaluation and the model judge.
+Replay and judge requests call a provider inline and share the dispatch slots.
+The callers supply authorized intent, immutable source and grant IDs,
 canonical request digests, and spend ceilings. Keep confirmation, result
 storage, provider transport and worker scheduling at those integration
 boundaries.

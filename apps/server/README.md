@@ -131,3 +131,7 @@ tokenization can differ from the local estimate.
 
 This server API is available through the direct server origin. The dashboard
 proxy and UI need their own replay integration.
+
+The same destination list and key serve the opt-in
+[model judge](app/evaluation/README.md#model-judge), which stays off until the
+schema owner also approves a model for a project.

@@ -81,3 +81,27 @@ def revision_is_clean(project_id, revision_id):
         .exists()
     )
     return ~expired & ~pending
+
+
+def revision_sources_unexpired(project_id, revision_id):
+    """No source trace of the revision is waiting to be removed by expiry."""
+    expired = (
+        sa.select(1)
+        .select_from(DatasetCase)
+        .join(
+            Trace,
+            sa.and_(
+                Trace.project_id == DatasetCase.project_id,
+                Trace.trace_id == DatasetCase.source_trace_id,
+            ),
+        )
+        .join(Project, Project.id == Trace.project_id)
+        .where(
+            DatasetCase.project_id == project_id,
+            DatasetCase.revision_id == revision_id,
+            Trace.started_at < Project.ingest_before,
+        )
+        .correlate_except(DatasetCase, Trace, Project)
+        .exists()
+    )
+    return ~expired

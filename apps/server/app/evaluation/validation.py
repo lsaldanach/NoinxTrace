@@ -41,7 +41,8 @@ def _check_text(text: str) -> None:
         raise ValueError("credential shape")
 
 
-def _check_output(value: object) -> None:
+def check_content(value: object) -> None:
+    """Reject credential shapes and sensitive keys anywhere in a JSON value."""
     if isinstance(value, str):
         _check_text(value)
     elif isinstance(value, dict):
@@ -49,10 +50,10 @@ def _check_output(value: object) -> None:
             if not isinstance(key, str) or _sensitive_key(key):
                 raise ValueError("invalid or sensitive JSON key")
             _check_text(key)
-            _check_output(child)
+            check_content(child)
     elif isinstance(value, list):
         for child in value:
-            _check_output(child)
+            check_content(child)
 
 
 class CandidateOutput(_Strict):
@@ -63,7 +64,7 @@ class CandidateOutput(_Strict):
     @classmethod
     def _bounded(cls, value: object) -> object:
         value_size(value)
-        _check_output(value)
+        check_content(value)
         return value
 
 
@@ -78,6 +79,19 @@ class Candidate(_Strict):
             raise ValueError("invalid label")
         _check_text(value)
         return value
+
+    @model_validator(mode="after")
+    def _bounded_outputs(self) -> "Candidate":
+        positions = [item.position for item in self.outputs]
+        if len(set(positions)) != len(positions):
+            raise ValueError("duplicate position")
+        size = sum(
+            len(json.dumps(item.output, ensure_ascii=False).encode("utf-8"))
+            for item in self.outputs
+        )
+        if size > MAX_BODY_BYTES:
+            raise ValueError("outputs too large")
+        return self
 
 
 class Thresholds(_Strict):
@@ -102,16 +116,3 @@ class RunRequest(_Strict):
             if isinstance(pattern := settings.get("pattern"), str):
                 _check_text(pattern)
         return value
-
-    @model_validator(mode="after")
-    def _outputs(self) -> "RunRequest":
-        positions = [item.position for item in self.candidate.outputs]
-        if len(set(positions)) != len(positions):
-            raise ValueError("duplicate position")
-        size = sum(
-            len(json.dumps(item.output, ensure_ascii=False).encode("utf-8"))
-            for item in self.candidate.outputs
-        )
-        if size > MAX_BODY_BYTES:
-            raise ValueError("outputs too large")
-        return self

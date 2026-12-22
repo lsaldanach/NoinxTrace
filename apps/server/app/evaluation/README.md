@@ -5,7 +5,7 @@
 NT-26 runs a candidate's outputs against an immutable dataset revision with the
 deterministic evaluators and compares the verdict with an explicit baseline. It
 is offline: a run never calls a model or provider, reserves nothing and spends
-nothing. It needs schema `0010_eval_runs` and the evaluation
+nothing. The separate, opt-in [model judge](#model-judge) is the only paid step. It needs schema `0010_eval_runs` and the evaluation
 [runtime grants](../db/README.md#regression-runs).
 
 ## Run lifecycle
@@ -126,3 +126,120 @@ requests for up to its allowance. To run evaluations outside the API, set
 runtime role. Without that process, a stalled
 queue resumes on the next submission or the command. A running run cannot be
 cancelled, and a run survives a worker restart only through its lease.
+
+## Model judge
+
+A model judge can give a second opinion on one case where the deterministic
+checks fall short, for example two answers that mean the same in different
+words. It is off for every project, including after an upgrade. It needs schema
+`0013_judge` and the [judge grants](../db/README.md#model-judge).
+
+A verdict is advisory. It never changes a run's outcome, counts, reasons or
+baseline eligibility, and nothing in the release decision reads it.
+
+### Enabling it
+
+All of these are required:
+
+1. The host operator lists the model in `NOINXTRACE_REPLAY_OPENAI_MODELS` and
+   provides `NOINXTRACE_REPLAY_OPENAI_API_KEY` to the API. Replay and the judge
+   share this destination list and key.
+2. The schema owner approves one listed model for the project by setting
+   `projects.judge_model`. This sends the project's evaluation content to that
+   provider. Setting it back to `NULL` stops new sends.
+3. The project has a USD `project_job_budgets` row with room for the call, and
+   the model has a USD price in `prices`.
+
+Captured cases also need the project's search opt-in and a live snapshot.
+
+### Request
+
+`POST /v1/eval-runs/{id}/judgements?project_id=` needs an operator or admin
+session, `Origin`, `X-CSRF-Token` and an `Idempotency-Key`. The body is:
+
+```json
+{
+  "position": 1,
+  "rubric_version": 1,
+  "candidate": {"label": "candidate-a", "outputs": [{"position": 1, "output": "09:00"}]}
+}
+```
+
+Runs delete candidate outputs when they settle, so the caller sends the same
+`candidate` object again. The server compares its label and output digest with
+the run and rejects anything the run did not score (`409`). The run must have a
+verdict. The call judges one case and happens inside the request. The
+evaluation runner plays no part in it.
+
+The answer is `202` with the judgement: `state`, `ceiling_minor_units`,
+`actual_minor_units` and, when it succeeded, `result` with `verdict` (`pass`,
+`fail` or `unsure`), `score` (1 to 5), `uncertainty` (`low`, `medium` or
+`high`), the rubric, judge, provider and model versions and the token counts.
+`GET` on the same path lists up to 100 judgements of the run for any project
+member. Responses and stored rows hold no prompt, reference, candidate or model
+prose.
+
+| `state` | Meaning |
+| --- | --- |
+| `dispatching` | The send was committed and has no settlement yet. |
+| `succeeded` | A valid verdict is stored and the cost is settled. |
+| `failed` | The provider returned a complete text reply that is not the exact verdict. The cost is settled and no verdict is kept. |
+| `uncertain` | The request may have reached the provider, or the gateway rejected its reply (a tool call, an oversized response or usage above the bound). The reservation stays held. |
+
+### Limits
+
+| Limit | Value |
+| --- | --- |
+| Request body | 256 KiB, validated like a run submission |
+| Untrusted data sent | 12 KiB of compact JSON (`413` above it) |
+| Output tokens | 512 |
+| Cost ceiling per call | 100 US cents, reserved from the project budget before sending |
+| Provider time | 10 seconds, one attempt, no retries or redirects |
+| Judgements per run | 100 |
+| Concurrent calls, shared with replay | 4 in total, 2 per operator and project, across API replicas. One operator of two projects can hold all 4. |
+| Request bodies being read, shared with run submissions | 2 per operator and project, 4 in total |
+
+Amounts are rounded up to a whole cent, so a cheap call still costs one cent of
+budget. A repeat with the same key and body returns the same judgement and sends
+nothing. While a case of a run is `dispatching` or `uncertain`, any new request
+for it returns `409`, whoever asks and whatever the key.
+
+### Deleted and hidden runs
+
+Once the run or a source trace of its revision is deleted, marked for deletion
+or older than the trace expiry boundary, `GET` and `POST` answer `404`,
+including a repeat of an accepted key. A deletion before the send is committed
+stops the send. A deletion during the provider call keeps no verdict: the job
+settles its real cost, or stays `uncertain` if the response is lost.
+
+The `404` for a deleted trace does not cover a run created after that deletion
+completed. Such a run is readable, but the deleted case has no content left and
+cannot be sent.
+[Retention](../../../../docs/OPERATIONS.md#retention-and-deletion) removes
+verdicts with their run and keeps unresolved judge jobs.
+
+### What is sent and what can go wrong
+
+The system message is a fixed, versioned rubric. The user message is one JSON
+document with the case `input` as `request`, `expected_output` as `reference`
+and the candidate output. No tools are offered and a reply with a tool call is
+rejected. Content with a credential shape or a sensitive key is refused and not
+sent. Permissions, the approved model, the price, the session and the captured
+snapshot are checked again in the transaction that commits the send. A change
+after that commit does not stop a request in flight.
+
+- Text inside the data can still steer the model. Separating it from the
+  instructions lowers that risk and does not remove it, so treat a verdict as a
+  hint and never as a gate.
+- `uncertainty` is the model's own report. It is not calibrated.
+- Verdicts can differ between calls and between provider model updates. The
+  model ID and the judge version are stored, not the provider's internal build.
+- Credential detection is pattern based and cannot find every secret.
+- A model refusal returned without text, a content filter stop and a provider
+  error status such as 4xx or 429 also leave the job `uncertain`: the
+  reservation stays held and the case stays blocked. A refusal written as
+  ordinary text settles as `failed`.
+- No command reconciles an uncertain judgement. A trusted caller of the
+  [job service](../jobs/README.md) does it, as for replay. Scoring the same
+  candidate as a new run creates a new case that can be sent again, so check
+  the provider's billing first.

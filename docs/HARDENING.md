@@ -66,7 +66,7 @@ The stack has no TLS of its own. A reverse proxy on the same host terminates TLS
 | `/healthz`, `/readyz` | **Never** | Probes for the host. They answer anonymously. |
 | The operator `GET /metrics` listener | **Never** | Plain HTTP, no authentication, bound to loopback or a private address. |
 | PostgreSQL on `5432` | **Never** | No port is published. Do not add one. |
-| Runner, debug or documentation routes | **Never** | The shipped stack has no separate runner: replay dispatch runs in the API process and is off until you configure a provider. The API has no debug routes and its docs and schema routes answer `404`. |
+| Runner, debug or documentation routes | **Never** | The shipped stack has no separate runner: replay and model judge dispatch run in the API process and are off until you configure a provider (the judge also needs a per-project approval). The API has no debug routes and its docs and schema routes answer `404`. |
 | `127.0.0.1:3000` and `127.0.0.1:8000` on a non-loopback address | **Never** | Keep the `127.0.0.1:` prefix in `ports`. |
 
 ### 1.2 Application settings for a public hostname

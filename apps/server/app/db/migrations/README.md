@@ -10,6 +10,7 @@ Revision `0009_replay` adds project replay opt-in and immutable replay results.
 Revision `0010_eval_runs` adds immutable regression runs, candidate outputs, per-case results and verdicts.
 Revision `0011_ingest_quota` adds shared ingest quota buckets and an index over unfinished jobs.
 Revision `0012_retention` adds expiry boundaries, deletion markers, retention events and the trace deletion function.
+Revision `0013_judge` adds the model judge opt-in, the `judge` job operation and advisory verdicts.
 Run migrations with the designated schema owner. Supply its
 `postgresql+asyncpg` URL through `NOINXTRACE_DATABASE_URL`.
 

@@ -15,6 +15,7 @@ from app.db.models import (
     DatasetCase,
     DatasetRevision,
     DeletedSpan,
+    EvalJudgement,
     EvalResult,
     EvalRun,
     EvalRunOutput,
@@ -72,12 +73,13 @@ async def reconcile_trace(db: AsyncSession, project_id: UUID, trace_id: UUID) ->
 async def _drop_jobs(db: AsyncSession, project_id: UUID, job_ids: list[UUID]) -> int:
     # All job writers take the shared project lock before job or budget rows.
     # Dispatched and uncertain jobs never reach this helper.
-    await db.execute(
-        sa.delete(ReplayResult).where(
-            ReplayResult.project_id == project_id,
-            ReplayResult.job_id.in_(job_ids),
+    for result_table in (ReplayResult, EvalJudgement):
+        await db.execute(
+            sa.delete(result_table).where(
+                result_table.project_id == project_id,
+                result_table.job_id.in_(job_ids),
+            )
         )
-    )
     removed = (
         await db.execute(
             sa.delete(Job)
@@ -136,35 +138,31 @@ async def _drop_runs(db: AsyncSession, project_id: UUID, candidates, limit: int)
         if index and total > limit:
             del run_ids[index:]
             break
+    # A run's own job and its judge jobs, which point at it without a foreign
+    # key. Dispatched and uncertain ones stay: they hold ids, digests and
+    # amounts only, and can still be reconciled after the run is gone.
+    removable = (
+        Job.project_id == project_id,
+        sa.or_(
+            sa.and_(Job.operation == "evaluation", Job.grant_id.in_(run_ids)),
+            sa.and_(Job.operation == "judge", Job.source_id.in_(run_ids)),
+        ),
+        Job.state.in_(_PRE_DISPATCH + _TERMINAL),
+    )
+    # The evaluation job goes last: a run that survives between batches is
+    # unreadable without it.
     job_ids = list(
         await db.scalars(
             sa.select(Job.id)
-            .where(
-                Job.project_id == project_id,
-                Job.operation == "evaluation",
-                Job.grant_id.in_(run_ids),
-                Job.state.in_(_PRE_DISPATCH + _TERMINAL),
-            )
-            .order_by(Job.id)
+            .where(*removable)
+            .order_by(Job.operation == "evaluation", Job.id)
             .limit(limit)
         )
     )
     if job_ids:
         await _drop_jobs(db, project_id, job_ids)
-        # At most one normal job per run. If legacy jobs share a run ID, keep
-        # the run until the next batch can drain the rest.
-        if await db.scalar(
-            sa.select(
-                sa.select(Job.id)
-                .where(
-                    Job.project_id == project_id,
-                    Job.operation == "evaluation",
-                    Job.grant_id.in_(run_ids),
-                    Job.state.in_(_PRE_DISPATCH + _TERMINAL),
-                )
-                .exists()
-            )
-        ):
+        # Keep the runs until later batches have drained the rest of their jobs.
+        if await db.scalar(sa.select(sa.select(Job.id).where(*removable).exists())):
             return len(job_ids)
     for child_table in (EvalRunOutput, EvalResult, EvalSummary):
         await db.execute(
@@ -395,13 +393,18 @@ async def _jobs(db, project_id, cutoff, limit):
                 Job.project_id == project_id,
                 Job.created_at < cutoff,
                 Job.state.in_(_TERMINAL),
-                # An evaluation's lifetime is set by the run policy.
+                # The run policy sets the lifetime of a run's own job and of its
+                # judge jobs, so a verdict never goes before its run.
                 sa.or_(
                     Job.operation == "replay",
                     ~sa.select(EvalRun.id)
                     .where(
                         EvalRun.project_id == project_id,
-                        EvalRun.id == Job.grant_id,
+                        EvalRun.id
+                        == sa.case(
+                            (Job.operation == "judge", Job.source_id),
+                            else_=Job.grant_id,
+                        ),
                     )
                     .exists(),
                 ),
