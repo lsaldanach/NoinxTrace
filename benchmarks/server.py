@@ -60,11 +60,13 @@ LIMITS = {
 class Recorder:
     """Stands in for a pool's ``Duration`` and keeps every checkout wait."""
 
-    def __init__(self) -> None:
+    def __init__(self, warmup: float = 0.0) -> None:
         self.samples: list[float] = []
+        self.since = time.perf_counter() + warmup
 
     def observe(self, seconds: float) -> None:
-        self.samples.append(seconds)
+        if time.perf_counter() >= self.since:
+            self.samples.append(seconds)
 
 
 def stored_payloads() -> list[tuple[str, str]]:
@@ -210,7 +212,6 @@ class Load:
     def reset(self) -> None:
         self.events: list[tuple[str, float, float, str]] = []
         self.acked_ids: list[str] = []
-        self.job_seconds: list[float] = []
 
     async def setup_jobs(self) -> None:
         for project in self.projects:
@@ -301,7 +302,6 @@ class Load:
         while time.perf_counter() - started < 15:
             await asyncio.sleep(0.1)
             if await self.state(number, run) == "completed":
-                self.job_seconds.append(time.perf_counter() - started)
                 return "200"
         return "unfinished"
 
@@ -309,8 +309,10 @@ class Load:
 class Run:
     """One scenario: scheduled arrivals, stop checks and an optional outage."""
 
-    def __init__(self, load: Load, cluster: Cluster, plan: dict) -> None:
+    def __init__(self, load: Load, cluster: Cluster, plan: dict, warmup: float) -> None:
         self.load, self.cluster, self.plan = load, cluster, plan
+        self.warmup = warmup
+        self.cancelled = 0
         self.tasks: set[asyncio.Task] = set()
         self.shed = Counter()
         self.stop_reason: str | None = None
@@ -336,7 +338,7 @@ class Run:
             if pause > 0:
                 await asyncio.sleep(pause)
             if sum(1 for t in self.tasks if t.get_name() == name) >= MAX_OUTSTANDING:
-                self.shed[name] += 1
+                self.shed[name] += due >= self.warmup
             else:
                 task = asyncio.create_task(self._call(name, number, due), name=name)
                 self.tasks.add(task)
@@ -372,8 +374,8 @@ class Run:
     async def _interrupt(self) -> None:
         down, up = self.plan["outage"]
         await asyncio.sleep(down)
-        await asyncio.to_thread(self.cluster.stop, "immediate")
         self.outage["down_at"] = time.perf_counter() - self.start
+        await asyncio.to_thread(self.cluster.stop, "immediate")
         await asyncio.sleep(up - down)
         begin = time.perf_counter()
         self.outage["start_at"] = begin - self.start
@@ -390,7 +392,11 @@ class Run:
             *(self._stream(name) for name in ("ingest", "search", "jobs")), *extra
         )
         if self.tasks:
-            await asyncio.wait(set(self.tasks), timeout=30)
+            _, pending = await asyncio.wait(set(self.tasks), timeout=30)
+            self.cancelled = len(pending)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
         watcher.cancel()
         with suppress(asyncio.CancelledError):
             await watcher
@@ -417,6 +423,21 @@ async def stranded_job(load: Load, cluster: Cluster, idle: float) -> dict:
     return {"attempt": 5, "idle_seconds": idle, "state": "completed"}
 
 
+async def settle_jobs(query) -> int:
+    """Wait up to 60 s for the runner to finish; return what is still pending."""
+    for _ in range(60):
+        pending = (
+            await query(
+                "SELECT count(*) FROM public.jobs "
+                "WHERE state IN ('queued', 'leased', 'dispatching')"
+            )
+        )[0][0]
+        if not pending:
+            break
+        await asyncio.sleep(1)
+    return pending
+
+
 def summarize_streams(events, warmup: float, shed: Counter, seconds: float) -> dict:
     result = {}
     for name in ("ingest", "search", "jobs"):
@@ -433,16 +454,22 @@ def summarize_streams(events, warmup: float, shed: Counter, seconds: float) -> d
     return result
 
 
-def recovery_report(events, outage: dict) -> dict:
+def recovery_report(events, outage: dict, warmup: float) -> dict:
     """Time from the database start until requests behave as before the outage."""
     down, up = outage["down_at"], outage["start_at"]
-    before = [e[2] for e in events if e[0] == "ingest" and e[1] < down - 1]
+    before = [
+        e[2]
+        for e in events
+        if e[0] == "ingest" and e[3] == "200" and e[1] >= warmup and e[1] + e[2] < down
+    ]
     limit = 2 * stats.percentile(before, 95)
     ingest = sorted((e for e in events if e[0] == "ingest"), key=lambda e: e[1])
     completions = [e[1] + e[2] for e in ingest if e[3] == "200" and e[1] + e[2] >= up]
     ordered = [e for e in ingest if e[1] >= up]
     normal = None
     for index, event in enumerate(ordered):
+        if event[1] + 5 > ingest[-1][1]:
+            break
         window = [e for e in ordered[index:] if e[1] < event[1] + 5]
         if all(e[3] == "200" and e[2] <= limit for e in window):
             normal = event[1] + event[2]
@@ -456,7 +483,11 @@ def recovery_report(events, outage: dict) -> dict:
         "seconds_to_normal": None if normal is None else round(normal - up, 2),
         "normal_means": f"5 s of successes, each under {round(limit * 1000)} ms",
         "failed_from_outage_on": dict(
-            Counter(f"{e[0]}:{e[3]}" for e in events if e[1] >= down and e[3] != "200")
+            Counter(
+                f"{e[0]}:{e[3]}"
+                for e in events
+                if e[1] + e[2] >= down and e[3] != "200"
+            )
         ),
     }
 
@@ -512,11 +543,14 @@ async def bench(args, cluster: Cluster) -> dict:
                     plan["outage"] = (4, 6)
             warmup = 2.0 if args.quick else 5.0
             load.reset()
-            waits = {"request_pool": Recorder(), "slot_pool": Recorder()}
+            waits = {
+                "request_pool": Recorder(warmup),
+                "slot_pool": Recorder(warmup),
+            }
             request_pool.wait, slot_pool.wait = waits.values()
             before = await sizes()
             cpu = time.process_time()
-            run = Run(load, cluster, plan)
+            run = Run(load, cluster, plan, warmup)
             await run.execute(database_size)
             cpu = time.process_time() - cpu
             after = await sizes()
@@ -526,6 +560,7 @@ async def bench(args, cluster: Cluster) -> dict:
             jobs = await query(
                 "SELECT state, count(*) FROM public.jobs GROUP BY state ORDER BY state"
             )
+            unsettled = await settle_jobs(query)
             new_spans = after["spans"] - before["spans"]
             grown = after["database"] - before["database"]
             result = {
@@ -533,10 +568,10 @@ async def bench(args, cluster: Cluster) -> dict:
                 "warmup_seconds": warmup,
                 "seconds": round(run.seconds, 1),
                 "stopped_by": run.stop_reason,
+                "requests_cancelled": run.cancelled,
                 "streams": summarize_streams(
                     load.events, warmup, run.shed, run.seconds
                 ),
-                "job_completion_s": stats.summarize(load.job_seconds),
                 "pool_wait_ms": {
                     key: stats.summarize(value.samples, scale=0.001)
                     for key, value in waits.items()
@@ -553,9 +588,10 @@ async def bench(args, cluster: Cluster) -> dict:
                     "after": round(after["wal"] / 1024**2, 1),
                 },
                 "job_states_cumulative": dict(tuple(row) for row in jobs),
+                "jobs_unsettled_after_60s": unsettled,
             }
             if "outage" in plan and "start_at" in run.outage:
-                result["recovery"] = recovery_report(load.events, run.outage)
+                result["recovery"] = recovery_report(load.events, run.outage, warmup)
                 result["stranded_job"] = await stranded_job(
                     load, cluster, 5 if args.quick else args.stranded_idle
                 )
