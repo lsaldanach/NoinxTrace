@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.http import forbidden, request_id_of, unauthenticated
 from app.core.authorization import Action, Credential, Role, is_allowed
+from app.core.crypto import KeyRing
 from app.core.ingest_keys import IngestKeyService, InvalidIngestKey, Peppers
 from app.core.passwords import PasswordService
 from app.core.sessions import (
@@ -38,6 +39,7 @@ class AppContext:
     passwords: PasswordService
     sessions: SessionService
     ingest_keys: IngestKeyService
+    keyring: KeyRing | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,6 +6,8 @@ Run them with ``NOINXTRACE_DATABASE_URL`` set to the schema owner, on the host.
 The password is typed at a hidden prompt or generated and printed once to the
 terminal. It never appears in arguments, the environment, files or logs.
 ``set-search`` switches the opt-in text projection of one project.
+``encrypt-project``, ``rotate-data-key``, ``rewrap-keys`` and
+``encryption-status`` manage capture encryption; see docs/ENCRYPTION.md.
 ``regress`` runs one queued regression run offline and reports it by exit status:
 0 passed, 10 regressed, 20 infrastructure error, 30 cancelled, 40 still pending.
 Usage errors exit 2 and any other failure exits 1. It never calls a provider.
@@ -23,6 +25,7 @@ from uuid import UUID
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import encryption
 from app.core import ingest_keys
 from app.core.bootstrap import (
     BootstrapError,
@@ -30,11 +33,12 @@ from app.core.bootstrap import (
     generate_password,
     set_password,
 )
+from app.core.crypto import load_keyring
 from app.core.passwords import PasswordPolicyError, PasswordService
 from app.core.settings import SettingsError, load_password_settings
 from app.db.session import create_database_engine, create_session_factory
 from app.evaluation.cli import add_regress_command, run_regress
-from app.ingest.search_text import set_search_enabled
+from app.ingest.search_text import SearchEncrypted, set_search_enabled
 from app.recovery import quarantine_outbound, revoke_restored_key
 from app.retention import DATA_CLASSES, MAX_BATCH_SIZE, reconcile_trace, sweep
 
@@ -105,6 +109,32 @@ def _parser() -> argparse.ArgumentParser:
     revoke.add_argument("--project-id", required=True, type=UUID)
     revoke.add_argument("--public-id", required=True, type=_public_id)
     revoke.add_argument("--apply", action="store_true", required=True)
+    for name, description in (
+        ("encrypt-project", "start or resume capture encryption of a project"),
+        ("rotate-data-key", "start or resume a data key rotation of a project"),
+    ):
+        command = commands.add_parser(name, help=description)
+        command.add_argument("--project-id", required=True, type=UUID)
+        command.add_argument(
+            "--batch-size",
+            type=int,
+            choices=range(1, encryption.MAX_BATCH_SIZE + 1),
+            default=50,
+            metavar="1..100",
+        )
+        command.add_argument(
+            "--batches",
+            type=int,
+            choices=range(1, 10_001),
+            default=10_000,
+            metavar="1..10000",
+        )
+        command.add_argument("--apply", action="store_true", required=True)
+    rewrap = commands.add_parser(
+        "rewrap-keys", help="rewrap project keys under the current operator key"
+    )
+    rewrap.add_argument("--apply", action="store_true", required=True)
+    commands.add_parser("encryption-status", help="list keys in use, no key material")
     return parser
 
 
@@ -156,6 +186,10 @@ async def _run_search(args: argparse.Namespace) -> None:
         found = await set_search_enabled(
             create_session_factory(engine), project_id, args.enabled
         )
+    except SearchEncrypted:
+        raise BootstrapError(
+            "This project is encrypted; text search is not available for it"
+        ) from None
     finally:
         await engine.dispose()
     if not found:
@@ -233,6 +267,53 @@ async def _run_recovery(args: argparse.Namespace) -> None:
         print("This copy has no such key in that project. Nothing changed.")
 
 
+async def _run_encryption(args: argparse.Namespace) -> None:
+    ring = load_keyring()
+    if ring is None and args.command != "encryption-status":
+        raise BootstrapError("Configure NOINXTRACE_KEKS_FILE or NOINXTRACE_KEKS")
+    engine = create_database_engine()
+    factory = create_session_factory(engine)
+    try:
+        if args.command == "encryption-status":
+            for row in await encryption.encryption_status(factory):
+                project, state, kek_id, data, fingerprint = row
+                print(
+                    f"project={project} state={state} operator_key={kek_id} "
+                    f"data_keys={data} fingerprint_keys={fingerprint}"
+                )
+        elif args.command == "rewrap-keys":
+            total = await encryption.rewrap_keys(factory, ring)
+            print(f"Rewrapped {total} keys under operator key {ring.current}.")
+        else:
+            run = (
+                encryption.encrypt_project
+                if args.command == "encrypt-project"
+                else encryption.rotate_data_key
+            )
+            total, done = await run(
+                factory,
+                ring,
+                args.project_id,
+                batch_size=args.batch_size,
+                batches=args.batches,
+            )
+            print(f"Rewrote {total} spans.")
+            if not done:
+                print("Not finished: batch limit reached. Run the command again.")
+            elif args.command == "rotate-data-key":
+                print("Data key rotation complete; unused data keys deleted.")
+            else:
+                print(
+                    "Encryption active. Search, replay and captured dataset cases "
+                    "are unavailable for this project. Earlier plaintext can remain "
+                    "in WAL, dead rows and older backups; see docs/ENCRYPTION.md."
+                )
+    except ValueError as error:
+        raise BootstrapError(str(error)) from None
+    finally:
+        await engine.dispose()
+
+
 def _timed_out(error: Exception) -> bool:
     # PostgreSQL query_canceled (statement_timeout) and lock_not_available.
     state = getattr(getattr(error, "orig", None), "sqlstate", None)
@@ -262,6 +343,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             asyncio.run(_run_search(args))
         elif args.command in ("retention", "reconcile-deletion"):
             asyncio.run(_run_retention(args))
+        elif args.command in (
+            "encrypt-project",
+            "rotate-data-key",
+            "rewrap-keys",
+            "encryption-status",
+        ):
+            asyncio.run(_run_encryption(args))
         elif args.command in ("quarantine-outbound", "revoke-key"):
             asyncio.run(_run_recovery(args))
         else:

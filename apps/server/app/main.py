@@ -34,6 +34,7 @@ from app.api.v1 import (
     traces,
 )
 from app.api.v1.deps import AppContext
+from app.core.crypto import load_keyring
 from app.core.ingest_keys import (
     IngestKeyService,
     Peppers,
@@ -87,6 +88,8 @@ def create_app(
         passwords=passwords,
         sessions=SessionService(settings, passwords, session_factory),
         ingest_keys=IngestKeyService(peppers, rotation_overlap=load_rotation_overlap()),
+        # Optional: only encrypted projects need it, and they fail closed without.
+        keyring=load_keyring(),
     )
 
     if evaluation_autostart is None:

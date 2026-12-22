@@ -66,6 +66,7 @@ async def export_traces(
                 principal.project_id,
                 batch,
                 request.app.state.metrics,
+                context.keyring,
             )
     except IngestError as error:
         if error.pointer is None:

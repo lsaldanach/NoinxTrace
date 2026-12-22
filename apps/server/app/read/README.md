@@ -150,6 +150,9 @@ Zipf vocabulary, four projects).
 
 ### Known limits
 
+* **Encrypted projects have no text search.** See
+  [encryption](../../../../docs/ENCRYPTION.md). The fingerprint remark below
+  does not apply to them: their fingerprints are keyed.
 * **The GIN index is global, not project-scoped.** One index spans all projects,
   so a term common in one project and rare in another can scan many foreign
   entries before the `project_id` filter applies. The 2 s `statement_timeout`,

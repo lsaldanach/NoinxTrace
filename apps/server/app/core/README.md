@@ -129,6 +129,12 @@ wait measures checkout attempts, including new connection setup and timeouts.
 The gauge reports checked-out connections on the API's instrumented pool.
 There are no job series until NT-21 provides a persisted queue.
 
+## Capture encryption
+
+`crypto.py` holds the AES-256-GCM sealing, key wrapping and loading of
+`NOINXTRACE_KEKS` or `NOINXTRACE_KEKS_FILE`. Its errors carry no key material or
+captured text. See [encryption](../../../../docs/ENCRYPTION.md).
+
 ## Planned contents
 
 Quotas, safe outbound policy and provider registry modules.

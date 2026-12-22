@@ -68,6 +68,10 @@ _CREDENTIAL = re.compile(
 )
 
 
+class SearchEncrypted(Exception):
+    """Text search is not available for a project with capture encryption."""
+
+
 def _sensitive_key(key: str) -> bool:
     folded = key.casefold().replace("_", "").replace("-", "")
     return any(word in folded for word in _SENSITIVE_KEYS)
@@ -219,11 +223,16 @@ async def set_search_enabled(
 ) -> bool:
     """Switch search for a project. Turning it off deletes every projected row.
 
-    Returns False for an unknown project. Run it as the schema owner: the runtime
+    Returns False for an unknown project. An encrypted project cannot enable it:
+    the projection is plaintext, so ``SearchEncrypted`` is raised. Run it as the schema owner: the runtime
     role cannot update projects or delete projection rows.
     """
     async with sessions() as db, db.begin():
         await lock_search_project(db, project_id, shared=False)
+        if enabled and await db.scalar(
+            sa.select(Project.encryption_state).where(Project.id == project_id)
+        ):
+            raise SearchEncrypted
         found = await db.scalar(
             sa.update(Project)
             .where(Project.id == project_id)

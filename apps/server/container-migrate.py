@@ -97,6 +97,17 @@ GRANTS = (
     END;
     $judge_grants$;
     """,
+    # The runtime reads wrapped keys and counts their uses, and cannot create,
+    # replace or delete one.
+    """
+    DO $key_grants$
+    BEGIN
+        IF to_regclass('public.project_keys') IS NOT NULL THEN
+            GRANT SELECT, UPDATE (uses) ON public.project_keys TO noinxtrace_runtime;
+        END IF;
+    END;
+    $key_grants$;
+    """,
     "GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime",
     "GRANT SELECT, INSERT, UPDATE (units, refilled_at) ON public.ingest_quota_buckets TO noinxtrace_runtime",
     "GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime",

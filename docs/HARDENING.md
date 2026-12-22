@@ -267,10 +267,11 @@ A client address in the proxy log can be personal data. Set its retention to wha
 | `owner_password` | `.compose-secrets/`, mounted in `db` and `migrate` | Schema and data changes. Rotate (2.6). |
 | `runtime_password` | `.compose-secrets/`, mounted in `db` and `api` | The [runtime grants](../apps/server/app/db/README.md#runtime-grants): read and insert of trace data. Rotate (2.6). |
 | `ingest_pepper` | `.compose-secrets/`, mounted in `api` | The HMAC key of ingest keys, cursors and replay tokens. Losing it ends every ingest key. A leak together with a database read helps forge keys. Rotate (2.5). |
+| Capture encryption keys (optional) | A file you mount as described in [encryption](ENCRYPTION.md#configure-the-operator-key). | Losing them makes sealed content unrecoverable. For a leak, see [that procedure](ENCRYPTION.md#a-leaked-operator-key). |
 | Ingest keys `nxt_<public id>_<secret>` | The client applications. The database keeps a keyed digest only. | Revoke the key (2.3). |
 | Administrator password | An Argon2id hash in `principals` | Replace it (2.4). |
 
-There is no separate "operator key" in the shipped stack. The operator signs in as an administrator with a password and a server-side session, and holds the credentials above. An operator-held key that encrypts captured content at rest is planned work (NT-42) and does not exist.
+There is no separate "operator key" in the shipped stack. The operator signs in as an administrator with a password and a server-side session, and holds the credentials above. A separate operator-held key exists only if you enable [encryption of captured content](ENCRYPTION.md) for a project.
 
 **Gap.** The replay provider key is read only from `NOINXTRACE_REPLAY_OPENAI_API_KEY` in the process environment. There is no `_FILE` form, so under Compose it would sit in the container environment and in `docker inspect`. The shipped stack never sets it. Leave replay off until a file-backed form exists, or accept that exposure knowingly.
 
@@ -433,6 +434,7 @@ Overwrite the mounted file in place to preserve its inode and permissions. If th
 | --- | --- | --- |
 | The database | A logical dump in custom format (3.2) | Encrypted, off the host |
 | `.compose-secrets/` (pepper above all) | An encrypted copy | Separate from the database backups and from their key. Without the pepper every ingest key must be reissued. |
+| Capture encryption keys, if used | An encrypted copy | Separate from the database backups and from their key. Keep every key that a retained backup is wrapped under. [Loss is unrecoverable](ENCRYPTION.md#custody-and-loss). |
 | Override files, proxy configuration, the record of the deployed commit | In a private repository or encrypted store | The certificate private key follows your certificate process |
 | Container images | Not backed up. Rebuild from the recorded commit. | None |
 
