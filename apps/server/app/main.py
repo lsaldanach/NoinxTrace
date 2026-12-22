@@ -24,6 +24,7 @@ from app.api.v1 import (
     eval_runs,
     ingest,
     ingest_keys,
+    judge,
     metrics,
     otlp,
     playground,
@@ -140,6 +141,7 @@ def create_app(
     app.include_router(metrics.router)
     app.include_router(datasets.router)
     app.include_router(eval_runs.router)
+    app.include_router(judge.router)
     app.include_router(playground.router)
     health.install(app)
     if settings.otlp_enabled:

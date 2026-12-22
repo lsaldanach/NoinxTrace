@@ -102,3 +102,12 @@ authorized dataset read and must retain tombstoned cases as unavailable in
 the denominator. The [regression runner](../evaluation/README.md) owns
 off-event-loop scheduling, aggregate work limits, version provenance and
 persistence.
+
+## Judge rubrics
+
+`app.evaluators.judge` holds the versioned rubrics, the request framing and the
+strict verdict parser for the opt-in [model judge](../evaluation/README.md#model-judge).
+It is pure and calls nothing. A published rubric version never changes. Add a
+new number, and raise `JUDGE_VERSION` when the framing or the verdict schema
+changes. `parse_verdict` accepts only one JSON object of at most 256 bytes with
+exactly `verdict`, `score` and `uncertainty`.

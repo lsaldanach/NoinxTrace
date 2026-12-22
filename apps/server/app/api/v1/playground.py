@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal
 from hashlib import sha256
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -22,16 +22,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.http import ApiError, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
+from app.api.v1.paid import cents, price_active, session_live
 from app.api.v1.read_access import not_found, read_transaction, summary_access
 from app.core.authorization import Action, Credential, is_allowed
 from app.core.ingest_keys import Peppers
-from app.core.sessions import session_digest
 from app.db.admission import PREVIEW_SLOTS, AdmissionBusy, held_slot
 from app.db.models import (
-    BrowserSession,
     Job,
     Price,
-    Principal,
     Project,
     ProjectJobBudget,
     ReplayResult,
@@ -161,24 +159,6 @@ async def replay_access(
 ReplayAccess = Annotated[ProjectAccess, Depends(replay_access)]
 
 
-def _session_live(request: Request, access: ProjectAccess) -> sa.ColumnElement[bool]:
-    idle = timedelta(seconds=get_context(request).settings.session_idle_seconds)
-    now = sa.func.statement_timestamp()
-    return (
-        sa.select(BrowserSession.token_digest)
-        .join(Principal, Principal.id == BrowserSession.principal_id)
-        .where(
-            BrowserSession.token_digest == session_digest(access.auth.token),
-            BrowserSession.principal_id == access.auth.principal.principal_id,
-            BrowserSession.revoked_at.is_(None),
-            BrowserSession.expires_at > now,
-            BrowserSession.last_seen_at > now - idle,
-            Principal.disabled_at.is_(None),
-        )
-        .exists()
-    )
-
-
 async def _policy(db: AsyncSession, request: Request, access: ProjectAccess) -> None:
     context = get_context(request)
     role = await context.sessions.role_in_project(
@@ -189,7 +169,7 @@ async def _policy(db: AsyncSession, request: Request, access: ProjectAccess) -> 
             sa.and_(
                 Project.replay_enabled,
                 Project.search_text_enabled,
-                _session_live(request, access),
+                session_live(request, access),
             )
         ).where(Project.id == access.project_id)
     )
@@ -266,7 +246,7 @@ async def _plan(
         or amount > Decimal(MAX_CEILING_CENTS).scaleb(-2)
     ):
         raise _conflict()
-    ceiling = _cents(amount)
+    ceiling = cents(amount)
     fingerprint = _digest(
         [
             before,
@@ -301,10 +281,6 @@ async def _plan(
         ceiling,
         fingerprint,
     )
-
-
-def _cents(amount: Decimal) -> int:
-    return int(amount.scaleb(2).to_integral_value(rounding=ROUND_CEILING))
 
 
 @router.post("/preview")
@@ -490,36 +466,9 @@ async def confirm(request: Request, access: ReplayAccess) -> JSONResponse:
     def dispatch_guard() -> sa.ColumnElement[bool]:
         assert plan is not None
         now = sa.func.statement_timestamp()
-        active_price_id = (
-            sa.select(Price.id)
-            .where(
-                Price.provider == plan.route.provider,
-                Price.model == plan.route.model,
-                Price.effective_from <= now,
-            )
-            .order_by(Price.effective_from.desc())
-            .limit(1)
-            .correlate(None)
-            .scalar_subquery()
-        )
-        valid_price = (
-            sa.select(Price.id)
-            .where(
-                Price.id == active_price_id,
-                Price.id == plan.price.id,
-                Price.version == plan.price.version,
-                Price.currency == plan.price.currency,
-                Price.input_per_million == plan.price.input_per_million,
-                Price.output_per_million == plan.price.output_per_million,
-                Price.effective_from == plan.price.effective_from,
-                Price.effective_until.is_not_distinct_from(plan.price.effective_until),
-                sa.or_(Price.effective_until.is_(None), Price.effective_until > now),
-            )
-            .exists()
-        )
         return sa.and_(
             now < datetime.fromtimestamp(int(expiry), UTC),
-            valid_price,
+            price_active(plan.route, plan.price),
             _source(intent.project_id, edits)
             .where(Span.created_at == plan.source_created_at)
             .exists(),
@@ -530,7 +479,7 @@ async def confirm(request: Request, access: ReplayAccess) -> JSONResponse:
                 Project.search_text_enabled,
             )
             .exists(),
-            _session_live(request, access),
+            session_live(request, access),
         )
 
     # Already committed duplicates can read their handle even at worker capacity.
@@ -653,7 +602,7 @@ async def _send_and_settle(
 
     await jobs.complete(
         lease,
-        actual_units=_cents(amount),
+        actual_units=cents(amount),
         result_id=lease.job_id,
         save_result=save_result,
     )

@@ -20,7 +20,9 @@ from app.lifecycle_scope import trace_is_live
 _MAX_UNITS = (1 << 63) - 1
 _KEY = re.compile(r"[!-~]{1,128}")
 _CURRENCY = re.compile(r"[A-Z]{3}")
-Operation = Literal["replay", "evaluation"]
+Operation = Literal["replay", "evaluation", "judge"]
+# Operations that call a provider inline. They share the dispatch slots.
+_INLINE = ("replay", "judge")
 REPLAY_GLOBAL_SLOTS = 4
 REPLAY_ACTOR_SLOTS = 2
 
@@ -49,7 +51,7 @@ class JobIntent:
     ceiling_units: int
 
     def __post_init__(self) -> None:
-        if self.operation not in ("replay", "evaluation"):
+        if self.operation not in ("replay", "evaluation", "judge"):
             raise ValueError("unsupported job operation")
         if not isinstance(self.request_digest, bytes) or len(self.request_digest) != 32:
             raise ValueError("expected a 32-byte request digest")
@@ -174,13 +176,13 @@ class JobService:
         *,
         dispatch_guard: Callable[[], sa.ColumnElement[bool]],
     ) -> tuple[UUID, Lease | None]:
-        """Commit a reservation and a single dispatch marker for inline replay.
+        """Commit a reservation and a single dispatch marker for an inline call.
 
         Only the first successful commit returns a lease. The caller
         authenticates duplicates before loading the original handle.
         """
-        if intent.operation != "replay":
-            raise ValueError("inline dispatch requires a replay")
+        if intent.operation not in _INLINE:
+            raise ValueError("inline dispatch requires a replay or a judge")
         return await self._submit(
             intent, idempotency_key, dispatch_guard=dispatch_guard
         )
@@ -200,7 +202,7 @@ class JobService:
             await db.execute(
                 sa.select(Job.project_id, Job.actor_id)
                 .where(
-                    Job.operation == "replay",
+                    Job.operation.in_(_INLINE),
                     Job.state == "dispatching",
                     Job.lease_until > await self._now(db),
                 )

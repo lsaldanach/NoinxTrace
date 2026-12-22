@@ -16,7 +16,8 @@ from app.db.models import Project, Span, Trace
 STARTED_AT = datetime(2025, 1, 1, tzinfo=UTC)
 BASELINE = "0001_baseline"
 INGEST_KEYS = "0002_ingest_keys"
-HEAD = "0012_retention"
+HEAD = "0013_judge"
+RETENTION = "0012_retention"
 EVAL_RUNS = "0010_eval_runs"
 RETENTION_TABLES = {"trace_deletions", "deleted_spans", "retention_events"}
 REPLAY = "0009_replay"
@@ -46,6 +47,7 @@ TABLES = (
         "eval_results",
         "eval_summaries",
         "ingest_quota_buckets",
+        "eval_judgements",
     }
 )
 
@@ -338,6 +340,33 @@ def test_eval_runs_round_trip_preserves_jobs_and_datasets(
     command.downgrade(alembic_config, REPLAY)
     assert public_tables(fresh_database, db_connect) == before
     command.upgrade(alembic_config, EVAL_RUNS)
+    command.upgrade(alembic_config, HEAD)
+    command.check(alembic_config)
+
+
+def test_judge_upgrade_leaves_existing_projects_off(
+    fresh_database, alembic_config, db_connect
+):
+    async def seed():
+        async with db_connect(fresh_database) as connection, connection.begin():
+            await connection.execute(
+                sa.insert(Project).values(id=uuid4(), name="Synthetic project")
+            )
+
+    async def judge_model():
+        async with db_connect(fresh_database) as connection:
+            return (
+                await connection.exec_driver_sql("SELECT judge_model FROM projects")
+            ).scalar_one()
+
+    command.upgrade(alembic_config, RETENTION)
+    asyncio.run(seed())
+    before = public_tables(fresh_database, db_connect)
+    command.upgrade(alembic_config, HEAD)
+    assert asyncio.run(judge_model()) is None
+    assert public_tables(fresh_database, db_connect) == before | {"eval_judgements"}
+    command.downgrade(alembic_config, RETENTION)
+    assert public_tables(fresh_database, db_connect) == before
     command.upgrade(alembic_config, HEAD)
     command.check(alembic_config)
 

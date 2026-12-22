@@ -29,8 +29,8 @@ replica. These limits are deployment-wide:
 | Project and key ingest quotas | `ingest_quota_buckets` rows, timed by the database clock |
 | Ingest requests in flight (`NOINXTRACE_INGEST_MAX_IN_FLIGHT`), and one project's quarter of it | Transaction advisory locks |
 | Searches per project, 2 by default | Transaction advisory locks |
-| Replay previews and evaluation submissions: 2 per operator and project, 4 of each in total | Transaction advisory locks |
-| Replay dispatches, 4 in total and 2 per operator | Unexpired `dispatching` jobs |
+| Replay previews and evaluation submissions: 2 per operator and project, 4 of each in total; a judge request takes an evaluation slot while its body is read | Transaction advisory locks |
+| Replay and judge dispatches together, 4 in total and 2 per operator and project | Unexpired `dispatching` jobs |
 | Login failures, job budgets and stored run limits | Existing tables |
 
 Adding replicas therefore adds availability and CPU, not allowance. Raise
@@ -93,6 +93,10 @@ A replay whose process died stays in `dispatching`, and its status reads
 `uncertain` once the lease expires. It no longer counts against the replay
 slots, but nothing calls the job recovery for replay, so its reserved budget
 stays held. This predates replica support.
+
+The opt-in [model judge](../apps/server/app/evaluation/README.md#model-judge)
+behaves the same way. Its unresolved marker also blocks another send for that
+case of that run.
 
 ### Connection arithmetic
 
@@ -215,17 +219,17 @@ With Compose, prefix it with `docker compose run --rm --no-deps migrate`. `--day
 
 | Class | Recommended starting days (minimum) | Age from | Removes |
 | --- | --- | --- | --- |
-| `traces` | 30 (1) | Trace start | Trace, spans, search text, usage estimates, replay jobs and results, captured dataset snapshots, and every evaluation run on a revision that captured from the trace |
+| `traces` | 30 (1) | Trace start | Trace, spans, search text, usage estimates, replay jobs and results, captured dataset snapshots, and every evaluation run on a revision that captured from the trace, with its judge verdicts and settled judge jobs |
 | `deletions` | none | — | The same, for traces marked through the API or by restore reconciliation |
-| `datasets` | 90 (1) | Revision creation | Revision, cases, snapshots and its evaluation runs, then datasets left without revisions |
-| `evaluations` | 30 (1) | Run creation | Run, outputs, results, summary and job, but never a run that another run still uses as its baseline |
-| `jobs` | 30 (1) | Job creation | Settled jobs and their replay results. Spent budget units stay counted |
+| `datasets` | 90 (1) | Revision creation | Revision, cases, snapshots and its evaluation runs (with their judge verdicts and settled judge jobs), then datasets left without revisions |
+| `evaluations` | 30 (1) | Run creation | Run, outputs, results, summary, job, judge verdicts and settled judge jobs, but never a run that another run still uses as its baseline |
+| `jobs` | 30 (1) | Job creation | Settled jobs and their replay results. A run's own job and its judge jobs stay as long as the run does, so a verdict never goes before its run. Spent budget units stay counted |
 | `markers` | 90 (90) | Completion of the deletion | Deletion markers older than both the age and the trace expiry boundary. Needs `traces` to have run |
 | `audit` | 90 (1) | Event time | Retention events |
 
 > **Baselines and CI.** The `evaluations` class keeps a baseline until every run that references it has expired. Deleting a trace (`deletions` or `traces`) and expiring traces or `datasets` do **not** wait: they remove every comparison built on that data, including newer runs and their baseline. A CI job that names a removed baseline then gets `409 conflict`, and `regress` on a removed or hidden run prints `No such run`. Create a new passing run and use it as the baseline.
 
-Each batch is one transaction that holds the project's lifecycle lock, so ingestion and job writes for that project wait for it. Ingestion waits at most 2 seconds and then answers `503` with `Retry-After`, storing nothing. The refused request frees its in-flight slot, but the quota it consumed is not returned, so a client that retries during a long sweep can reach `429`. The lock is in PostgreSQL and applies to every API replica and runner; job and evaluation writes wait without that 2 second limit, and a waiting submission keeps its [shared slot](#run-more-than-one-api-instance). A batch selects at most `--batch-size` (100 or fewer) traces' spans, jobs, snapshots, datasets, markers or events. Rows that hang from them go in the same transaction: a span's search text and usage estimate, a job's replay result, and a dataset revision's cases and snapshots (at most 50 each). An evaluation run is removed whole; a batch takes several only while their outputs and results fit in `--batch-size`, and one run alone can hold 50 outputs and 150 results. A trace needs several batches. The command stops when idle or after `--batches` (at most 10000); `Batch limit reached` means work remains. Repeating or interrupting it is safe. When a time limit cancels a batch, the command says so; nothing in that batch was applied, earlier batches stay, and a smaller `--batch-size` helps.
+Each batch is one transaction that holds the project's lifecycle lock, so ingestion and job writes for that project wait for it. Ingestion waits at most 2 seconds and then answers `503` with `Retry-After`, storing nothing. The refused request frees its in-flight slot, but the quota it consumed is not returned, so a client that retries during a long sweep can reach `429`. The lock is in PostgreSQL and applies to every API replica and runner; job and evaluation writes wait without that 2 second limit, and a waiting submission keeps its [shared slot](#run-more-than-one-api-instance). A run's judge jobs are deleted in the same batches before the run itself, at most `--batch-size` jobs per batch. A batch selects at most `--batch-size` (100 or fewer) traces' spans, jobs, snapshots, datasets, markers or events. Rows that hang from them go in the same transaction: a span's search text and usage estimate, a job's replay result, and a dataset revision's cases and snapshots (at most 50 each). An evaluation run is removed whole; a batch takes several only while their outputs and results fit in `--batch-size`, and one run alone can hold 50 outputs and 150 results. A trace needs several batches. The command stops when idle or after `--batches` (at most 10000); `Batch limit reached` means work remains. Repeating or interrupting it is safe. When a time limit cancels a batch, the command says so; nothing in that batch was applied, earlier batches stay, and a smaller `--batch-size` helps.
 
 **What is hidden at once.** A trace marked for deletion, and a trace or dataset revision older than the boundary that a `traces` or `datasets` run set, disappears from reads before cleanup finishes. The boundary only moves forward and cannot be undone by a longer `--days`. Evaluation runs, jobs and audit events stay visible until removed.
 
@@ -237,7 +241,7 @@ Each batch is one transaction that holds the project's lifecycle lock, so ingest
 
 **Local seed.** After a seeded trace is deleted or expired, running the seed again on the same database stops with `HTTP 409`. Seed an empty database instead.
 
-**What remains.** Content-free dataset cases (source IDs and position), deletion markers (project, trace, span IDs, time, reason and, for API requests, the actor), and retention events (project, class, count, time, and the age and boundary applied). A `traces` or `datasets` run that moves the boundary records an event even when it removes nothing, and so does each `reconcile-deletion`. Dispatched and uncertain jobs are kept until settled; job rows hold no captured content. Accounts, sessions, ingest keys, ingest quota buckets (a project ID, a key's public ID, a counter and a time), prices and proxy logs are outside this command.
+**What remains.** Content-free dataset cases (source IDs and position), deletion markers (project, trace, span IDs, time, reason and, for API requests, the actor), and retention events (project, class, count, time, and the age and boundary applied). A `traces` or `datasets` run that moves the boundary records an event even when it removes nothing, and so does each `reconcile-deletion`. Dispatched and uncertain jobs are kept until settled; job rows hold no captured content. That includes a judge job whose run was deleted: it holds its reservation until it is reconciled, and the `jobs` class can remove it once settled. Accounts, sessions, ingest keys, ingest quota buckets (a project ID, a key's public ID, a counter and a time), prices and proxy logs are outside this command.
 
 **Backups.** Live deletion does not reach backups. A deleted record survives in every copy taken before its cleanup until that copy expires, so the longest backup window is the real erasure delay. Keep backups for less than the `markers` age. Keep a record of markers outside the database and protect it like other operator records. Export it after each accepted deletion where you can, and at least as often as you back up:
 

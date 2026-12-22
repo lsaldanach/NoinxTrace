@@ -53,6 +53,7 @@ def test_lease_duration_is_bounded(duration):
 
 
 LATER_INDEXES = {
+    "ix_jobs_judge_source",
     "ix_jobs_evaluation_run",
     "ix_jobs_replay_source",
     "ix_jobs_terminal_created",
@@ -77,6 +78,8 @@ def test_jobs_migration_sql_matches_models_and_reverses_in_dependency_order(
         table = model.__table__
         expected = str(CreateTable(table).compile(dialect=dialect)).strip()
         for line in expected.splitlines():
+            if "ck_jobs_operation" in line:
+                continue  # widened by a later revision, checked below
             assert line.strip().rstrip(",") in upgrade
         for index in table.indexes:
             if index.name in LATER_INDEXES:
@@ -102,6 +105,13 @@ def test_jobs_migration_sql_matches_models_and_reverses_in_dependency_order(
     retention = config.output_buffer.getvalue()
     for name in ("ix_jobs_replay_source", "ix_jobs_terminal_created"):
         assert str(CreateIndex(indexes[name]).compile(dialect=dialect)) in retention
+
+    config.output_buffer = StringIO()
+    command.upgrade(config, "0012_retention:0013_judge", sql=True)
+    judging = config.output_buffer.getvalue()
+    assert "CHECK (operation IN ('replay', 'evaluation', 'judge'))" in judging
+    index = indexes["ix_jobs_judge_source"]
+    assert str(CreateIndex(index).compile(dialect=dialect)) in judging
 
     config.output_buffer = StringIO()
     command.downgrade(config, f"{REVISION}:{PREVIOUS}", sql=True)

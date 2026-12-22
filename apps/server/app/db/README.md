@@ -134,6 +134,31 @@ the remaining allowance and its refill time. The runtime role needs
 drops the buckets, which refills every quota, and the `ix_jobs_unfinished`
 index.
 
+## Model judge
+
+Apply `0013_judge` before starting this version of the API. It adds
+`projects.judge_model` (default `NULL`, which keeps judging off), allows the job
+operation `judge` and creates `eval_judgements`: one row per successful verdict
+with the job and run, case position, rubric and judge versions, provider, model,
+price, token counts, verdict, score and uncertainty. It holds no content. The
+runtime role needs `SELECT` and column-level `INSERT`; PostgreSQL assigns
+`created_at`.
+
+The schema owner enables one project by setting `judge_model` to a model that
+the host lists for replay. To order that change against dispatch commits, take
+the same project advisory lock described under [Replay](#replay) first. See the
+[model judge](../evaluation/README.md#model-judge).
+
+A judge job uses the run ID as `source_id` and a UUID derived from the run and
+case position as `grant_id`. [Retention](../../../../docs/OPERATIONS.md#retention-and-deletion) deletes a run's
+`eval_judgements` rows and settled judge jobs before the run. Dispatched and
+uncertain judge jobs stay. The partial index `ix_jobs_judge_source` serves both
+the lookup by run and that cleanup.
+
+Downgrading to `0012_retention` drops the verdicts and the column. It fails
+and changes nothing while any `judge` job exists, so spend history is never
+discarded to downgrade.
+
 ## Ingest keys
 
 `ingest_keys` holds one row per key: the public ID, the project, a 32-byte
@@ -185,6 +210,11 @@ GRANT INSERT (project_id, id, revision_id, case_count, actor_id, label,
     engine_version, evaluators, evaluator_digest, candidate_digest,
     min_pass_bp, max_regressions, baseline_run_id)
     ON public.eval_runs TO noinxtrace_runtime;
+GRANT SELECT ON public.eval_judgements TO noinxtrace_runtime;
+GRANT INSERT (project_id, job_id, run_id, position, rubric_version,
+    judge_version, provider, model, price_id, input_tokens, output_tokens,
+    verdict, score, uncertainty)
+    ON public.eval_judgements TO noinxtrace_runtime;
 GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime;
 GRANT SELECT ON public.projects, public.principals, public.memberships TO noinxtrace_runtime;
 GRANT SELECT (project_id, trace_id, completed_at) ON public.trace_deletions TO noinxtrace_runtime;
