@@ -61,8 +61,10 @@ NoinxTrace/
 │   ├── THREAT-MODEL.md
 │   └── contracts/v1/
 ├── examples/
+│   ├── 01_basic_openai.py
 │   ├── 02_async_agent_tools.py
-│   └── 03_rag_pipeline.py
+│   ├── 03_rag_pipeline.py
+│   └── _fakes.py
 ├── docker-compose.yml
 ├── Makefile
 ├── AGENTS.md

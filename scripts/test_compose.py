@@ -70,6 +70,14 @@ class ComposeTests(unittest.TestCase):
             "noinxtrace_owner",
         )
 
+    def test_only_the_migration_service_marks_the_compose_network(self):
+        # app.seed accepts the service names api and db only with this marker.
+        marker = "NOINXTRACE_COMPOSE_MIGRATE"
+        for name, service in self.services.items():
+            present = marker in service.get("environment", {})
+            self.assertEqual(present, name == "migrate", name)
+        self.assertEqual(self.services["migrate"]["environment"][marker], "1")
+
     def test_healthchecks_and_start_order(self):
         image = self.services["migrate"]["image"]
         self.assertIn("${COMPOSE_PROJECT_NAME}", image)

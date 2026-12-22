@@ -34,7 +34,8 @@
       "cap_drop": ["ALL"],
       "environment": {
         "NOINXTRACE_DB_USER": "noinxtrace_owner",
-        "NOINXTRACE_DB_PASSWORD_FILE": "/run/secrets/owner_password"
+        "NOINXTRACE_DB_PASSWORD_FILE": "/run/secrets/owner_password",
+        "NOINXTRACE_COMPOSE_MIGRATE": "1"
       },
       "secrets": ["owner_password"],
       "tmpfs": ["/tmp:mode=1777"],

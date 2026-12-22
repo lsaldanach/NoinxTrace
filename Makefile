@@ -4,7 +4,7 @@ COMPOSE ?= docker compose
 export NOINXTRACE_UID := $(shell id -u)
 export NOINXTRACE_GID := $(shell id -g)
 
-.PHONY: up down seed test logs clean secrets
+.PHONY: up down seed demo test logs clean secrets
 
 up: secrets
 	$(COMPOSE) stop dashboard api
@@ -13,8 +13,14 @@ up: secrets
 down:
 	$(COMPOSE) down
 
+# Two synthetic projects with fixed data. Runs inside the Compose network, so it
+# reaches the API by its service name. Needs the stack and an administrator.
 seed:
-	PYTHONPATH=packages/sdk $(PYTHON) -B examples/02_async_agent_tools.py
+	$(COMPOSE) run --rm -it --no-deps migrate python -m app.seed --api-url http://api:8000
+
+# One success trace and one failure trace for the first project on loopback.
+demo:
+	PYTHONPATH=packages/sdk $(PYTHON) -B examples/02_async_agent_tools.py --local-stack
 
 test:
 	$(PYTHON) -B -m unittest discover -s scripts -p test_compose.py -v
