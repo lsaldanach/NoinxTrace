@@ -35,10 +35,10 @@ recovery.
 
 Start the local stack and create an administrator for the `Local traces` project
 using the [Compose guide](docs/LOCAL-COMPOSE.md#first-administrator-and-secrets).
-From the repository root, run the verified recipe used by `make seed`.
+From the repository root, run the verified recipe used by `make demo`.
 
 ```sh
-PYTHONPATH=packages/sdk python3 -B examples/02_async_agent_tools.py
+PYTHONPATH=packages/sdk python3 -B examples/02_async_agent_tools.py --local-stack
 ```
 
 Enter the local administrator username and password at the prompts. The password
@@ -55,9 +55,32 @@ as errors and shows the `DemoToolError` class. The model span shows masked input
 and output. The SDK masks a synthetic token before sending. With the default
 project settings, the API stores capture states without the text.
 
-The seed recipe was exercised against a local FastAPI and PostgreSQL 16 instance.
+The demo recipe was exercised against a local FastAPI and PostgreSQL 16 instance.
 The full Compose walkthrough remains unverified. Clean setup time has not been
 measured yet.
+
+### Seed two synthetic projects
+
+`make seed` fills the running stack with fixed synthetic data for two projects,
+`Seed: support desk` and `Seed: research lab`. It reuses the same trace and span
+identifiers in both, so you can check that each project sees only its own spans.
+The data include nested traces, errors, a cancelled branch, unknown token usage
+and the three capture states. Run it with the stack up and your administrator
+created. It runs in the Compose network, asks for the administrator name and
+hidden password, and prints neither a key nor the password.
+
+```sh
+make seed
+```
+
+It signs in first and writes nothing unless the account holds the admin role in
+a project. It refuses an API that is not loopback (the Compose `api` service
+only inside the migration service), and a database that is not local, with no
+connection options. Each run issues one short-lived ingest key per project,
+keeps it in memory only and revokes it at the end. A second run adds nothing
+new. Rebuild the images with `make up` after updating, because the
+command ships in the server image. See [examples](examples/README.md) for the offline
+examples that need no stack.
 
 ## Start here
 

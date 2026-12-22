@@ -38,6 +38,10 @@ uv run --no-sync python -m app.cli set-search --project-id <uuid> --enable
 uv run --no-sync uvicorn app.main:create_app --factory
 ```
 
+`python -m app.seed` loads deterministic synthetic traces for two projects on a
+local stack. See [its description](../../README.md#seed-two-synthetic-projects).
+It runs through `make seed` and needs an administrator from `bootstrap`.
+
 There is no default account and no HTTP bootstrap route. `bootstrap` runs on
 the host with the schema owner's `NOINXTRACE_DATABASE_URL`, refuses when any
 principal exists, and creates the first project, administrator and membership
