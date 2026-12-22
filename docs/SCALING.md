@@ -2,7 +2,7 @@
 
 [Design](ARCHITECTURE.md) · [Operations](OPERATIONS.md) · [Security](THREAT-MODEL.md) · [Roadmap](ROADMAP.md)
 
-**Status** — Proposed. Set thresholds from the [capacity experiment](OPERATIONS.md#capacity-experiment). No tier is measured yet.
+**Status** — Proposed. Set thresholds from the [capacity experiment](OPERATIONS.md#capacity-experiment). No tier is measured yet; the [capacity report](CAPACITY.md) covers one API process on one laptop.
 
 ## Principle
 
