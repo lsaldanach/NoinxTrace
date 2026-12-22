@@ -36,6 +36,23 @@ class Project(Base):
 
     # The model approved to judge this project's content. NULL keeps judging off.
     judge_model: Mapped[str | None] = mapped_column(sa.String(128))
+    # NULL keeps capture values unstored; see docs/ENCRYPTION.md.
+    encryption_state: Mapped[str | None] = mapped_column(sa.String(10))
+    encryption_key_id: Mapped[UUID | None]
+
+    __table_args__ = (
+        sa.CheckConstraint(
+            "encryption_state IN ('activating', 'active')", name="encryption_state"
+        ),
+        sa.CheckConstraint(
+            "(encryption_state IS NULL) = (encryption_key_id IS NULL)",
+            name="encryption_key",
+        ),
+        sa.CheckConstraint(
+            "encryption_state IS NULL OR NOT search_text_enabled",
+            name="encryption_search",
+        ),
+    )
 
 
 class TraceDeletion(Base):
@@ -269,6 +286,14 @@ class Span(Base):
     error: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     capture_policy_version: Mapped[int]
     ingest_fingerprint: Mapped[bytes | None] = mapped_column(sa.LargeBinary)
+    # Ciphertext lives apart from the plaintext columns, never inside them.
+    input_sealed: Mapped[bytes | None] = mapped_column(sa.LargeBinary)
+    input_key_id: Mapped[UUID | None]
+    output_sealed: Mapped[bytes | None] = mapped_column(sa.LargeBinary)
+    output_key_id: Mapped[UUID | None]
+    fingerprint_keyed: Mapped[bool] = mapped_column(
+        sa.Boolean, server_default=sa.false()
+    )
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now()
     )
@@ -277,6 +302,26 @@ class Span(Base):
         sa.UniqueConstraint("project_id", "span_id"),
         sa.ForeignKeyConstraint(
             ["project_id", "trace_id"], ["traces.project_id", "traces.trace_id"]
+        ),
+        sa.ForeignKeyConstraint(
+            ["project_id", "input_key_id"],
+            ["project_keys.project_id", "project_keys.id"],
+        ),
+        sa.ForeignKeyConstraint(
+            ["project_id", "output_key_id"],
+            ["project_keys.project_id", "project_keys.id"],
+        ),
+        sa.CheckConstraint(
+            "(input_sealed IS NULL AND input_key_id IS NULL) OR "
+            "(input_sealed IS NOT NULL AND input_key_id IS NOT NULL "
+            "AND input IS NOT NULL AND input - 'state' = '{}'::jsonb)",
+            name="input_sealed",
+        ),
+        sa.CheckConstraint(
+            "(output_sealed IS NULL AND output_key_id IS NULL) OR "
+            "(output_sealed IS NOT NULL AND output_key_id IS NOT NULL "
+            "AND output IS NOT NULL AND output - 'state' = '{}'::jsonb)",
+            name="output_sealed",
         ),
         sa.CheckConstraint(
             "parent_span_id IS NULL OR parent_span_id <> span_id", name="parent"
@@ -948,4 +993,30 @@ class EvalJudgement(Base):
             "uncertainty IN ('low', 'medium', 'high')", name="uncertainty"
         ),
         sa.Index("ix_eval_judgements_run", "project_id", "run_id"),
+    )
+
+
+class ProjectKey(Base):
+    """A project key wrapped by an operator key that the database never holds."""
+
+    __tablename__ = "project_keys"
+
+    project_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("projects.id"), primary_key=True
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    purpose: Mapped[str] = mapped_column(sa.String(11))
+    kek_id: Mapped[str] = mapped_column(sa.String(32))
+    nonce: Mapped[bytes] = mapped_column(sa.LargeBinary)
+    wrapped: Mapped[bytes] = mapped_column(sa.LargeBinary)
+    uses: Mapped[int] = mapped_column(sa.BigInteger, server_default=sa.text("0"))
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.CheckConstraint("purpose IN ('data', 'fingerprint')", name="purpose"),
+        sa.CheckConstraint("octet_length(nonce) = 12", name="nonce"),
+        sa.CheckConstraint("octet_length(wrapped) = 48", name="wrapped"),
+        sa.CheckConstraint("uses >= 0", name="uses"),
     )

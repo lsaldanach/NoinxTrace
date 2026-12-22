@@ -269,6 +269,8 @@ Repeat until it prints `Idle.` The restored age boundaries are those of the back
 
 The operator owns backup frequency, protected off-host storage, separate key custody and restore drills. Measure actual recovery time and data loss against agreed objectives. If deletion or revocation history is missing, quarantine restored data and invalidate credentials before access. Expire backup copies on their own schedule. Application rollback alone cannot undo schema changes or external calls.
 
+If a project uses [encryption of captured content](ENCRYPTION.md), keep its operator keys apart from the database backups, keep every key that a retained backup is wrapped under, and check in each restore drill that the restored copy accepts them. A lost operator key cannot be recovered.
+
 The [hardening guide](HARDENING.md) has the proxy, rotation, backup, restore, upgrade and rollback procedures and a verification checklist, each marked as verified against the shipped stack or proposed.
 
 ## Maintaining the project

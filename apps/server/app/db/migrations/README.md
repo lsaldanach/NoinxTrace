@@ -11,6 +11,7 @@ Revision `0010_eval_runs` adds immutable regression runs, candidate outputs, per
 Revision `0011_ingest_quota` adds shared ingest quota buckets and an index over unfinished jobs.
 Revision `0012_retention` adds expiry boundaries, deletion markers, retention events and the trace deletion function.
 Revision `0013_judge` adds the model judge opt-in, the `judge` job operation and advisory verdicts.
+Revision `0014_encryption` adds optional capture encryption: project keys, sealed capture columns and keyed fingerprints.
 Run migrations with the designated schema owner. Supply its
 `postgresql+asyncpg` URL through `NOINXTRACE_DATABASE_URL`.
 

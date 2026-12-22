@@ -585,7 +585,11 @@ async def _send_and_settle(
                 .exists()
             )
         )
-        if source_exists:
+        # Activation deletes plaintext replay text in batches: add none to it.
+        encrypted = await db.scalar(
+            sa.select(Project.encryption_state).where(Project.id == lease.project_id)
+        )
+        if source_exists and encrypted is None:
             db.add(
                 ReplayResult(
                     project_id=lease.project_id,

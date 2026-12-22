@@ -99,6 +99,8 @@ Keep the adapter optional. It has no required milestone in the [roadmap](ROADMAP
 
 A high-entropy random secret does not need a slow password hash. The keyed hash keeps lookup fast on the ingest hot path. The pepper lives in server secret storage, never in the database. It carries a version number so a new pepper can verify alongside the old one. A hash cannot be recomputed without the secret, so a pepper change is complete only when old keys are re-issued or retired.
 
+The implemented form is described in [encryption of captured content](ENCRYPTION.md).
+
 Encrypted fields cannot use the JSONB and full-text indexes from D2. Exclude these fields from plaintext search projections. Document the per-project choice in the operator guide. Store a key ID with each encrypted value. Rewrap data keys when the wrapping key rotates. Use a separate, rate-limited job for full re-encryption.
 
 Allow overlapping ingest keys during rotation so clients can switch without a gap. Audit revocation and enforce it on the next request. Document and test pepper, key-encryption key and provider key rotation before release.

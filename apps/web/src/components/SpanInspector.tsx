@@ -45,7 +45,7 @@ export function SpanInspector({ id, span, parent, lateParent, replayHref }: {
           <div><dt>{tool ? "Result" : "Output"}</dt><dd>{captureLabel(span.output)}</dd></div>
           <div><dt>Capture policy version</dt><dd>{span.capture_policy_version}</dd></div>
         </dl>
-        <p className="waterfall-caption">The trace API exposes capture states only.</p>
+        <p className="waterfall-caption">The trace API exposes capture states only. Projects with capture encryption have no text search or replay.</p>
       </details>
       <details>
         <summary>Usage</summary>

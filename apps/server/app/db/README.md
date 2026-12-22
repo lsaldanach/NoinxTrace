@@ -159,6 +159,19 @@ Downgrading to `0012_retention` drops the verdicts and the column. It fails
 and changes nothing while any `judge` job exists, so spend history is never
 discarded to downgrade.
 
+## Capture encryption
+
+Apply `0014_encryption` before starting this version of the API. It adds
+`project_keys` (wrapped data and fingerprint keys with a use counter),
+`projects.encryption_state` and `encryption_key_id`, the sealed capture columns
+and their key IDs on `spans`, and `spans.fingerprint_keyed`. Every project
+starts unencrypted and nothing is rewritten. The runtime role needs `SELECT` and
+column-level `UPDATE (uses)` on `project_keys`; only the schema owner creates,
+rewraps or deletes keys. A trigger refuses any decrease of `uses`, and
+execution of its function is revoked from `PUBLIC`. The downgrade is refused while any project key exists,
+because sealed values would be lost. See
+[encryption](../../../../docs/ENCRYPTION.md).
+
 ## Ingest keys
 
 `ingest_keys` holds one row per key: the public ID, the project, a 32-byte
@@ -198,6 +211,7 @@ GRANT INSERT (id, project_id, dataset_id, version, case_count)
 GRANT SELECT, INSERT ON public.replay_results, public.jobs TO noinxtrace_runtime;
 GRANT UPDATE (state, lease_version, lease_until, dispatched_at, actual_units, result_id)
     ON public.jobs TO noinxtrace_runtime;
+GRANT SELECT, UPDATE (uses) ON public.project_keys TO noinxtrace_runtime;
 GRANT SELECT, UPDATE (held_units, spent_units)
     ON public.project_job_budgets TO noinxtrace_runtime;
 GRANT SELECT, INSERT ON public.eval_results,

@@ -1,6 +1,7 @@
 """Commit project-scoped spans and their trace aggregates as one unit of work."""
 
 import json
+import logging
 from collections import defaultdict
 from hashlib import sha256
 from typing import Any
@@ -10,12 +11,16 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.crypto import CryptoError, KeyRing
 from app.core.metrics import Metrics
 from app.db.models import DeletedSpan, Project, Span, Trace, TraceDeletion
+from app.encryption import COLUMNS, ProjectKeys, project_keys, spend
 from app.ingest.errors import IngestError
 from app.ingest.search_text import lock_search_project, record_search_text
 from app.ingest.validation import Batch, started_at
 from app.pricing import record_estimates
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize_numbers(value):
@@ -81,13 +86,18 @@ def _span_row(project_id: UUID, span: dict, fingerprint: bytes) -> dict:
     }
 
 
-async def _lock_project(db: AsyncSession, project_id: UUID) -> None:
+async def _lock_project(db: AsyncSession, project_id: UUID) -> UUID | None:
+    """Lock the project and return its data key ID, if it is encrypted."""
     # Retention and deletion hold this lock exclusively. A caller keeps an
     # ingest slot while it waits, so give up and let the client retry. Only
     # this wait is bounded.
     await db.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
     await lock_search_project(db, project_id, shared=True)
     await db.execute(sa.text("SET LOCAL lock_timeout TO DEFAULT"))
+    # Read under the lock, which orders it against activation and rotation.
+    return await db.scalar(
+        sa.select(Project.encryption_key_id).where(Project.id == project_id)
+    )
 
 
 async def _lock_trace(
@@ -105,6 +115,30 @@ async def _lock_trace(
             .where(Trace.project_id == project_id, Trace.trace_id == trace_id)
             .with_for_update()
         )
+
+
+def _protect(
+    keys: ProjectKeys, project_id: UUID, rows: dict[UUID, dict], submitted: dict
+) -> int:
+    """Seal submitted capture values and key the fingerprints. Returns the seals.
+
+    The plaintext columns keep the state alone, as for every project.
+    """
+    sealed = 0
+    for span_id, row in rows.items():
+        row["ingest_fingerprint"] = keys.keyed(row["ingest_fingerprint"])
+        row["fingerprint_keyed"] = True
+        for column in COLUMNS:
+            capture = submitted[span_id].get(column)
+            present = capture is not None and "value" in capture
+            row[f"{column}_sealed"] = (
+                keys.seal(capture, project_id, row["trace_id"], span_id, column)
+                if present
+                else None
+            )
+            row[f"{column}_key_id"] = keys.key_id if present else None
+            sealed += present
+    return sealed
 
 
 async def _insert_spans(
@@ -207,6 +241,23 @@ async def commit_batch(
     project_id: UUID,
     batch: Batch,
     metrics: Metrics | None = None,
+    keyring: KeyRing | None = None,
+) -> dict[str, str | int]:
+    try:
+        return await _commit_batch(sessions, project_id, batch, metrics, keyring)
+    except CryptoError as error:
+        # An encrypted project never falls back to plaintext. The message names
+        # the problem only, never a key or a value.
+        logger.error("Ingestion refused: %s", error)
+        raise IngestError(503, "temporarily_unavailable") from None
+
+
+async def _commit_batch(
+    sessions: async_sessionmaker[AsyncSession],
+    project_id: UUID,
+    batch: Batch,
+    metrics: Metrics | None,
+    keyring: KeyRing | None,
 ) -> dict[str, str | int]:
     rows = {}
     submitted = {}
@@ -220,15 +271,20 @@ async def commit_batch(
             submitted[span_id] = span
     # Kept apart from rows so that a discarded ID repeated with other content
     # in the same batch is still a conflict.
-    expected = {span_id: row["ingest_fingerprint"] for span_id, row in rows.items()}
+    digests = {span_id: row["ingest_fingerprint"] for span_id, row in rows.items()}
 
     async with sessions() as db, db.begin():
         # Lifecycle marking and ingestion must linearize before any trace or
         # span row is touched, including batches with metadata-only spans.
-        await _lock_project(db, project_id)
+        key_id = await _lock_project(db, project_id)
         # Deleted and expired spans are acknowledged and discarded: rejecting
         # the batch would also lose the live spans delivered with them.
         dropped = await _deleted_spans(db, project_id, rows)
+        keys = (
+            await project_keys(db, keyring, project_id, key_id)
+            if key_id is not None
+            else None
+        )
         for span_id in dropped:
             del rows[span_id]
         trace_starts = {}
@@ -238,12 +294,30 @@ async def commit_batch(
         # Take trace locks before touching span uniqueness, in a common order.
         for trace_id, start in sorted(trace_starts.items()):
             await _lock_trace(db, project_id, trace_id, start)
+        sealed = _protect(keys, project_id, rows, submitted) if keys else 0
         accepted, fingerprints = (
             await _insert_spans(db, project_id, rows) if rows else (set(), {})
         )
-        expected.update(fingerprints)
+        # Rows written before activation reached them still hold plain digests.
+        keyed = (
+            set(
+                await db.scalars(
+                    sa.select(Span.span_id).where(
+                        Span.project_id == project_id,
+                        Span.span_id.in_(fingerprints.keys()),
+                        Span.fingerprint_keyed,
+                    )
+                )
+            )
+            if keys and fingerprints
+            else set()
+        )
         for index, (span_id, fingerprint) in enumerate(entries):
-            if expected[span_id] != fingerprint:
+            # A discarded span has no row: compare it with this batch alone.
+            stored = fingerprints.get(span_id, digests[span_id])
+            if span_id in keyed:
+                fingerprint = keys.keyed(fingerprint)
+            if stored != fingerprint:
                 raise IngestError(409, "span_conflict", f"/spans/{index}")
         inserted = [rows[span_id] for span_id in accepted]
         # The submitted value is dropped from the span row. Only an opted-in
@@ -263,6 +337,9 @@ async def commit_batch(
             [row["span_id"] for row in inserted if row["kind"] == "model"],
         )
         await _update_traces(db, project_id, inserted)
+        if keys:
+            # Last, so the key row stays locked only until the commit.
+            await spend(db, project_id, keys.key_id, sealed)
 
     # The response counts these as duplicates; only this tells them apart.
     if metrics is not None and dropped:

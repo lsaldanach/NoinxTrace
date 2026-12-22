@@ -16,7 +16,7 @@ from app.db.models import Project, Span, Trace
 STARTED_AT = datetime(2025, 1, 1, tzinfo=UTC)
 BASELINE = "0001_baseline"
 INGEST_KEYS = "0002_ingest_keys"
-HEAD = "0013_judge"
+HEAD = "0014_encryption"
 RETENTION = "0012_retention"
 EVAL_RUNS = "0010_eval_runs"
 RETENTION_TABLES = {"trace_deletions", "deleted_spans", "retention_events"}
@@ -48,6 +48,7 @@ TABLES = (
         "eval_summaries",
         "ingest_quota_buckets",
         "eval_judgements",
+        "project_keys",
     }
 )
 
@@ -126,7 +127,11 @@ def test_catalog_and_time_lookup(migrated_database, db_connect):
             span_foreign_keys = {
                 name for name in constraints if name.startswith("fk_spans_")
             }
-            assert span_foreign_keys == {"fk_spans_project_id_trace_id_traces"}
+            assert span_foreign_keys == {
+                "fk_spans_project_id_trace_id_traces",
+                "fk_spans_project_id_input_key_id_project_keys",
+                "fk_spans_project_id_output_key_id_project_keys",
+            }
             assert constraints["fk_spans_project_id_trace_id_traces"] == (
                 "FOREIGN KEY (project_id, trace_id) REFERENCES traces(project_id, trace_id)"
             )
@@ -364,7 +369,10 @@ def test_judge_upgrade_leaves_existing_projects_off(
     before = public_tables(fresh_database, db_connect)
     command.upgrade(alembic_config, HEAD)
     assert asyncio.run(judge_model()) is None
-    assert public_tables(fresh_database, db_connect) == before | {"eval_judgements"}
+    assert public_tables(fresh_database, db_connect) == before | {
+        "eval_judgements",
+        "project_keys",
+    }
     command.downgrade(alembic_config, RETENTION)
     assert public_tables(fresh_database, db_connect) == before
     command.upgrade(alembic_config, HEAD)

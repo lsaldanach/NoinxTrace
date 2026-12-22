@@ -79,6 +79,7 @@ GRANTS = (
     "REVOKE EXECUTE ON FUNCTION public.check_eval_output_publication() FROM PUBLIC",
     "REVOKE EXECUTE ON FUNCTION public.discard_settled_eval_outputs() FROM PUBLIC",
     "REVOKE EXECUTE ON FUNCTION public.check_eval_result_open() FROM PUBLIC",
+    "REVOKE EXECUTE ON FUNCTION public.check_project_key_uses() FROM PUBLIC",
     "REVOKE ALL ON FUNCTION public.request_trace_deletion(uuid, uuid, uuid) FROM PUBLIC",
     "GRANT SELECT (project_id, trace_id, completed_at) ON public.trace_deletions TO noinxtrace_runtime",
     "GRANT SELECT (project_id, span_id) ON public.deleted_spans TO noinxtrace_runtime",
@@ -96,6 +97,17 @@ GRANTS = (
         END IF;
     END;
     $judge_grants$;
+    """,
+    # The runtime reads wrapped keys and counts their uses, and cannot create,
+    # replace or delete one.
+    """
+    DO $key_grants$
+    BEGIN
+        IF to_regclass('public.project_keys') IS NOT NULL THEN
+            GRANT SELECT, UPDATE (uses) ON public.project_keys TO noinxtrace_runtime;
+        END IF;
+    END;
+    $key_grants$;
     """,
     "GRANT SELECT, INSERT, UPDATE ON public.ingest_keys TO noinxtrace_runtime",
     "GRANT SELECT, INSERT, UPDATE (units, refilled_at) ON public.ingest_quota_buckets TO noinxtrace_runtime",

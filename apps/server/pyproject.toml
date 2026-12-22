@@ -13,6 +13,7 @@ dependencies = [
     "alembic>=1.16,<2",
     "argon2-cffi>=25.1,<26",
     "asyncpg>=0.30,<1",
+    "cryptography>=51.0.1,<52",
     "fastapi>=0.115,<1",
     "sqlalchemy[asyncio]>=2.0,<3",
 ]

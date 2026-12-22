@@ -62,6 +62,7 @@ with patch(
         "deleted_spans",
         "retention_events",
         "eval_judgements",
+        "project_keys",
     }
 """,
         ],
