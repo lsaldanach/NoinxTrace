@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Design](ARCHITECTURE.md) · [Security](THREAT-MODEL.md)
 
-The initial target is a single operator-managed host with PostgreSQL as the only stateful service. Throughput, operating cost, availability, recovery time and SDK overhead remain unmeasured.
+The initial target is a single operator-managed host with PostgreSQL as the only stateful service. A first [capacity report](CAPACITY.md) measures SDK overhead, load and recovery on one machine. Operating cost, availability and behavior on a deployed host remain unmeasured.
 
 ## Set limits before testing
 
@@ -195,6 +195,8 @@ The persisted job service (NT-21) is available. The operator listener does not e
 3. Exercise steady ingestion, bursts, duplicate retries, read-heavy exploration and concurrent jobs. Include a noisy project and a quiet project. Bound duration and concurrency in advance. Stop on memory or disk limits, sustained errors, unauthorized egress or an isolation failure.
 4. Report attempts, successes, drops, errors and timeouts separately. Include window, sample count, warm-up, percentile method, p50/p95/p99, pool wait, lock time, oldest job, CPU, memory, database growth and drain time. Mark insufficient samples.
 5. Agree on an operating envelope from the measured results. Re-run on material changes. Publish the tested configuration with every performance claim.
+
+The [load harness](../benchmarks/README.md) covers part of this list. The [capacity report](CAPACITY.md) states what it did not measure.
 
 | Observed pressure | First response | When to revisit architecture |
 | --- | --- | --- |

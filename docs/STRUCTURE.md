@@ -53,6 +53,7 @@ NoinxTrace/
 ├── docs/
 │   ├── AGENT-WORKFLOW.md
 │   ├── ARCHITECTURE.md
+│   ├── CAPACITY.md
 │   ├── CONTRACTS.md
 │   ├── OPERATIONS.md
 │   ├── ROADMAP.md
@@ -60,6 +61,7 @@ NoinxTrace/
 │   ├── STRUCTURE.md
 │   ├── THREAT-MODEL.md
 │   └── contracts/v1/
+├── benchmarks/
 ├── examples/
 │   ├── 01_basic_openai.py
 │   ├── 02_async_agent_tools.py
@@ -95,6 +97,7 @@ NoinxTrace/
 - [Routes](../apps/web/src/app/README.md) in `apps/web/src/app/`
 - [Inspection views](../apps/web/src/components/README.md) in `apps/web/src/components/`
 - [Examples](../examples/README.md) in `examples/`
+- [Load harness](../benchmarks/README.md) in `benchmarks/`
 
 ## Ownership rules
 
