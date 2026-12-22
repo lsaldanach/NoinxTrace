@@ -24,7 +24,15 @@ from app.core.crypto import (
     seal,
     unseal,
 )
-from app.db.models import Project, ProjectKey, ReplayResult, Span, SpanSearchText
+from app.db.models import (
+    DatasetCaptureContent,
+    EvalRunOutput,
+    Project,
+    ProjectKey,
+    ReplayResult,
+    Span,
+    SpanSearchText,
+)
 from app.ingest.search_text import lock_search_project
 from app.lifecycle_scope import trace_is_live
 
@@ -214,6 +222,57 @@ def _unprotected() -> sa.ColumnElement[bool]:
     )
 
 
+# Plaintext copies of captured text, in deletion order: captured cases go before
+# the search rows they reference, so no single batch cascades through them.
+_COPIES = (
+    (DatasetCaptureContent, ("revision_id", "position")),
+    (ReplayResult, ("job_id",)),
+    (SpanSearchText, ("span_id", "field")),
+)
+
+
+async def derived_copies(
+    sessions: Sessions, project_id: UUID
+) -> tuple[str | None, dict[str, int]]:
+    """Return the encryption state and how much activation would delete."""
+    async with sessions() as db:
+        project = await db.get(Project, project_id)
+        if project is None:
+            raise ValueError("No such project")
+        counts = {}
+        for label, table, extra in (
+            ("search text rows", SpanSearchText, ()),
+            ("replay results", ReplayResult, ()),
+            ("captured dataset cases", DatasetCaptureContent, ()),
+            (
+                "evaluation outputs of captured cases",
+                EvalRunOutput,
+                (EvalRunOutput.capture_revision_id.is_not(None),),
+            ),
+        ):
+            counts[label] = await db.scalar(
+                sa.select(sa.func.count())
+                .select_from(table)
+                .where(table.project_id == project_id, *extra)
+            )
+        return project.encryption_state, counts
+
+
+async def _purge_batch(db: AsyncSession, project_id: UUID, limit: int) -> int:
+    """Delete up to ``limit`` plaintext copies of one kind."""
+    for table, names in _COPIES:
+        key = [getattr(table, name) for name in names]
+        chosen = sa.select(*key).where(table.project_id == project_id).limit(limit)
+        result = await db.execute(
+            sa.delete(table)
+            .where(table.project_id == project_id, sa.tuple_(*key).in_(chosen))
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount:
+            return result.rowcount
+    return 0
+
+
 async def _begin_activation(sessions: Sessions, ring: KeyRing, project_id: UUID) -> str:
     async with sessions() as db, db.begin():
         project = await _lock(db, project_id)
@@ -223,13 +282,11 @@ async def _begin_activation(sessions: Sessions, ring: KeyRing, project_id: UUID)
             return project.encryption_state
         data = _new_key(ring, project_id, DATA_PURPOSE)
         db.add_all([data, _new_key(ring, project_id, FINGERPRINT_PURPOSE)])
-        # From this commit on, ingestion seals. The derived plaintext copies go
-        # now: search rows (their dataset snapshots cascade) and replay text.
+        # From this commit on, ingestion seals and, with search off, nothing
+        # creates a plaintext copy. The existing ones are deleted in batches.
         project.search_text_enabled = False
         project.encryption_key_id = data.id
         project.encryption_state = "activating"
-        for table in (SpanSearchText, ReplayResult):
-            await db.execute(sa.delete(table).where(table.project_id == project_id))
     return "activating"
 
 
@@ -282,12 +339,20 @@ async def encrypt_project(
     batch_size: int = 50,
     batches: int = 10_000,
 ) -> tuple[int, bool]:
-    """Start or resume activation. Returns spans converted and whether active."""
+    """Start or resume activation. Returns spans converted and whether active.
+
+    Each batch deletes plaintext copies or, once none is left, seals spans.
+    Running it on an active project seals what an older version wrote.
+    """
     if not 1 <= batch_size <= MAX_BATCH_SIZE:
         raise ValueError("Invalid batch size")
     await _begin_activation(sessions, ring, project_id)
     total, after = 0, None
     for _ in range(batches):
+        async with sessions() as db, db.begin():
+            await _lock(db, project_id)
+            if await _purge_batch(db, project_id, batch_size):
+                continue
         count, after = await _seal_batch(sessions, ring, project_id, after, batch_size)
         total += count
         if count:
@@ -296,7 +361,15 @@ async def encrypt_project(
             project = await _lock(db, project_id)
             remaining = await db.scalar(
                 sa.select(
-                    sa.exists().where(Span.project_id == project_id, _unprotected())
+                    sa.or_(
+                        sa.exists().where(
+                            Span.project_id == project_id, _unprotected()
+                        ),
+                        *(
+                            sa.exists().where(table.project_id == project_id)
+                            for table, _ in _COPIES
+                        ),
+                    )
                 )
             )
             if not remaining:
@@ -440,7 +513,9 @@ async def rewrap_keys(sessions: Sessions, ring: KeyRing) -> int:
 
 
 async def encryption_status(sessions: Sessions) -> list[tuple]:
-    """Return (project, state, operator key ID, data keys, fingerprint keys)."""
+    """Return (project, state, operator key ID, data keys, fingerprint keys,
+    unprotected spans).
+    """
     async with sessions() as db:
         rows = await db.execute(
             sa.select(
@@ -454,4 +529,13 @@ async def encryption_status(sessions: Sessions) -> list[tuple]:
             .group_by(Project.id, ProjectKey.kek_id)
             .order_by(Project.id, ProjectKey.kek_id)
         )
-        return [tuple(row) for row in rows]
+        rows = rows.all()
+        unprotected = {
+            project_id: await db.scalar(
+                sa.select(sa.func.count())
+                .select_from(Span)
+                .where(Span.project_id == project_id, _unprotected())
+            )
+            for project_id in {row.id for row in rows}
+        }
+        return [(*row, unprotected[row.id]) for row in rows]

@@ -224,8 +224,9 @@ async def set_search_enabled(
     """Switch search for a project. Turning it off deletes every projected row.
 
     Returns False for an unknown project. An encrypted project cannot enable it:
-    the projection is plaintext, so ``SearchEncrypted`` is raised. Run it as the schema owner: the runtime
-    role cannot update projects or delete projection rows.
+    the projection is plaintext, so ``SearchEncrypted`` is raised. Run it as the
+    schema owner: the runtime role cannot update projects or delete projection
+    rows.
     """
     async with sessions() as db, db.begin():
         await lock_search_project(db, project_id, shared=False)

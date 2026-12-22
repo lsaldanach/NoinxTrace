@@ -34,6 +34,24 @@ def upgrade() -> None:
         sa.CheckConstraint("octet_length(wrapped) = 48", name="wrapped"),
         sa.CheckConstraint("uses >= 0", name="uses"),
     )
+    # The runtime may advance the use counter, so it must not be able to reset it.
+    op.execute("""
+        CREATE FUNCTION public.check_project_key_uses() RETURNS trigger
+        LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+        BEGIN
+            IF NEW.uses < OLD.uses THEN
+                RAISE EXCEPTION 'key use count cannot decrease' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        $$
+        """)
+    op.execute("REVOKE EXECUTE ON FUNCTION public.check_project_key_uses() FROM PUBLIC")
+    op.execute("""
+        CREATE TRIGGER check_project_key_uses
+        BEFORE UPDATE OF uses ON project_keys
+        FOR EACH ROW EXECUTE FUNCTION public.check_project_key_uses()
+        """)
     op.add_column("projects", sa.Column("encryption_state", sa.String(10)))
     op.add_column("projects", sa.Column("encryption_key_id", sa.Uuid()))
     op.create_check_constraint(
@@ -99,3 +117,4 @@ def downgrade() -> None:
     op.drop_column("projects", "encryption_key_id")
     op.drop_column("projects", "encryption_state")
     op.drop_table("project_keys")
+    op.execute("DROP FUNCTION public.check_project_key_uses()")

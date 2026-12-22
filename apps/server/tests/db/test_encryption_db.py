@@ -41,6 +41,7 @@ from app.encryption import (
     rewrap_keys,
     rotate_data_key,
 )
+from app.ingest import storage
 from app.ingest.errors import IngestError
 from app.ingest.search_text import SearchEncrypted, set_search_enabled
 from app.ingest.storage import commit_batch, span_fingerprint
@@ -292,8 +293,9 @@ def test_activation_seals_existing_data_and_removes_copies(migrated_database):
                     .values(input=spans[1]["input"])
                 )
 
+            # One batch for the captured case, six for the search rows.
             done = await encrypt_project(
-                sessions, OLD, project, batch_size=1, batches=1
+                sessions, OLD, project, batch_size=1, batches=8
             )
             assert done == (1, False)
             state = await project_row(sessions, project)
@@ -345,6 +347,81 @@ def test_activation_seals_existing_data_and_removes_copies(migrated_database):
                     )
 
     asyncio.run(scenario())
+
+
+def test_interrupted_deletion_of_copies_resumes(migrated_database):
+    async def scenario():
+        async with database(migrated_database, "home", search=True) as context:
+            sessions, project = context
+            spans = [span(), span(), span()]
+            await write(sessions, project, *spans, ring=None)
+
+            assert await encrypt_project(
+                sessions, OLD, project, batch_size=2, batches=1
+            ) == (0, False)
+            state = await project_row(sessions, project)
+            assert state.encryption_state == "activating"
+            assert not state.search_text_enabled
+            assert await count(sessions, SpanSearchText, project) == 4
+            # A write in the meantime adds no copy.
+            await write(sessions, project, span())
+            assert await count(sessions, SpanSearchText, project) == 4
+
+            assert await encrypt_project(
+                sessions, OLD, project, batch_size=2, batches=2
+            ) == (0, False)
+            assert await count(sessions, SpanSearchText, project) == 0
+            assert (await project_row(sessions, project)).encryption_state != "active"
+            assert (await encrypt_project(sessions, OLD, project))[1]
+
+    asyncio.run(scenario())
+
+
+def test_second_run_seals_what_an_older_version_wrote(migrated_database, monkeypatch):
+    async def scenario():
+        async with database(migrated_database, "home") as (sessions, project):
+            await encrypt_project(sessions, OLD, project)
+
+            async def without_keys(db, project_id):
+                return None
+
+            item = span()
+            with monkeypatch.context() as old_version:
+                old_version.setattr(storage, "_lock_project", without_keys)
+                await write(sessions, project, item, ring=None)
+            (status,) = {row[-1] for row in await encryption_status(sessions)}
+            assert status == 1
+
+            assert await encrypt_project(sessions, OLD, project) == (1, True)
+            assert {row[-1] for row in await encryption_status(sessions)} == {0}
+            (row,) = await stored(sessions, project)
+            assert row.fingerprint_keyed
+            assert (await write(sessions, project, item))["duplicates"] == 1
+
+    asyncio.run(scenario())
+
+
+def test_runtime_role_cannot_lower_the_use_count(
+    migrated_database, monkeypatch, alembic_config, test_server_url
+):
+    with Cluster(test_server_url) as cluster:
+        url = cluster.create()
+        cluster.migrate(url, monkeypatch, alembic_config)
+
+        async def scenario():
+            async with database(url, "home") as (sessions, project):
+                await encrypt_project(sessions, OLD, project)
+            update = (
+                f"UPDATE project_keys SET uses = {{}} WHERE project_id = '{project}'"
+            )
+            runtime = cluster.as_runtime(url)
+            await execute(runtime, update.format("uses + 5"))
+            with pytest.raises(DBAPIError, match="cannot decrease"):
+                await execute(runtime, update.format("0"))
+            with pytest.raises(DBAPIError, match="permission denied"):
+                await execute(runtime, "DELETE FROM project_keys")
+
+        asyncio.run(scenario())
 
 
 def test_activation_concurrent_with_ingestion(migrated_database):
@@ -502,8 +579,28 @@ def test_cli_prints_no_key_or_content(migrated_database, monkeypatch, capsys):
 
     project = asyncio.run(arrange())
     target = ["--project-id", project, "--apply"]
-    assert main(["encrypt-project", *target]) == 1
+    assert main(["encrypt-project", *target, "--delete-derived-copies"]) == 1
     monkeypatch.setenv(KEKS_ENV, keks(OLD))
+    capsys.readouterr()
+
+    async def untouched():
+        async with database(migrated_database) as (sessions,):
+            assert (await project_row(sessions, UUID(project))).encryption_state is None
+            assert await count(sessions, SpanSearchText, UUID(project)) == 2
+            assert await count(sessions, ProjectKey, UUID(project)) == 0
+
+    # The first start needs its own confirmation and says what it would delete.
+    assert main(["encrypt-project", *target]) == 1
+    refused = capsys.readouterr().err
+    assert "Nothing changed" in refused and "2 search text rows" in refused
+    assert "cannot be turned off" in refused and "retained" in refused
+    assert "evaluation outputs" in refused
+    asyncio.run(untouched())
+    first = [*target, "--delete-derived-copies", "--batches", "1", "--batch-size", "1"]
+    assert main(["encrypt-project", *first]) == 0
+    started = capsys.readouterr().out
+    assert started.index("permanently deletes") < started.index("Rewrote")
+    # Resuming needs no confirmation.
     assert main(["encrypt-project", *target]) == 0
     assert main(["rotate-data-key", *target]) == 0
     monkeypatch.setenv(KEKS_ENV, keks(BOTH))

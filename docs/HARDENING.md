@@ -1013,7 +1013,8 @@ Controls this guide would like to rely on and cannot. Each should become an issu
 | The operator listener has no private-interface wiring in Compose. | Scrape by `nt_compose exec` (V11). |
 | Pepper rotation needs a permanent override because the shipped file has no pepper version. | 2.5. |
 | The Python, uv and Node base images are not pinned by digest. | Review them at each rebuild. The Dockerfiles carry a `TODO(NT-14)`. |
-| Retention has no shipped scheduler, and captured content is not encrypted at rest (NT-42). | Nothing expires until you schedule the [retention command](OPERATIONS.md#retention-and-deletion). Backups keep deleted data until they expire and are encrypted as files only. |
+| Retention has no shipped scheduler. | Nothing expires until you schedule the [retention command](OPERATIONS.md#retention-and-deletion). Backups keep deleted data until they expire. |
+| Encryption of captured content is opt-in per project, does not cover metadata and has no Compose wiring shipped. | Follow [encryption](ENCRYPTION.md). Without it, captured content is not encrypted in the database, and backups are encrypted as files only. |
 | The recovery rehearsal covers the database only, not Compose, encryption, a second host or a large volume. | Sections 3 and 4.2 still need their first real run on the target host. |
 | Backups, their rotation and the record of deletions and revocations are not scheduled or monitored by anything shipped. | Schedule and alert from the host (3.1, 3.3). |
 | No dashboard route or screen for ingest-key administration, replay or datasets. | Use the loopback API from the host (2.3). |

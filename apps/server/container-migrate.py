@@ -79,6 +79,7 @@ GRANTS = (
     "REVOKE EXECUTE ON FUNCTION public.check_eval_output_publication() FROM PUBLIC",
     "REVOKE EXECUTE ON FUNCTION public.discard_settled_eval_outputs() FROM PUBLIC",
     "REVOKE EXECUTE ON FUNCTION public.check_eval_result_open() FROM PUBLIC",
+    "REVOKE EXECUTE ON FUNCTION public.check_project_key_uses() FROM PUBLIC",
     "REVOKE ALL ON FUNCTION public.request_trace_deletion(uuid, uuid, uuid) FROM PUBLIC",
     "GRANT SELECT (project_id, trace_id, completed_at) ON public.trace_deletions TO noinxtrace_runtime",
     "GRANT SELECT (project_id, span_id) ON public.deleted_spans TO noinxtrace_runtime",

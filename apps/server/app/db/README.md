@@ -167,7 +167,8 @@ Apply `0014_encryption` before starting this version of the API. It adds
 and their key IDs on `spans`, and `spans.fingerprint_keyed`. Every project
 starts unencrypted and nothing is rewritten. The runtime role needs `SELECT` and
 column-level `UPDATE (uses)` on `project_keys`; only the schema owner creates,
-rewraps or deletes keys. The downgrade is refused while any project key exists,
+rewraps or deletes keys. A trigger refuses any decrease of `uses`, and
+execution of its function is revoked from `PUBLIC`. The downgrade is refused while any project key exists,
 because sealed values would be lost. See
 [encryption](../../../../docs/ENCRYPTION.md).
 

@@ -42,6 +42,13 @@ from app.ingest.search_text import SearchEncrypted, set_search_enabled
 from app.recovery import quarantine_outbound, revoke_restored_key
 from app.retention import DATA_CLASSES, MAX_BATCH_SIZE, reconcile_trace, sweep
 
+ACTIVATION_WARNING = (
+    "Encryption permanently deletes the project's search text, replay results, "
+    "captured dataset cases and the evaluation outputs derived from them. It "
+    "cannot be turned off, and from then on captured input and output are "
+    "retained, encrypted."
+)
+
 
 def _public_id(value: str) -> str:
     # A damaged record line must stop the restore, not pass as an unknown key.
@@ -109,11 +116,25 @@ def _parser() -> argparse.ArgumentParser:
     revoke.add_argument("--project-id", required=True, type=UUID)
     revoke.add_argument("--public-id", required=True, type=_public_id)
     revoke.add_argument("--apply", action="store_true", required=True)
-    for name, description in (
-        ("encrypt-project", "start or resume capture encryption of a project"),
-        ("rotate-data-key", "start or resume a data key rotation of a project"),
+    for name, description, details in (
+        (
+            "encrypt-project",
+            "start or resume capture encryption of a project (deletes data)",
+            "Start or resume capture encryption of a project. " + ACTIVATION_WARNING,
+        ),
+        (
+            "rotate-data-key",
+            "start or resume a data key rotation of a project",
+            None,
+        ),
     ):
-        command = commands.add_parser(name, help=description)
+        command = commands.add_parser(name, help=description, description=details)
+        if name == "encrypt-project":
+            command.add_argument(
+                "--delete-derived-copies",
+                action="store_true",
+                help="confirm the permanent deletion; needed to start, not to resume",
+            )
         command.add_argument("--project-id", required=True, type=UUID)
         command.add_argument(
             "--batch-size",
@@ -267,6 +288,20 @@ async def _run_recovery(args: argparse.Namespace) -> None:
         print("This copy has no such key in that project. Nothing changed.")
 
 
+async def _confirm_activation(factory, args: argparse.Namespace) -> None:
+    """Before the first start, say what is lost and require the confirmation."""
+    state, counts = await encryption.derived_copies(factory, args.project_id)
+    if state is not None:
+        return
+    found = ", ".join(f"{count} {label}" for label, count in counts.items())
+    message = f"{ACTIVATION_WARNING} This project has {found}."
+    if not args.delete_derived_copies:
+        raise BootstrapError(
+            f"Nothing changed. {message} To proceed, add --delete-derived-copies"
+        )
+    print(message, flush=True)
+
+
 async def _run_encryption(args: argparse.Namespace) -> None:
     ring = load_keyring()
     if ring is None and args.command != "encryption-status":
@@ -276,15 +311,20 @@ async def _run_encryption(args: argparse.Namespace) -> None:
     try:
         if args.command == "encryption-status":
             for row in await encryption.encryption_status(factory):
-                project, state, kek_id, data, fingerprint = row
+                project, state, kek_id, data, fingerprint, unprotected = row
                 print(
                     f"project={project} state={state} operator_key={kek_id} "
-                    f"data_keys={data} fingerprint_keys={fingerprint}"
+                    f"data_keys={data} fingerprint_keys={fingerprint} "
+                    f"unprotected_spans={unprotected}"
                 )
+                if state == "active" and unprotected:
+                    print("Unprotected spans found: run encrypt-project again.")
         elif args.command == "rewrap-keys":
             total = await encryption.rewrap_keys(factory, ring)
             print(f"Rewrapped {total} keys under operator key {ring.current}.")
         else:
+            if args.command == "encrypt-project":
+                await _confirm_activation(factory, args)
             run = (
                 encryption.encrypt_project
                 if args.command == "encrypt-project"

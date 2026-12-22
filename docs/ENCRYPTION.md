@@ -9,7 +9,7 @@ It protects captured values against someone who obtains the database, a dump or 
 It does not protect:
 
 - A compromised API host, process or operator account with the key loaded. Plaintext passes through API memory.
-- Metadata: project, trace and span IDs, `name`, `kind`, `status`, times, provider, model, token counts, costs, capture states, **`attributes`, `events` and `error`**. All stay plaintext. Keep sensitive text out of attribute and event capture in the SDK.
+- Metadata, which stays plaintext: project, trace and span IDs, span `name`, event names and offsets, `kind`, `status`, times, `provider`, `model`, token counts, costs, capture states and `error.class` and `error.code` (safe identifiers only). Keep sensitive text out of names. Span and event `attributes` are not stored at all, and the OTLP adapter turns prompt and response attributes into `masked` captures without a value.
 - Text that a user sends outside span capture: synthetic dataset cases, candidate outputs of regression runs and names or labels.
 - Sizes and timing. The length of a sealed value follows the length of the captured value.
 - Copies made before activation: WAL, dead rows and older backups (see [Activation](#activation)).
@@ -25,7 +25,7 @@ It does not protect:
 
 Sealing uses AES-256-GCM from `cryptography` with a random 96-bit nonce per value. The associated data binds a sealed value to its format version, data key, project, trace, span and column, and a wrapped key to its project, ID and purpose. A value holds the format version, nonce, ciphertext and tag; the data key ID is a column beside it. Schema constraints keep sealed columns and plaintext columns apart: a row with a sealed value holds only the capture state in the plain column.
 
-A data key is limited to 2^28 encryptions, far below the 2^32 bound for random GCM nonces. The count is kept in `project_keys.uses`. At the limit, ingestion for the project answers `503` until the key is rotated.
+A data key is limited to 2^28 encryptions, far below the 2^32 bound for random GCM nonces. The count is kept in `project_keys.uses`, which a trigger never lets decrease. At the limit, ingestion for the project answers `503` until the key is rotated. The count is approximate: values are sealed before the count commits, so a batch that is rolled back (a span conflict, a timeout, the limit itself) has used nonces that are not counted, at most two per span in the request. The 16-fold margin to 2^32 covers this.
 
 The ingest fingerprint used for retries is an HMAC under the fingerprint key in an encrypted project, because a plain SHA-256 of a short span would let a database reader test guesses.
 
@@ -82,30 +82,37 @@ Keep a copy of every operator key off the host, **apart from the database backup
 | `spans.input`, `spans.output` | Capture state only; the value is sealed in `input_sealed`, `output_sealed` |
 | `spans.ingest_fingerprint` | Keyed |
 | `span_search_text` | Deleted at activation, never written again |
-| `dataset_capture_content` | Deleted at activation with its search rows; new captured cases are refused |
+| `dataset_capture_content` | Deleted at activation; new captured cases are refused |
+| `eval_run_outputs` of runs over captured cases | Deleted at activation with those cases |
 | `replay_results` (prompt and output) | Deleted at activation; new replays are refused |
 | Judge calls on captured cases | Refused |
 | Jobs, judge verdicts, evaluation results, deletion markers, retention events, idempotency data | Hold no captured text |
-| Synthetic dataset cases, evaluation candidate outputs and their digests | **Plaintext.** Sent by the user, not taken from capture by NoinxTrace. Do not paste captured content into them |
-| `spans.attributes`, `events`, `error` | **Plaintext** (metadata columns) |
+| Synthetic dataset cases, candidate outputs for synthetic cases, and candidate digests | **Plaintext.** Sent by the user, not taken from capture by NoinxTrace. Do not paste captured content into them |
+| `spans.name`, `provider`, `model`, event names, `error` class and code, identifiers | **Plaintext** (metadata) |
+| Span and event attributes | Not stored |
 | API logs | No captured text |
 
 ## Activation
 
-Before you start: upgrade **every** API instance to this version and give it the operator key. An older instance does not know about encryption and would write plaintext. Take a verified backup if you need the captured datasets or replay results, because **activation deletes them permanently**.
+Before you start: upgrade **every** API instance to this version and give it the operator key.
+
+**Activation permanently deletes** the project's search text, replay results, captured dataset cases and the evaluation outputs derived from them. It cannot be turned off, and from then on captured input and output are retained, encrypted. Take a verified backup if you need what is deleted.
 
 ```sh
-python -m app.cli encrypt-project --project-id <uuid> [--batch-size 50] [--batches 10000] --apply
+python -m app.cli encrypt-project --project-id <uuid> --delete-derived-copies [--batch-size 50] [--batches 10000] --apply
 python -m app.cli encryption-status
 ```
 
 With Compose, prefix commands with `docker compose run --rm --no-deps migrate`. The command runs as the schema owner:
 
-1. Creates the project keys, turns search off and deletes its search rows, captured dataset content and replay results. The state is `activating`, and ingestion seals from this moment.
-2. Seals existing values and keys existing fingerprints, one transaction per batch (100 spans or fewer). Ingestion for the project waits during a batch.
-3. Sets the state to `active` only when no plaintext capture and no unkeyed fingerprint remains.
+1. Creates the project keys and turns search off, in one commit. The state is `activating`, ingestion seals from this moment and no new plaintext copy can be made.
+2. Deletes the copies listed above, one transaction per batch.
+3. Seals existing values and keys existing fingerprints, one transaction per batch (100 spans or fewer). Ingestion for the project waits during a batch.
+4. Sets the state to `active` only when no copy, no plaintext capture and no unkeyed fingerprint remains.
 
-It is safe to interrupt and run again. Treat the project as protected only when the status is `active`.
+Without `--delete-derived-copies`, the first start changes nothing and reports how much it would delete; resuming does not need the flag. It is safe to interrupt and run again. Treat the project as protected only when the status is `active`.
+
+An API instance of an earlier version that writes to an `active` project stores no captured value (it keeps the state only, so that content is lost) but leaves an unkeyed fingerprint. `encryption-status` counts such spans as `unprotected_spans`. Remove the old instance, then run `encrypt-project` again to key them.
 
 **Activation does not reach earlier copies.** Old row versions stay in the tables until `VACUUM` reuses or rewrites them, and earlier plaintext stays in WAL archives, replicas, dumps and volume copies until they expire. **Proposed, not run:** after activation, during maintenance, run `VACUUM (FULL, ANALYZE)` on `spans`, `span_search_text`, `dataset_capture_content` and `replay_results` (exclusive locks), then expire older backups. File system blocks may still hold old data.
 
