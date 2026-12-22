@@ -77,6 +77,11 @@ evidence is incomplete. A reported cost above the original ceiling requires
 operator investigation. The service rejects that settlement and preserves
 the reservation.
 
+A restored copy of the database can list as unfinished a job that was sent after
+the copy was taken. Before any worker or the API connects to it, run
+`python -m app.cli quarantine-outbound --apply`, which holds those replay and judge
+jobs as `uncertain` and turns both off ([restore procedure](../../../../docs/HARDENING.md#34-restore-into-isolation)).
+
 Revision `0005_jobs` is additive. Apply it as schema owner. The worker role
 needs `SELECT, INSERT` on `jobs` and `UPDATE` on its `state`, `lease_version`,
 `lease_until`, `dispatched_at`, `actual_units` and `result_id` columns. Grant

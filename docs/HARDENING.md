@@ -2,7 +2,7 @@
 
 [Operations](OPERATIONS.md) · [Security design](THREAT-MODEL.md) · [Local Compose](LOCAL-COMPOSE.md) · [Contracts](CONTRACTS.md)
 
-This guide takes the loopback-only Compose stack of [Local Compose](LOCAL-COMPOSE.md) to an instance an operator can expose, rotate, back up, upgrade and recover. It covers one host. It makes no claim about availability, capacity or recovery time, which stay unmeasured (see [Operations](OPERATIONS.md#set-limits-before-testing)). It does not authorize a deployment, a publication or any provider spend.
+This guide takes the loopback-only Compose stack of [Local Compose](LOCAL-COMPOSE.md) to an instance an operator can expose, rotate, back up, upgrade and recover. It covers one host. It makes no claim about availability, capacity or recovery time on your host: 3.6 records one local rehearsal of the database steps, and the objectives of 3.1 are candidates, not promises (see [Operations](OPERATIONS.md#set-limits-before-testing)). It does not authorize a deployment, a publication or any provider spend.
 
 Every name in it is a placeholder: `trace.example.invalid` for the public host, `192.0.2.0/24` for the administration network, `203.0.113.10` for a second machine, and angle-bracket values for anything you generate. It links to the [threat model](THREAT-MODEL.md) rows it relies on instead of restating them.
 
@@ -23,6 +23,7 @@ Evidence from the original rehearsal, carried forward where the behavior still a
 - **Run** means executed as a local server process, with the API's own environment variables, against a disposable PostgreSQL 16.2 holding synthetic data.
 - **Config** means checked against the repository. The original rehearsal ran `docker compose config` on the base file. The revised command examples are marked **Proposed** where they have not been run.
 - No container image was built and no container ran: the Docker daemon was not available. Every command below that needs the daemon (`docker compose exec`, `run`, `up`) is therefore **Proposed** or **Verified** by config only, and says so.
+- The recovery rehearsal of section 3 runs in `apps/server/tests/db/test_recovery_db.py` with real `pg_dump` and `pg_restore` against disposable databases. It uses no Compose, no encryption tool and no second host.
 - No proxy, firewall or second host was available. The proxy example has not been through its own configuration test.
 
 `scripts/test_hardening.py` fails when this guide names a variable, route, command, service, port or limit that the code does not have, when a recommendation or a code block lacks a label, when a check lacks its expected result or failure meaning, and when a link, an anchor or a placeholder rule breaks.
@@ -437,9 +438,40 @@ Overwrite the mounted file in place to preserve its inode and permissions. If th
 
 **Proposed.** Use logical dumps. A copy of the `postgres_data` volume is only consistent with the stack stopped.
 
+**Proposed** policy to adopt or change. None of it is enforced by the repository, and the recovery objectives are candidates to test, not promises.
+
+| Topic | Candidate |
+| --- | --- |
+| Owner | One named operator answers for backups, the record of 3.3, the decryption identity and restore drills, with a named deputy. |
+| Frequency | A full dump every day, and one before every upgrade, password rotation or pepper change. |
+| Rotation | Keep 7 daily and 4 weekly copies, none older than 35 days. That stays below the 90-day minimum age of deletion markers. Keep the pre-upgrade copy until the next verified one. |
+| Encryption identity | A new identity every year and after any suspected exposure. Keep the old one until the last copy encrypted to it has expired. Destroy copies made for an exposed identity once a new verified backup exists. |
+| Recovery point objective | At most 24 hours of spans, accounts, datasets and job history. At most 1 hour for the record of deletions and revocations. |
+| Recovery time objective | 4 hours from the decision to restore to a verified API, including a host that must be rebuilt. |
+| Drill | A restore (3.4) every month and before each upgrade that changes the schema. Record the figures of 3.5. |
+
 ### 3.2 Create an encrypted dump
 
-**Proposed** (the pipeline is unrun; PostgreSQL dump and restore options were **Verified** on one synthetic project in PostgreSQL 16.2). Use `age` with a public recipient on the host and keep the decryption identity elsewhere. Pause database writers while recording the manifest and dumping so the counts describe the same data. Select a private backup directory outside the checkout. A failed dump, encryption, manifest or checksum step removes the staging directory. Only a completed bundle is renamed into place.
+**Proposed** (the pipeline is unrun: `age` was not available, so encryption and decryption were never exercised; the `pg_dump` and `pg_restore` options are **Verified** by the rehearsal on PostgreSQL 16.2). Use `age` with a public recipient on the host and keep the decryption identity elsewhere. Stop every writer while recording the manifest and dumping, so the counts describe the same data: `nt_compose stop dashboard api`, and the replicas and runner if you run them. Select a private backup directory outside the checkout. A failed dump, encryption, manifest or checksum step removes the staging directory. Only a completed bundle is renamed into place.
+
+**Proposed.** The manifest query, used here and again after a restore. It reads counts, job states and reserved amounts, never content:
+
+```bash
+nt_manifest() {
+  printf '%s\n' \
+    'SELECT version_num FROM public.alembic_version;' \
+    'SELECT count(*) FROM public.traces;' \
+    'SELECT count(*) FROM public.spans;' \
+    'SELECT count(*) FROM public.ingest_keys;' \
+    'SELECT count(*) FROM public.trace_deletions;' \
+    'SELECT count(*) FROM public.eval_judgements;' \
+    'SELECT state, count(*) FROM public.jobs GROUP BY state ORDER BY state;' \
+    'SELECT coalesce(sum(held_units), 0), coalesce(sum(spent_units), 0) FROM public.project_job_budgets;' \
+    | dbsql
+}
+```
+
+**Proposed.**
 
 ```bash
 (
@@ -451,7 +483,7 @@ Overwrite the mounted file in place to preserve its inode and permissions. If th
   STAGE="$(mktemp -d "${BACKUP_ROOT:?}/.noinxtrace-$STAMP.XXXXXX")"
   trap 'rm -rf -- "$STAGE"' EXIT
   trap 'exit 1' HUP INT TERM
-  printf 'SELECT version_num FROM public.alembic_version;\nSELECT count(*) FROM public.spans;\nSELECT count(*) FROM public.ingest_keys;\n' | dbsql > "$STAGE/manifest"
+  nt_manifest > "$STAGE/manifest"
   git rev-parse HEAD >> "$STAGE/manifest"
   nt_compose exec -T db sh -c 'PGPASSWORD=$(cat /run/secrets/postgres_password) pg_dump -w -h 127.0.0.1 -U postgres -d noinxtrace --format=custom --no-owner --no-acl' \
     | age --recipient "${AGE_RECIPIENT:?}" --output "$STAGE/dump.age"
@@ -481,71 +513,170 @@ Overwrite the mounted file in place to preserve its inode and permissions. If th
 
 - Copy backups to storage on another host and under another account. A copy on the same machine does not survive its loss.
 - Keep the decryption identity apart from the host and from the backup store, with a named holder and a second copy for loss.
+- Keep a record of deletions and revocations outside the database and protect it like other operator records. A restore needs it, because the copy predates whatever changed after it. Export it after each accepted deletion or revocation where you can, and at least as often as the recovery point objective of 3.1. The record also includes rotated keys: a restored predecessor would otherwise lose its expiry.
 - A backup holds the same content as the database, so protect it as the [data path](THREAT-MODEL.md#data-path) does. Expire copies on their own schedule: deleted or purged data stays in backups until they expire. Keep them for less than the deletion marker age and keep the marker record described in [retention and deletion](OPERATIONS.md#retention-and-deletion). A deletion accepted after the last marker export and before a failure reappears on restore.
 - Record backup ID, commit and schema revision together. Alert when no new backup arrived.
 - Test decryption and a restore (3.4) on a schedule. An untested backup is a guess.
 
+**Proposed** (the two queries were **Verified** by run; the files and their custody were not exercised):
+
+```bash
+(
+  set -e -o pipefail
+  umask 077
+  printf 'SELECT project_id, trace_id FROM public.trace_deletions;\n' | dbsql > "${RECORD_DIR:?Select the record directory}/markers.new"
+  printf 'SELECT project_id, public_id FROM public.ingest_keys WHERE revoked_at IS NOT NULL OR rotated_at IS NOT NULL;\n' | dbsql > "$RECORD_DIR/revocations.new"
+  # Append to what is already recorded: purged rows must not leave the record.
+  for NAME in markers revocations; do
+    cat "$RECORD_DIR/$NAME.new" >> "$RECORD_DIR/$NAME"
+    sort -u -o "$RECORD_DIR/$NAME" "$RECORD_DIR/$NAME"
+    rm -- "$RECORD_DIR/$NAME.new"
+  done
+)
+```
+
 ### 3.4 Restore into isolation
 
-**Proposed overall.** The steps below were not run as Compose commands. The database part was **Verified** (run): the dump of a migrated database with a bootstrap account, an ingest key and a span restored with `--exit-on-error` into an empty database owned by `noinxtrace_owner`; the schema revision and row counts matched; `container-migrate.py`'s grant statements then applied, and an API process pointed at the restored database answered `/readyz` with `ready`.
+**Proposed overall.** The steps below were not run as Compose commands. Their database part is **Verified** (run) by the rehearsal (3.6): dump and restore with the options shown, the runtime role shut out, migrations and grants, the reconciliation commands, and reads through the runtime role afterwards. `age`, `nt_compose`, `dbsql` and the shell loops were not run.
 
-For a drill, use an isolated host or virtual machine with no inbound exposure and outbound traffic denied by default. Use a separate checkout at the commit in the manifest, and restore the secret files and overrides from their separate custody. For production recovery, keep the proxy in maintenance (4.1), stop the old stack with `nt_compose stop`, and preserve its volume for investigation or rollback. Use a separate checkout and a new Compose project for the recovery, even on the original host. Confirm the project name is unused (`docker compose ls --all`) and that its `<project>_postgres_data` volume is absent (`docker volume ls`). The base file reuses an existing volume for the same project. Select the new name in 1.2 before building the images or starting services. Make images available under the new project's tags before cutting outbound access. Apply the backup validation in 3.2 before restoring.
+The copy is older than the system it replaces. Jobs it lists as pending may have been sent since, and keys, deletions and sessions it lists may have ended. So the role of the API loses its right to connect before any data arrives, and gets it back only after reconciliation.
+
+For a drill, use an isolated host or virtual machine with no inbound exposure and outbound traffic denied by default. Use a separate checkout at the commit in the manifest, and restore the secret files and overrides from their separate custody. For production recovery, keep the proxy in maintenance (4.1), stop the old stack with `nt_compose stop`, and preserve its volume for investigation or rollback. Use a separate checkout and a new Compose project for the recovery, even on the original host. Confirm the project name is unused (`docker compose ls --all`) and that its `<project>_postgres_data` volume is absent (`docker volume ls`). The base file reuses an existing volume for the same project. Select the new name in 1.2 before building the images or starting services. Make images available under the new project's tags before cutting outbound access. Apply the backup validation in 3.2 before restoring. Define `dbsql` (2.2) and `nt_manifest` (3.2) in the recovery shell. Stop the old stack first: a request it has already sent can still finish there.
+
+The checkout must contain the `quarantine-outbound` and `revoke-key` commands. For a copy taken at an older commit, use the current checkout: its `migrate` upgrades the copy, so the comparison shows differences. The block prints them and continues only after you type `reviewed`. Expect the schema revision and the count lines of tables added since; treat any other difference as a failed restore. Quarantine and reconciliation run either way.
 
 If you run [more than one API instance](OPERATIONS.md#run-more-than-one-api-instance), stop every API replica, the runner and the entry of the old stack: `stop` without the replica Compose file leaves `api-replica`, `runner` and `entry` running. Start none of them on the recovery project until the recorded deletions below are reapplied and drained.
 
 ```bash
 (
   set -e -o pipefail
+  # Both records must be readable before anything starts.
+  test -r "${REVOCATIONS:?Select the newest revocation record}"
+  test -r "${MARKERS:?Select the newest marker record}"
+  UNKNOWN_KEYS=() SKIPPED_MARKERS=() PROJECTS=()
   # Start only the database in the new project and confirm an empty public schema.
   nt_compose up --no-build --detach --wait db
   TABLES="$(printf "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';\n" | dbsql)"
   test "$TABLES" = 0
+  # Shut the API and runner role out until the copy is reconciled.
+  printf 'REVOKE CONNECT ON DATABASE noinxtrace FROM noinxtrace_runtime;\n' | dbsql
+  CAN_CONNECT="$(printf "SELECT has_database_privilege('noinxtrace_runtime', 'noinxtrace', 'CONNECT');\n" | dbsql)"
+  test "$CAN_CONNECT" = f
   # Restore as the schema owner, then apply its migrations and runtime grants.
   age --decrypt --identity "${AGE_IDENTITY:?Select the identity file}" "${BACKUP_DIR:?Select the backup bundle}/dump.age" \
     | nt_compose exec -T db sh -c 'PGPASSWORD=$(cat /run/secrets/postgres_password) pg_restore -w -h 127.0.0.1 -U postgres -d noinxtrace --single-transaction --exit-on-error --no-owner --no-acl --role=noinxtrace_owner'
   nt_compose run --rm --no-deps migrate
+  # Compare with the manifest before anything changes the copy.
+  if ! diff <(nt_manifest) <(sed '$d' "$BACKUP_DIR/manifest"); then
+    read -r -p 'The copy differs from its manifest. Type "reviewed" to continue: ' ANSWER </dev/tty
+    test "$ANSWER" = reviewed
+  fi
   printf 'DELETE FROM public.sessions;\n' | dbsql
+  # Hold unfinished provider work and turn replay and judging off.
+  nt_compose run --rm --no-deps -T migrate python -m app.cli quarantine-outbound --apply </dev/null
+  # The record holds one "project_id|public_id" line per revoked or rotated key.
+  # A damaged line stops here. A key the copy does not have is listed at the end.
+  while IFS='|' read -r PROJECT KEY || [[ -n $PROJECT ]]; do
+    OUT="$(nt_compose run --rm --no-deps -T migrate python -m app.cli revoke-key \
+      --project-id "$PROJECT" --public-id "$KEY" --apply </dev/null)"
+    printf '%s\n' "$OUT"
+    if [[ $OUT == *'no such key'* ]]; then UNKNOWN_KEYS+=("$PROJECT|$KEY"); fi
+  done <"$REVOCATIONS"
   # Reapply recorded deletions while nothing can read the restored rows.
-  # The record holds one "project_id|trace_id" line per marker.
-  while IFS='|' read -r PROJECT TRACE; do
-    nt_compose run --rm --no-deps -T migrate python -m app.cli reconcile-deletion \
-      --project-id "$PROJECT" --trace-id "$TRACE" --apply </dev/null
-  done <"${MARKERS:?Select the newest marker record}"
-  for PROJECT in $(cut -d'|' -f1 "$MARKERS" | sort -u); do
+  # The record holds one "project_id|trace_id" line per marker. A project created
+  # after the backup is not in the copy: only that error is skipped and listed.
+  while IFS='|' read -r PROJECT TRACE || [[ -n $PROJECT ]]; do
+    if OUT="$(nt_compose run --rm --no-deps -T migrate python -m app.cli reconcile-deletion \
+      --project-id "$PROJECT" --trace-id "$TRACE" --apply </dev/null 2>&1)"; then
+      PROJECTS+=("$PROJECT")
+    elif [[ $OUT == *'error: No such project'* ]]; then
+      SKIPPED_MARKERS+=("$PROJECT|$TRACE")
+    else
+      printf '%s\n' "$OUT" >&2
+      exit 1
+    fi
+  done <"$MARKERS"
+  for PROJECT in $(printf '%s\n' "${PROJECTS[@]}" | sort -u); do
     nt_compose run --rm --no-deps -T migrate python -m app.cli retention \
       --project-id "$PROJECT" --class deletions --batches 10000 --apply </dev/null
   done
+  printf 'Recorded keys that are not in the copy: %s\n' "${#UNKNOWN_KEYS[@]}"
+  printf '  %s\n' "${UNKNOWN_KEYS[@]}"
+  printf 'Markers skipped because the project is not in the copy: %s\n' "${#SKIPPED_MARKERS[@]}"
+  printf '  %s\n' "${SKIPPED_MARKERS[@]}"
 )
 ```
 
-Every `deletions` run must end with `Idle.`; run it again otherwise. The restored age boundaries are those of the backup, so now run the `traces` and `datasets` [retention classes](OPERATIONS.md#retention-and-deletion) for every project, each with that project's own `--days`, until idle. Deletions accepted after the last marker export are not in the record and their traces are back: see the [window](OPERATIONS.md#retention-and-deletion). Only then start the API:
+Every `deletions` run must end with `Idle.`; run it again otherwise. Check both lists the block prints at its end. Each entry must be a key or a project created after the backup, according to your operator records. Anything else means the record or the backup is wrong: stop. The restored age boundaries are those of the backup, so now run the `traces` and `datasets` [retention classes](OPERATIONS.md#retention-and-deletion) for every project, each with that project's own `--days`, until idle. Deletions accepted after the last export are not in the record and their traces are back: see the [window](OPERATIONS.md#retention-and-deletion). The same applies to revocations: if the record may be incomplete, revoke every key and issue new ones.
+
+An older backup also brings back older passwords, accounts, memberships and search settings. **Proposed.** Reapply them from an independent record kept outside the database now, as owner, while the API still cannot connect. Replace the placeholders, and repeat each line as needed:
+
+```sh
+# Recorded revocations must read as revoked.
+printf 'SELECT public_id, revoked_at IS NOT NULL FROM public.ingest_keys ORDER BY public_id;\n' | dbsql
+# Passwords reset since the backup.
+nt_compose run --rm -it --no-deps migrate python -m app.cli set-password --username '<username>'
+# Accounts disabled since the backup.
+printf "UPDATE public.principals SET disabled_at = now() WHERE username = '<username>' AND disabled_at IS NULL;\n" | dbsql
+# Memberships removed, or lowered to viewer, since the backup.
+printf "DELETE FROM public.memberships WHERE project_id = '<project-uuid>' AND principal_id = (SELECT id FROM public.principals WHERE username = '<username>');\n" | dbsql
+printf "UPDATE public.memberships SET role = 'viewer' WHERE project_id = '<project-uuid>' AND principal_id = (SELECT id FROM public.principals WHERE username = '<username>');\n" | dbsql
+# Projects whose search text was purged since the backup.
+nt_compose run --rm --no-deps migrate python -m app.cli set-search --project-id '<project-uuid>' --disable
+```
+
+Each SQL statement must report the rows you expect (`UPDATE 1`, `DELETE 1`); `0` means a wrong name or an account that is not in the copy. Apply a pepper removal or rotation (2.5) to the recovery configuration now, so the API never starts with a retired pepper. If the record is missing or incomplete, keep the instance quarantined until restored credentials are invalidated and access and data have been reconciled. Only then let the runtime role connect and start the API:
 
 ```bash
+printf 'GRANT CONNECT ON DATABASE noinxtrace TO noinxtrace_runtime;\n' | dbsql || exit 1
 nt_compose up --no-build --detach --wait api
 ```
 
+What the two commands do (**Verified** by run):
+
+- `quarantine-outbound` moves every `queued`, `leased` or `dispatching` job to `uncertain`, except an offline evaluation with a zero ceiling. That covers every replay and model judge job, whatever its ceiling, and any operation added later. No worker claims it, a lease taken before the backup no longer works, repeating the request returns the same handle without a send, and the reservation stays held. For a job that had not dispatched in the copy, `dispatched_at` is the time of this step. Offline evaluations stay runnable. It also turns replay off (`replay_enabled`) and judging off (`judge_model` set to `NULL`) for every project, and prints how many of each. A held judge job has no verdict, and its case cannot be judged again until the job is settled.
+- `revoke-key` revokes one key and logs the revocation with the first 8 characters of its public ID. It exits `2`, changing nothing, unless the public ID is exactly 32 lowercase hexadecimal digits, so a damaged record line is not taken for an unknown key. A key issued after the backup is not in the copy, which the command reports with exit `0`: its client needs a new key.
+
+Spend made after the backup is missing from the restored budgets. Before replay or judging is enabled again (`projects.replay_enabled` and `projects.judge_model`, owner SQL; take the approved model from your own record, since the copy no longer holds it), settle each `uncertain` job from the provider's own evidence ([Durable jobs](../apps/server/app/jobs/README.md#uncertain-outcomes-and-recovery)) and lower the ceiling in `project_job_budgets` by whatever else the provider billed in the gap. Jobs submitted after the backup are not in the copy, so a client may submit them again.
+
 Stop on any failure and keep maintenance enabled. For a retry, select another fresh project and volume. Loading schema and data together into an empty database avoids the dataset publication checks that apply to a data-only import into a migrated schema. [Schema recovery notes](../apps/server/app/db/migrations/README.md#rollback-and-recovery).
 
-An older backup can reactivate keys revoked after it was taken and bring back deleted data and older account state. Compare the restored counts to the manifest before purges (3.5). With maintenance still enabled and the API available only to the operator, reapply each post-backup key revocation (2.3) and verify the listed key is revoked in the intended project. Reapply access changes, password resets, pepper removals and purges from an independent record kept outside the database. For example, run `nt_compose run --rm --no-deps migrate python -m app.cli set-search --project-id <uuid> --disable` with the intended UUID where the search projection must be purged. If the record is missing, keep the instance quarantined until restored credentials are invalidated and access and data have been reconciled.
+Keep maintenance enabled and the API available only to the operator until the checks of 3.5 pass. Rotations that need an administrator session (2.3) happen in that window.
 
 ### 3.5 Verify the restore
 
 Compare against the manifest (counts at backup time) and the [recovery table](OPERATIONS.md#lifecycle-and-recovery):
 
-**Proposed.**
+**Proposed.** After reconciliation the job states and counts differ from the manifest: that comparison belongs before it, as 3.4 does.
 
 ```sh
-printf 'SELECT version_num FROM public.alembic_version;\nSELECT count(*) FROM public.spans;\nSELECT count(*) FROM public.ingest_keys;\nSELECT state, count(*) FROM public.jobs GROUP BY state;\n' | dbsql
+nt_manifest
 curl -sS --noproxy '*' http://127.0.0.1:8000/readyz
 ```
 
-For a drill, run checks V08 to V20 against the isolated copy using synthetic data. Record the backup ID, commit, revision, restore time, data lost since the backup, checks passed and deviations. When finished, verify that the selected project is the disposable drill project and remove the copy:
+For a drill, run checks V08 to V20 against the isolated copy using synthetic data. Record the backup ID, commit, revision, time from the decision to a verified API, data lost since the backup (the time between the dump and the failure, and the age of the record of 3.3), checks passed and deviations. When finished, verify that the selected project is the disposable drill project and remove the copy:
 
 ```sh
 nt_compose down --volumes
 ```
 
 For production recovery, start the dashboard with `nt_compose up --no-build --detach --wait dashboard` after reapplying revocations and access changes. Verify readiness, scoped access, and the revocations on the recovery project while the proxy remains closed. Only then remove `/etc/nginx/noinxtrace.maintenance`, check the public routes, and resume traffic. Keep the old project stopped and retain its volume until the recovery is accepted.
+
+### 3.6 Rehearsal results
+
+**Verified** (run). The rehearsal seeds synthetic data, dumps it, then deletes a trace and revokes a key on the source, and recovers into a new database. It checks that the row contents of every table, the schema revision, constraint validation, owners and privileges match the source; that the runtime role cannot read before reconciliation; that the deleted traces and the revoked key stay gone after it, including a judge verdict derived from a deleted capture; that old sessions fail; that no held replay or judge job can be sent, not even after judging is enabled again; and, as a control, that a worker on the same copy without quarantine would send two replay and two judge jobs again. The provider is a local double.
+
+[How to run it](../apps/server/app/db/migrations/README.md#recovery-rehearsal), including a larger volume.
+
+Measured on one local machine (Windows 11, Intel i7-13620H, 24 GB, PostgreSQL 16.2 over loopback), with other work running on it, three runs seeded with 20,000 extra synthetic spans. Each had 20,004 spans, a database of 63 to 65 MB and a dump of 4.2 MB, unencrypted, at schema `0013_judge`:
+
+| Step | Range |
+| --- | --- |
+| `pg_dump` | 0.7 to 3.5 s |
+| `pg_restore` in one transaction | 3.4 to 6.0 s |
+| From shutting the runtime role out to reconciled and readable (restore, migrations and grants, reconciliation) | 8.7 to 14.9 s |
+
+What this does not measure: decryption, transfer of the copy from another host, building images, a rebuilt host, a large database, or the operator's own steps. The data gap of a real loss is everything since the last dump; the rehearsal shows the categories, not a duration.
 
 ## 4. Upgrade and rollback
 
@@ -573,7 +704,7 @@ With the proxy still closed, decide here, before ingest resumes. The point of no
 
 | Observation | Meaning | Action |
 | --- | --- | --- |
-| `migrate` exited nonzero and `api` is not running | The upgrade failed. The migrations use transactional DDL, so a failed revision should leave no partial objects. | Read `nt_compose logs migrate` and compare the schema revision to the recorded one. Fix the cause and retry 4.2, or return to the recorded commit and run 4.2 if the schema is compatible. **Proposed**. |
+| `migrate` exited nonzero and `api` is not running | The upgrade failed. Read the schema revision: it says where it stopped. An upgrade starting at `0004_ingest_fingerprint` or later runs in one transaction and returns to its start. One that crosses `0004_ingest_fingerprint` commits part of the work before it (the revision can read `0003_sessions` while the new column exists). If the revision is already the new head, the migrations succeeded and the grants failed. **Verified** (run) for the first two. | Keep writers stopped and read `nt_compose logs migrate`. Preferred: fix the cause and retry 4.2, which is safe to repeat. If the revision equals the recorded one, you may return to the recorded commit and run 4.2. If it does not, or integrity is uncertain, restore the pre-upgrade backup into a new project (3.4). **Proposed**. |
 | `migrate` exited 0, `/readyz` is `ready`, checks V08 to V19 pass | The new version is healthy. | Remove the maintenance file, reload the proxy, run V01 to V07 and V10 to V12 again. |
 | `migrate` exited 0 but the API is not ready or a check fails | The schema moved and the code is not healthy. | Prefer a forward fix. Do not run `alembic downgrade` on a database whose data you need: several downgrades drop tables (ingest keys, accounts, datasets, replay results, job history), as the [schema notes](../apps/server/app/db/migrations/README.md#rollback-and-recovery) list. If schema integrity is uncertain, restore the verified backup (3.4) and accept the loss since it. |
 | A fault appears after ingest resumed | New data exists that a restore would lose. | Forward fix first. Restore only if integrity is in doubt, then reapply revocations and purges (3.4). |
@@ -848,16 +979,15 @@ Run it once on a fresh install: the first requests use part of the shared per-ad
 
 #### V22 A backup restores in isolation
 
-Follow 3.4 and 3.5 with the latest backup, then compare the copy with its manifest:
+Follow 3.4 and 3.5 with the latest backup. The block of 3.4 runs this comparison itself, before reconciliation changes job states and counts, so do not repeat it afterwards:
 
-```sh
-printf 'SELECT version_num FROM public.alembic_version;\nSELECT count(*) FROM public.spans;\nSELECT count(*) FROM public.ingest_keys;\n' | dbsql
-cat "${BACKUP_DIR:?Select the backup bundle}/manifest"
+```bash
+diff <(nt_manifest) <(sed '$d' "${BACKUP_DIR:?Select the backup bundle}/manifest")
 ```
 
-- **Expect**: the revision and counts match the manifest, `/readyz` is `ready`, V08 to V19 pass on the copy.
+- **Expect**: no difference, then `/readyz` is `ready` and V08 to V19 pass on the reconciled copy.
 - **Failure means**: the backup, its key or the procedure cannot be relied on. Fix that before the next upgrade.
-- **Status**: **Proposed** (the database part was **Verified** by run; the Compose steps were not run).
+- **Status**: **Proposed** (the database part was **Verified** by the rehearsal in 3.6; the Compose and encryption steps were not run).
 
 #### V23 The repository checks for this guide pass
 
@@ -882,7 +1012,8 @@ Controls this guide would like to rely on and cannot. Each should become an issu
 | Pepper rotation needs a permanent override because the shipped file has no pepper version. | 2.5. |
 | The Python, uv and Node base images are not pinned by digest. | Review them at each rebuild. The Dockerfiles carry a `TODO(NT-14)`. |
 | Retention has no shipped scheduler, and captured content is not encrypted at rest (NT-42). | Nothing expires until you schedule the [retention command](OPERATIONS.md#retention-and-deletion). Backups keep deleted data until they expire and are encrypted as files only. |
-| No backup, restore or upgrade rehearsal in the repository (NT-30). | Section 3 and 4.2 are procedures, not rehearsed ones. |
+| The recovery rehearsal covers the database only, not Compose, encryption, a second host or a large volume. | Sections 3 and 4.2 still need their first real run on the target host. |
+| Backups, their rotation and the record of deletions and revocations are not scheduled or monitored by anything shipped. | Schedule and alert from the host (3.1, 3.3). |
 | No dashboard route or screen for ingest-key administration, replay or datasets. | Use the loopback API from the host (2.3). |
 | The evaluation runner connects as `noinxtrace_runtime`; there is no narrower role for it. | It can write sessions, ingest keys and `principals.password_hash`. Treat a runner host as sensitive as an API host. |
 | No Compose-level test ran: the Docker daemon was unavailable. | Every `docker compose exec`, `run` and `up` command here still needs its first real run. |

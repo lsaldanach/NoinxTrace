@@ -251,7 +251,7 @@ SELECT project_id, trace_id FROM public.trace_deletions;
 
 > **Window.** A deletion accepted after both the last export and the restored backup, and before the failure, is in neither. The trace **reappears** on restore, and nothing detects it. Keep the export interval as short as that risk allows, and after a restore ask project admins to repeat deletions requested since the last export.
 
-After a restore, reconcile and drain **before the API starts**: every API instance and evaluation runner of the deployment, replicas included, must be stopped until then. For every recorded pair, then for every project in the record:
+After a restore, reconcile and drain **before the API starts**: every API instance and evaluation runner of the deployment, replicas included, must be stopped until then, and the runtime role should be unable to connect. Run `python -m app.cli quarantine-outbound --apply` so that no restored replay or judge job reaches a provider and both stay off, and `python -m app.cli revoke-key --project-id <uuid> --public-id <id> --apply` for every key revoked or rotated in your record. Then, for every recorded pair, and for every project in the record:
 
 ```sh
 python -m app.cli reconcile-deletion --project-id <uuid> --trace-id <uuid> --apply
@@ -263,9 +263,9 @@ Repeat until it prints `Idle.` The restored age boundaries are those of the back
 | Failure | Operator action | Evidence before resuming |
 | --- | --- | --- |
 | Postgres unavailable | Mark readiness false, return bounded transient failures, pause work | Reconnect, check schema and verify a synthetic write and read |
-| Migration interrupted | Keep traffic gated, inspect the schema revision and apply the reviewed forward fix or restore | Fresh and previous-version upgrade tests agree |
+| Migration interrupted | Keep traffic gated, inspect the schema revision and apply the reviewed forward fix or restore. An upgrade that crosses `0004_ingest_fingerprint` can stop partway | Fresh and previous-version upgrade tests agree |
 | Suspected duplicate provider spend | Hold dispatch and reconcile intent with provider evidence | Record an auditable resolution before any new charge |
-| Restore required | Restore encrypted backup to isolation, keep egress off, reconcile external effects and reapply deletions and revocations from an independent record | Verify counts, scoped reads, permissions, job state and an offline smoke test |
+| Restore required | Restore encrypted backup to isolation, keep egress off, shut the runtime role out, quarantine unfinished provider work, reconcile external effects and reapply deletions and revocations from an independent record | Verify counts, scoped reads, permissions, job state and an offline smoke test |
 
 The operator owns backup frequency, protected off-host storage, separate key custody and restore drills. Measure actual recovery time and data loss against agreed objectives. If deletion or revocation history is missing, quarantine restored data and invalidate credentials before access. Expire backup copies on their own schedule. Application rollback alone cannot undo schema changes or external calls.
 

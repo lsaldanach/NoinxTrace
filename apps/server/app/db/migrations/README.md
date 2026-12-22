@@ -60,9 +60,12 @@ drops the deletion markers, expiry boundaries and retention events, so late
 delivery or a restore could bring deleted traces back. Export the markers first
 and revoke nothing by hand: the dropped objects take their grants with them.
 
-The baseline uses transactional PostgreSQL DDL. If an upgrade fails, keep writers
-stopped, check the current revision, and confirm that the failed revision left
-no partial objects. Correct the cause, retry `upgrade head`, then verify the
+Migrations use transactional PostgreSQL DDL and one `upgrade` runs in one
+transaction, except that `0004_ingest_fingerprint` commits before it validates
+its constraint. An upgrade that fails after that point can leave the revisions
+before it applied, and part of `0004` itself, under revision `0003_sessions`. If
+an upgrade fails, keep writers stopped and check the current revision. Correct
+the cause, retry `upgrade head`, then verify the
 revision and model drift before restarting writers. On a database with committed
 trace data, use a forward fix for a committed revision or recover from a
 verified backup if schema integrity is uncertain.
@@ -74,3 +77,18 @@ Set `NOINXTRACE_TEST_DATABASE_URL` to a disposable PostgreSQL 16 instance on
 roles. Tests create temporary databases by name and drop them after use. Run
 `uv run --no-sync pytest -rs -s tests/db` to see the database version and index
 sizes. Without the test URL, pytest skips the database integration tests.
+
+### Recovery rehearsal
+
+`tests/db/test_recovery_db.py` backs up, restores and fails an upgrade on
+databases it creates and drops itself, so it never touches another database.
+
+```sh
+uv run --no-sync pytest -s tests/db/test_recovery_db.py
+```
+
+It also needs the `pg_dump` and `pg_restore` of PostgreSQL 16, found through
+`NOINXTRACE_PG_BIN`, `/usr/lib/postgresql/16/bin` or `PATH`, and is skipped
+without them, except in CI (`CI` set), where it fails.
+`NOINXTRACE_RECOVERY_SPANS` sets the number of synthetic spans for a measured
+run.
