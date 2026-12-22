@@ -123,6 +123,12 @@ jobs:
       - name: Check types
         run: npm run typecheck
       - name: Build
+        # Synthetic values for server-only settings. tests/built-assets.test.mjs
+        # fails if the build output contains any of them.
+        env:
+          NOINXTRACE_DATABASE_URL: SYNTHETIC-BUILD-MARKER-database
+          NOINXTRACE_INGEST_KEY_PEPPER: SYNTHETIC-BUILD-MARKER-pepper
+          NOINXTRACE_REPLAY_OPENAI_API_KEY: SYNTHETIC-BUILD-MARKER-provider
         run: npm run build
       - name: Test if configured
         run: npm test --if-present

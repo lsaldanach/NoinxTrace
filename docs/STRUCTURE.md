@@ -58,6 +58,7 @@ NoinxTrace/
 │   ├── OPERATIONS.md
 │   ├── ROADMAP.md
 │   ├── SCALING.md
+│   ├── SECURITY-REVIEW.md
 │   ├── STRUCTURE.md
 │   ├── THREAT-MODEL.md
 │   └── contracts/v1/

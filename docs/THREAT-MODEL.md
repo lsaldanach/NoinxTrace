@@ -1,6 +1,6 @@
 # Security and privacy design
 
-[Report a concern](../SECURITY.md) · [Contracts](CONTRACTS.md) · [Recovery](OPERATIONS.md) · [Scaling](SCALING.md)
+[Report a concern](../SECURITY.md) · [Contracts](CONTRACTS.md) · [Recovery](OPERATIONS.md) · [Scaling](SCALING.md) · [Boundary review](SECURITY-REVIEW.md)
 
 **Planned controls** — Verify these against the integrated release candidate. The host administrator and database operator are trusted. A compromised host can read stored content. Separate deployments are preferable for mutually distrustful operators.
 

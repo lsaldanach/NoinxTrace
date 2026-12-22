@@ -23,6 +23,7 @@ There are no releases yet. Everything below is unreleased.
 - Issue templates for bugs and feature proposals, and a pull request template.
 - Apache 2.0 license.
 - Governance and repository files: `CODE_OF_CONDUCT.md`, `GOVERNANCE.md`, `SUPPORT.md`, this changelog, `.github/CODEOWNERS`, Dependabot configuration, issue template configuration, a development task template and `docs/AGENT-WORKFLOW.md`.
+- Integrated trust boundary suite over every API route, two projects and every role, a scan of the built web assets, and a draft [security boundary review](docs/SECURITY-REVIEW.md) (NT-32). The hardening guide now lists the replay and evaluation-review routes the dashboard forwards, and its proxy example limits replay requests.
 
 ### Changed
 
