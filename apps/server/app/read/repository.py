@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.db.models import Span, Trace
+from app.lifecycle_scope import trace_is_live
 from app.read.cursors import Position
 from app.read.filters import TraceFilters
 from app.read.presentation import span_summary, trace_summary
@@ -30,6 +31,7 @@ async def list_traces(
         Trace.project_id == project_id,
         Trace.started_at >= start,
         Trace.started_at < end,
+        trace_is_live(Trace.project_id, Trace.trace_id),
     )
     if after is not None:
         query = query.where(
@@ -106,7 +108,13 @@ async def trace_detail(
     after: Position | None,
     limit: int,
 ) -> tuple[dict, Position | None] | None:
-    trace = await db.get(Trace, (project_id, trace_id))
+    trace = await db.scalar(
+        sa.select(Trace).where(
+            Trace.project_id == project_id,
+            Trace.trace_id == trace_id,
+            trace_is_live(project_id, trace_id),
+        )
+    )
     if trace is None:
         return None
 

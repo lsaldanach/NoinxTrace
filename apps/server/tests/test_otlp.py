@@ -77,6 +77,8 @@ def endpoint(probe_app, auth_settings, monkeypatch):
     monkeypatch.setattr(storage, "_insert_spans", db.insert_spans)
     monkeypatch.setattr(storage, "record_estimates", db.record_estimates)
     monkeypatch.setattr(storage, "_update_traces", db.update_traces)
+    monkeypatch.setattr(storage, "_lock_project", db.lock_project)
+    monkeypatch.setattr(storage, "_deleted_spans", db.deleted_spans)
 
     def build(**settings):
         app = probe_app(

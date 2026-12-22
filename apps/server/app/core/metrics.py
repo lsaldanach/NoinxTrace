@@ -68,6 +68,7 @@ class Metrics:
         self._lock = Lock()
         self._accepted = 0
         self._duplicates = 0
+        self._discarded = 0
         self._rejections = dict.fromkeys(_INGEST_CODES, 0)
         self.request_duration = Duration()
 
@@ -75,6 +76,11 @@ class Metrics:
         with self._lock:
             self._accepted += int(acknowledgement["accepted"])
             self._duplicates += int(acknowledgement["duplicates"])
+
+    def discarded(self, spans: int) -> None:
+        """Spans acknowledged but not stored because of deletion or expiry."""
+        with self._lock:
+            self._discarded += spans
 
     def rejected(self, code: str) -> None:
         with self._lock:
@@ -84,11 +90,14 @@ class Metrics:
     def exposition(self) -> bytes:
         spans = "noinxtrace_ingest_spans_total"
         rejections = "noinxtrace_ingest_rejected_requests_total"
+        discarded = "noinxtrace_ingest_discarded_spans_total"
         with self._lock:
             lines = [
                 f"# TYPE {spans} counter\n",
                 f'{spans}{{result="accepted"}} {self._accepted}\n',
                 f'{spans}{{result="duplicate"}} {self._duplicates}\n',
+                f"# TYPE {discarded} counter\n",
+                f"{discarded} {self._discarded}\n",
                 f"# TYPE {rejections} counter\n",
                 *(
                     f'{rejections}{{code="{code}"}} {self._rejections[code]}\n'

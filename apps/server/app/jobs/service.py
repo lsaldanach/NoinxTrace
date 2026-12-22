@@ -1,7 +1,8 @@
 """Short, committed transactions around a single possible external dispatch."""
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -12,7 +13,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.admission import AdmissionBusy
-from app.db.models import Job, Membership, Principal, ProjectJobBudget
+from app.db.models import Job, Membership, Principal, ProjectJobBudget, Span
+from app.ingest.search_text import lock_search_project
+from app.lifecycle_scope import trace_is_live
 
 _MAX_UNITS = (1 << 63) - 1
 _KEY = re.compile(r"[!-~]{1,128}")
@@ -103,6 +106,12 @@ class JobService:
         self._lease_duration = lease_duration
         self._clock = clock
 
+    @asynccontextmanager
+    async def _transaction(self, project_id: UUID) -> AsyncIterator[AsyncSession]:
+        async with self._sessions.begin() as db:
+            await lock_search_project(db, project_id, shared=True)
+            yield db
+
     async def _now(self, db: AsyncSession) -> datetime:
         if self._clock is None:
             return (await db.execute(sa.select(sa.func.clock_timestamp()))).scalar_one()
@@ -126,9 +135,21 @@ class JobService:
         )
 
     async def _authorized(self, db: AsyncSession, intent: JobIntent) -> bool:
-        return bool(await db.scalar(sa.select(self._eligible_actor(intent)))) and (
-            await self._authorize(db, intent) is True
-        )
+        if not await db.scalar(sa.select(self._eligible_actor(intent))):
+            return False
+        if intent.operation == "replay" and await db.scalar(
+            sa.select(
+                sa.select(Span.span_id)
+                .where(
+                    Span.project_id == intent.project_id,
+                    Span.span_id == intent.source_id,
+                    ~trace_is_live(Span.project_id, Span.trace_id),
+                )
+                .exists()
+            )
+        ):
+            return False
+        return await self._authorize(db, intent) is True
 
     async def _lock_budget(
         self, db: AsyncSession, project_id: UUID
@@ -205,7 +226,7 @@ class JobService:
             )
         key_digest = sha256(idempotency_key.encode("ascii")).digest()
         dispatch = dispatch_guard is not None
-        async with self._sessions.begin() as db:
+        async with self._transaction(intent.project_id) as db:
             if dispatch:
                 await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
             # Serialize submissions and settlements for this project. The repeat
@@ -326,7 +347,7 @@ class JobService:
         self, project_id: UUID, *, operation: Operation
     ) -> tuple[Lease, JobIntent] | ClaimCancelled | None:
         """Make one bounded recovery pass and claim at most one runnable job."""
-        async with self._sessions.begin() as db:
+        async with self._transaction(project_id) as db:
             now = await self._now(db)
             abandoned = await self._expired(
                 db, project_id, operation, "dispatching", now
@@ -395,7 +416,7 @@ class JobService:
 
     async def begin_dispatch(self, lease: Lease) -> bool:
         """Only a successful return permits one external attempt."""
-        async with self._sessions.begin() as db:
+        async with self._transaction(lease.project_id) as db:
             job = await self._lock_job(
                 db, lease.project_id, lease.job_id, lease.version
             )
@@ -437,7 +458,7 @@ class JobService:
         self, project_id: UUID, job_id: UUID, *, operation: Operation
     ) -> bool:
         """Settle a job that no worker has claimed. The caller authorizes it."""
-        async with self._sessions.begin() as db:
+        async with self._transaction(project_id) as db:
             job = await db.scalar(
                 sa.select(Job)
                 .where(
@@ -455,7 +476,7 @@ class JobService:
 
     async def cancel_unauthorized(self, lease: Lease) -> bool:
         """Settle a live lease whose actor or feature authorization has ended."""
-        async with self._sessions.begin() as db:
+        async with self._transaction(lease.project_id) as db:
             job = await self._lock_job(
                 db, lease.project_id, lease.job_id, lease.version
             )
@@ -471,7 +492,7 @@ class JobService:
             return True
 
     async def mark_uncertain(self, lease: Lease) -> bool:
-        async with self._sessions.begin() as db:
+        async with self._transaction(lease.project_id) as db:
             await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
             job = await self._lock_job(
                 db, lease.project_id, lease.job_id, lease.version
@@ -496,7 +517,7 @@ class JobService:
         save_result: Callable[[AsyncSession], Awaitable[None]] | None = None,
     ) -> bool:
         _validate_units(actual_units)
-        async with self._sessions.begin() as db:
+        async with self._transaction(lease.project_id) as db:
             if save_result is not None:
                 await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
             job = await self._lock_job(
@@ -535,7 +556,7 @@ class JobService:
     ) -> bool:
         """Settle a definitively resolved uncertainty. Never make it claimable."""
         _validate_units(actual_units)
-        async with self._sessions.begin() as db:
+        async with self._transaction(project_id) as db:
             job = await self._lock_job(db, project_id, job_id, version)
             if job is None or job.state != "uncertain":
                 return False

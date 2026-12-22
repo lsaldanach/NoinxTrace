@@ -481,7 +481,7 @@ Overwrite the mounted file in place to preserve its inode and permissions. If th
 
 - Copy backups to storage on another host and under another account. A copy on the same machine does not survive its loss.
 - Keep the decryption identity apart from the host and from the backup store, with a named holder and a second copy for loss.
-- A backup holds the same content as the database, so protect it as the [data path](THREAT-MODEL.md#data-path) does. Expire copies on their own schedule: deleted or purged data stays in backups until they expire.
+- A backup holds the same content as the database, so protect it as the [data path](THREAT-MODEL.md#data-path) does. Expire copies on their own schedule: deleted or purged data stays in backups until they expire. Keep them for less than the deletion marker age and keep the marker record described in [retention and deletion](OPERATIONS.md#retention-and-deletion). A deletion accepted after the last marker export and before a failure reappears on restore.
 - Record backup ID, commit and schema revision together. Alert when no new backup arrived.
 - Test decryption and a restore (3.4) on a schedule. An untested backup is a guess.
 
@@ -490,6 +490,8 @@ Overwrite the mounted file in place to preserve its inode and permissions. If th
 **Proposed overall.** The steps below were not run as Compose commands. The database part was **Verified** (run): the dump of a migrated database with a bootstrap account, an ingest key and a span restored with `--exit-on-error` into an empty database owned by `noinxtrace_owner`; the schema revision and row counts matched; `container-migrate.py`'s grant statements then applied, and an API process pointed at the restored database answered `/readyz` with `ready`.
 
 For a drill, use an isolated host or virtual machine with no inbound exposure and outbound traffic denied by default. Use a separate checkout at the commit in the manifest, and restore the secret files and overrides from their separate custody. For production recovery, keep the proxy in maintenance (4.1), stop the old stack with `nt_compose stop`, and preserve its volume for investigation or rollback. Use a separate checkout and a new Compose project for the recovery, even on the original host. Confirm the project name is unused (`docker compose ls --all`) and that its `<project>_postgres_data` volume is absent (`docker volume ls`). The base file reuses an existing volume for the same project. Select the new name in 1.2 before building the images or starting services. Make images available under the new project's tags before cutting outbound access. Apply the backup validation in 3.2 before restoring.
+
+If you run [more than one API instance](OPERATIONS.md#run-more-than-one-api-instance), stop every API replica, the runner and the entry of the old stack: `stop` without the replica Compose file leaves `api-replica`, `runner` and `entry` running. Start none of them on the recovery project until the recorded deletions below are reapplied and drained.
 
 ```bash
 (
@@ -503,8 +505,23 @@ For a drill, use an isolated host or virtual machine with no inbound exposure an
     | nt_compose exec -T db sh -c 'PGPASSWORD=$(cat /run/secrets/postgres_password) pg_restore -w -h 127.0.0.1 -U postgres -d noinxtrace --single-transaction --exit-on-error --no-owner --no-acl --role=noinxtrace_owner'
   nt_compose run --rm --no-deps migrate
   printf 'DELETE FROM public.sessions;\n' | dbsql
-  nt_compose up --no-build --detach --wait api
+  # Reapply recorded deletions while nothing can read the restored rows.
+  # The record holds one "project_id|trace_id" line per marker.
+  while IFS='|' read -r PROJECT TRACE; do
+    nt_compose run --rm --no-deps -T migrate python -m app.cli reconcile-deletion \
+      --project-id "$PROJECT" --trace-id "$TRACE" --apply </dev/null
+  done <"${MARKERS:?Select the newest marker record}"
+  for PROJECT in $(cut -d'|' -f1 "$MARKERS" | sort -u); do
+    nt_compose run --rm --no-deps -T migrate python -m app.cli retention \
+      --project-id "$PROJECT" --class deletions --batches 10000 --apply </dev/null
+  done
 )
+```
+
+Every `deletions` run must end with `Idle.`; run it again otherwise. The restored age boundaries are those of the backup, so now run the `traces` and `datasets` [retention classes](OPERATIONS.md#retention-and-deletion) for every project, each with that project's own `--days`, until idle. Deletions accepted after the last marker export are not in the record and their traces are back: see the [window](OPERATIONS.md#retention-and-deletion). Only then start the API:
+
+```bash
+nt_compose up --no-build --detach --wait api
 ```
 
 Stop on any failure and keep maintenance enabled. For a retry, select another fresh project and volume. Loading schema and data together into an empty database avoids the dataset publication checks that apply to a data-only import into a migrated schema. [Schema recovery notes](../apps/server/app/db/migrations/README.md#rollback-and-recovery).
@@ -864,7 +881,7 @@ Controls this guide would like to rely on and cannot. Each should become an issu
 | The operator listener has no private-interface wiring in Compose. | Scrape by `nt_compose exec` (V11). |
 | Pepper rotation needs a permanent override because the shipped file has no pepper version. | 2.5. |
 | The Python, uv and Node base images are not pinned by digest. | Review them at each rebuild. The Dockerfiles carry a `TODO(NT-14)`. |
-| No retention or purge tooling (NT-29) and no encryption of captured content at rest (NT-42). | Data and backups persist until you remove them. Backups are encrypted as files only. |
+| Retention has no shipped scheduler, and captured content is not encrypted at rest (NT-42). | Nothing expires until you schedule the [retention command](OPERATIONS.md#retention-and-deletion). Backups keep deleted data until they expire and are encrypted as files only. |
 | No backup, restore or upgrade rehearsal in the repository (NT-30). | Section 3 and 4.2 are procedures, not rehearsed ones. |
 | No dashboard route or screen for ingest-key administration, replay or datasets. | Use the loopback API from the host (2.3). |
 | The evaluation runner connects as `noinxtrace_runtime`; there is no narrower role for it. | It can write sessions, ingest keys and `principals.password_hash`. Treat a runner host as sensitive as an API host. |

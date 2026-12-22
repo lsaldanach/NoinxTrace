@@ -61,7 +61,12 @@ async def export_traces(
             except asyncio.TimeoutError:  # noqa: UP041 - distinct on Python 3.10
                 raise _temporarily_unavailable() from None
             batch = await run_in_threadpool(_parse_batch, body, protobuf)
-            await commit_batch(context.session_factory, principal.project_id, batch)
+            await commit_batch(
+                context.session_factory,
+                principal.project_id,
+                batch,
+                request.app.state.metrics,
+            )
     except IngestError as error:
         if error.pointer is None:
             raise ApiError(error.status, error.code) from None

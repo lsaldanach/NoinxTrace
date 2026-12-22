@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import QueryParams
 
 from app.db.models import Project, Span, SpanSearchText
+from app.lifecycle_scope import trace_is_live
 from app.read.cursors import Position, utc_text
 from app.read.filters import TraceFilters, trace_filters
 
@@ -232,6 +233,7 @@ async def search_spans(
         .where(
             Project.search_text_enabled.is_(True),
             S.project_id == project_id,
+            trace_is_live(S.project_id, S.trace_id),
             S.started_at >= start,
             S.started_at < end,
             S.field.in_(fields),

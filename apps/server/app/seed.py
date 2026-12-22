@@ -387,6 +387,12 @@ def _request(
             request_headers["Content-Type"] = "application/json"
         connection.request(method, path, body, request_headers)
         with connection.getresponse() as response:
+            if response.status == 409 and path == "/v1/ingest":
+                raise SeedError(
+                    "Stored seed spans differ from this run (HTTP 409). This happens "
+                    "after a seeded trace was deleted or expired. Seed an empty "
+                    "database instead."
+                )
             if response.status != expected:
                 raise SeedError(
                     f"The API returned HTTP {response.status} for {method}."

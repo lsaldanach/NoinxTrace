@@ -84,7 +84,6 @@ async def _write_transaction(
     context = get_context(request)
     try:
         async with context.session_factory() as db, db.begin():
-            await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
             role = await context.sessions.role_in_project(
                 db, access.auth.principal.principal_id, access.project_id

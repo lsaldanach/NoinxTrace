@@ -72,6 +72,13 @@ class MemoryTransaction:
         self.rows = self.staged
         self.traces = self.staged_traces
 
+    async def lock_project(self, db, project):
+        assert db is self
+
+    async def deleted_spans(self, db, project, rows):
+        assert db is self
+        return set()
+
     async def lock_trace(self, db, project, trace, start):
         assert db is self
         self.staged_traces.add((project, trace))
@@ -113,6 +120,8 @@ class MemoryTransaction:
 @pytest.fixture
 def endpoint(probe_app, monkeypatch):
     database = MemoryTransaction()
+    monkeypatch.setattr(storage, "_lock_project", database.lock_project)
+    monkeypatch.setattr(storage, "_deleted_spans", database.deleted_spans)
     monkeypatch.setattr(storage, "_lock_trace", database.lock_trace)
     monkeypatch.setattr(storage, "_insert_spans", database.insert_spans)
     monkeypatch.setattr(storage, "record_estimates", database.record_estimates)

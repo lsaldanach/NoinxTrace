@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.db.models import Price, Span, Trace, UsageEstimate
+from app.lifecycle_scope import trace_is_live
 
 MAX_BUCKETS = 1024
 
@@ -23,7 +24,7 @@ async def trace_metrics(
     window: tuple[datetime, datetime] | None,
 ) -> dict:
     traces = sa.select(Trace.project_id, Trace.trace_id).where(
-        Trace.project_id == project_id
+        Trace.project_id == project_id, trace_is_live(Trace.project_id, Trace.trace_id)
     )
     if trace_id is not None:
         traces = traces.where(Trace.trace_id == trace_id)

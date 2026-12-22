@@ -44,6 +44,7 @@ from app.evaluation.compare import (
 from app.evaluation.runs import worker_authorize
 from app.ingest.search_text import lock_search_project
 from app.jobs.service import ClaimCancelled, JobService, Lease
+from app.lifecycle_scope import revision_is_clean
 from app.read.search import search_enabled
 
 logger = logging.getLogger("noinxtrace.evaluation")
@@ -221,6 +222,7 @@ class EvalRunner:
                     EvalRun.project_id == project_id,
                     EvalRun.id == run_id,
                     EvalRun.actor_id == actor_id,
+                    revision_is_clean(EvalRun.project_id, EvalRun.revision_id),
                 )
             )
             if run is None or not await _eligible(db, project_id, actor_id):
@@ -316,7 +318,11 @@ class EvalRunner:
             # Order the write against turning search off, then confirm that the
             # snapshots read before scoring are exactly the ones still readable.
             await lock_search_project(db, lease.project_id, shared=True)
-            if not await _eligible(db, lease.project_id, actor_id):
+            if not await _eligible(
+                db, lease.project_id, actor_id
+            ) or not await db.scalar(
+                sa.select(revision_is_clean(lease.project_id, run.revision_id))
+            ):
                 raise RunNotAuthorized
             now_readable: set[int] = set()
             if await search_enabled(db, lease.project_id):

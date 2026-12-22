@@ -31,6 +31,74 @@ class Project(Base):
         sa.Boolean, server_default=sa.text("false")
     )
     replay_enabled: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    ingest_before: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    dataset_before: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+
+class TraceDeletion(Base):
+    __tablename__ = "trace_deletions"
+
+    project_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("projects.id"), primary_key=True
+    )
+    trace_id: Mapped[UUID] = mapped_column(primary_key=True)
+    marked_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    actor_id: Mapped[UUID | None]
+    reason: Mapped[str] = mapped_column(sa.String(9))
+
+    __table_args__ = (
+        sa.CheckConstraint("reason IN ('request', 'expiry', 'restore')", name="reason"),
+        sa.Index(
+            "ix_trace_deletions_pending",
+            "project_id",
+            "marked_at",
+            "trace_id",
+            postgresql_where=sa.text("completed_at IS NULL"),
+        ),
+        sa.Index(
+            "ix_trace_deletions_completed", "project_id", "completed_at", "trace_id"
+        ),
+    )
+
+
+class RetentionEvent(Base):
+    __tablename__ = "retention_events"
+
+    id: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity(), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(sa.ForeignKey("projects.id"))
+    data_class: Mapped[str] = mapped_column(sa.String(16))
+    removed: Mapped[int]
+    policy_version: Mapped[int] = mapped_column(server_default="1")
+    age_days: Mapped[int | None]
+    boundary: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    occurred_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.Index("ix_retention_events_project_time", "project_id", "occurred_at", "id"),
+    )
+
+
+class DeletedSpan(Base):
+    __tablename__ = "deleted_spans"
+
+    project_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("projects.id"), primary_key=True
+    )
+    span_id: Mapped[UUID] = mapped_column(primary_key=True)
+    deleted_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
+
+    __table_args__ = (
+        sa.Index(
+            "ix_deleted_spans_project_time", "project_id", "deleted_at", "span_id"
+        ),
+    )
 
 
 class IngestKey(Base):
@@ -330,6 +398,9 @@ class DatasetRevision(Base):
         sa.UniqueConstraint("project_id", "id", "case_count"),
         sa.CheckConstraint("version > 0", name="version"),
         sa.CheckConstraint("case_count BETWEEN 1 AND 50", name="case_count"),
+        sa.Index(
+            "ix_dataset_revisions_project_created", "project_id", "created_at", "id"
+        ),
     )
 
 
@@ -356,6 +427,12 @@ class DatasetCase(Base):
             ],
         ),
         sa.UniqueConstraint("project_id", "revision_id", "position", "source_span_id"),
+        sa.Index(
+            "ix_dataset_cases_source_trace",
+            "project_id",
+            "source_trace_id",
+            "revision_id",
+        ),
         sa.CheckConstraint("position BETWEEN 1 AND case_count", name="position"),
         sa.CheckConstraint(
             "(provenance = 'synthetic' AND input IS NOT NULL AND expected_output IS NOT NULL "
@@ -580,6 +657,20 @@ class Job(Base):
             "grant_id",
             postgresql_where=sa.text("operation = 'evaluation'"),
         ),
+        sa.Index(
+            "ix_jobs_replay_source",
+            "project_id",
+            "source_id",
+            "id",
+            postgresql_where=sa.text("operation = 'replay'"),
+        ),
+        sa.Index(
+            "ix_jobs_terminal_created",
+            "project_id",
+            "created_at",
+            "id",
+            postgresql_where=sa.text("state IN ('succeeded', 'failed', 'cancelled')"),
+        ),
     )
 
 
@@ -688,6 +779,8 @@ class EvalRun(Base):
             "baseline_run_id IS NULL OR baseline_run_id <> id", name="baseline"
         ),
         sa.Index("ix_eval_runs_project_created", "project_id", "created_at", "id"),
+        sa.Index("ix_eval_runs_revision", "project_id", "revision_id", "id"),
+        sa.Index("ix_eval_runs_baseline", "project_id", "baseline_run_id"),
     )
 
 

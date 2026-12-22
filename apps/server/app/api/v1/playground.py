@@ -49,6 +49,7 @@ from app.jobs.service import (
     JobService,
     Lease,
 )
+from app.lifecycle_scope import trace_is_live
 from app.pricing import estimate
 from app.provider_gateway import MODEL_ID, TIMEOUT_SECONDS, Gateway, GatewayError, Route
 from app.read.cursors import utc_text
@@ -226,6 +227,7 @@ def _source(project_id: UUID, edits: ReplayEdits):
             Span.span_id == edits.span_id,
             Span.kind == "model",
             SpanSearchText.field == "input",
+            trace_is_live(Span.project_id, Span.trace_id),
         )
     )
 
@@ -392,6 +394,9 @@ async def _status(
                             ReplayResult.project_id == Job.project_id,
                             ReplayResult.job_id == Job.id,
                             ReplayResult.source_span_id == Job.source_id,
+                            trace_is_live(
+                                ReplayResult.project_id, ReplayResult.source_trace_id
+                            ),
                         ),
                     )
                     .where(*scope)

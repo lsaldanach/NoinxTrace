@@ -31,6 +31,7 @@ from app.core.settings import SettingsError, load_password_settings
 from app.db.session import create_database_engine, create_session_factory
 from app.evaluation.cli import add_regress_command, run_regress
 from app.ingest.search_text import set_search_enabled
+from app.retention import DATA_CLASSES, MAX_BATCH_SIZE, reconcile_trace, sweep
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -52,6 +53,36 @@ def _parser() -> argparse.ArgumentParser:
     switch.add_argument("--enable", dest="enabled", action="store_const", const=True)
     switch.add_argument("--disable", dest="enabled", action="store_const", const=False)
     add_regress_command(commands)
+    retention = commands.add_parser("retention", help="run bounded lifecycle batches")
+    retention.add_argument("--project-id", required=True, type=UUID)
+    retention.add_argument(
+        "--class",
+        dest="data_class",
+        choices=DATA_CLASSES,
+        required=True,
+    )
+    retention.add_argument(
+        "--days",
+        type=int,
+        help="the project's own age limit; required for every class but deletions",
+    )
+    retention.add_argument(
+        "--batch-size",
+        type=int,
+        choices=range(1, MAX_BATCH_SIZE + 1),
+        default=50,
+        metavar="1..100",
+    )
+    retention.add_argument(
+        "--batches", type=int, choices=range(1, 10_001), default=1, metavar="1..10000"
+    )
+    retention.add_argument("--apply", action="store_true", required=True)
+    restore = commands.add_parser(
+        "reconcile-deletion", help="restore one trace deletion marker"
+    )
+    restore.add_argument("--project-id", required=True, type=UUID)
+    restore.add_argument("--trace-id", required=True, type=UUID)
+    restore.add_argument("--apply", action="store_true", required=True)
     return parser
 
 
@@ -116,8 +147,53 @@ async def _run_search(args: argparse.Namespace) -> None:
         print("Search disabled and every stored search text row deleted.")
 
 
+async def _run_retention(args: argparse.Namespace) -> None:
+    engine = create_database_engine()
+    factory = create_session_factory(engine)
+    try:
+        if args.command == "reconcile-deletion":
+            async with factory.begin() as db:
+                await reconcile_trace(db, args.project_id, args.trace_id)
+            print("Deletion marker reconciled.")
+            return
+        total = 0
+        idle = False
+        for _ in range(args.batches):
+            async with factory.begin() as db:
+                processed = await sweep(
+                    db,
+                    args.project_id,
+                    args.data_class,
+                    days=args.days,
+                    limit=args.batch_size,
+                )
+            total += processed
+            if not processed:
+                idle = True
+                break
+        print(
+            f"Processed {total} work items. "
+            + ("Idle." if idle else "Batch limit reached.")
+        )
+    except ValueError as error:
+        raise BootstrapError(str(error)) from None
+    finally:
+        await engine.dispose()
+
+
+def _timed_out(error: Exception) -> bool:
+    # PostgreSQL query_canceled (statement_timeout) and lock_not_available.
+    state = getattr(getattr(error, "orig", None), "sqlstate", None)
+    return state in ("57014", "55P03")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    # There is no implicit age: a default could remove data a longer policy keeps.
+    needs_age = args.command == "retention" and args.data_class != "deletions"
+    if needs_age and args.days is None:
+        parser.error(f"--days is required for --class {args.data_class}")
     if getattr(args, "generate_password", False) and not _stdout_is_interactive():
         print(
             "error: --generate-password requires an interactive terminal on stdout. "
@@ -132,6 +208,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return run_regress(args)
         if args.command == "set-search":
             asyncio.run(_run_search(args))
+        elif args.command in ("retention", "reconcile-deletion"):
+            asyncio.run(_run_retention(args))
         else:
             password, generated = _read_password(args.generate_password)
             asyncio.run(_run(args, password, generated))
@@ -141,10 +219,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             message = "password operation failed"
     except (OSError, SQLAlchemyError) as error:
         # Only the type: driver messages can include connection details.
-        message = f"database unavailable ({type(error).__name__})"
+        if args.command in ("retention", "reconcile-deletion") and _timed_out(error):
+            message = (
+                "a time limit cancelled this batch and nothing in it was applied; "
+                "earlier batches stay. It is safe to run the command again, with a "
+                "smaller --batch-size if it repeats"
+            )
+        else:
+            message = f"database unavailable ({type(error).__name__})"
     except Exception:  # noqa: BLE001
         # Unexpected errors may contain credentials in their messages.
-        message = "password operation failed"
+        message = "operation failed"
     else:
         return 0
 

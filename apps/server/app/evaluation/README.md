@@ -114,7 +114,7 @@ status is distinct for each outcome:
 | 20 | `infrastructure_error`, including an unavailable database |
 | 30 | `cancelled` |
 | 40 | Still queued or held by another worker |
-| 1 | Unknown run or a malformed ID |
+| 1 | Unknown run, a run hidden or removed by deletion or expiry (`No such run`), or a malformed ID |
 | 2 | Usage error |
 
 ## Limits of this design

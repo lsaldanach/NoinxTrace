@@ -203,6 +203,59 @@ The persisted job service (NT-21) is available. The operator listener does not e
 
 The operator sets finite retention before accepting traffic. Document separate windows for spans and search text, dataset revisions, replay inputs, results, audit metadata, deduplication markers and backups. Keep markers longer than accepted retry windows. Limit accepted event age. Purge on schedule and on authorized requests. Track progress and propagate deletion to derived records. Exclude expired data immediately from reads while cleanup completes.
 
+### Retention and deletion
+
+Nothing expires by itself. Upgrading deletes nothing and sets no boundary. Retention runs only when the operator runs the command, as the schema owner, once per project and data class. Schedule it from the host (cron or a systemd timer); NoinxTrace ships no scheduler.
+
+```sh
+python -m app.cli retention --project-id <uuid> --class <class> --days <this project's limit> [--batch-size 50] [--batches 1] --apply
+```
+
+With Compose, prefix it with `docker compose run --rm --no-deps migrate`. `--days` is required for every class except `deletions`, which takes none. There is no implicit age: always pass the limit of that project's own policy, because a shorter value removes data the policy keeps, and it cannot be undone.
+
+| Class | Recommended starting days (minimum) | Age from | Removes |
+| --- | --- | --- | --- |
+| `traces` | 30 (1) | Trace start | Trace, spans, search text, usage estimates, replay jobs and results, captured dataset snapshots, and every evaluation run on a revision that captured from the trace |
+| `deletions` | none | — | The same, for traces marked through the API or by restore reconciliation |
+| `datasets` | 90 (1) | Revision creation | Revision, cases, snapshots and its evaluation runs, then datasets left without revisions |
+| `evaluations` | 30 (1) | Run creation | Run, outputs, results, summary and job, but never a run that another run still uses as its baseline |
+| `jobs` | 30 (1) | Job creation | Settled jobs and their replay results. Spent budget units stay counted |
+| `markers` | 90 (90) | Completion of the deletion | Deletion markers older than both the age and the trace expiry boundary. Needs `traces` to have run |
+| `audit` | 90 (1) | Event time | Retention events |
+
+> **Baselines and CI.** The `evaluations` class keeps a baseline until every run that references it has expired. Deleting a trace (`deletions` or `traces`) and expiring traces or `datasets` do **not** wait: they remove every comparison built on that data, including newer runs and their baseline. A CI job that names a removed baseline then gets `409 conflict`, and `regress` on a removed or hidden run prints `No such run`. Create a new passing run and use it as the baseline.
+
+Each batch is one transaction that holds the project's lifecycle lock, so ingestion and job writes for that project wait for it. Ingestion waits at most 2 seconds and then answers `503` with `Retry-After`, storing nothing. The refused request frees its in-flight slot, but the quota it consumed is not returned, so a client that retries during a long sweep can reach `429`. The lock is in PostgreSQL and applies to every API replica and runner; job and evaluation writes wait without that 2 second limit, and a waiting submission keeps its [shared slot](#run-more-than-one-api-instance). A batch selects at most `--batch-size` (100 or fewer) traces' spans, jobs, snapshots, datasets, markers or events. Rows that hang from them go in the same transaction: a span's search text and usage estimate, a job's replay result, and a dataset revision's cases and snapshots (at most 50 each). An evaluation run is removed whole; a batch takes several only while their outputs and results fit in `--batch-size`, and one run alone can hold 50 outputs and 150 results. A trace needs several batches. The command stops when idle or after `--batches` (at most 10000); `Batch limit reached` means work remains. Repeating or interrupting it is safe. When a time limit cancels a batch, the command says so; nothing in that batch was applied, earlier batches stay, and a smaller `--batch-size` helps.
+
+**What is hidden at once.** A trace marked for deletion, and a trace or dataset revision older than the boundary that a `traces` or `datasets` run set, disappears from reads before cleanup finishes. The boundary only moves forward and cannot be undone by a longer `--days`. Evaluation runs, jobs and audit events stay visible until removed.
+
+**Deleting one trace.** A project admin sends `DELETE /v1/projects/{project_id}/traces/{trace_id}` with a session, allowed Origin and CSRF token. A 202 means the trace is marked and hidden. Its rows remain until a `deletions` run, so schedule that class often.
+
+**Late delivery.** Spans of a marked trace, spans already deleted and spans that started before the trace boundary are acknowledged, discarded and counted as `duplicates`, so the rest of the batch is stored. The `noinxtrace_ingest_discarded_spans_total` metric counts them: watch it, because a client with a slow clock loses data this way. The same span ID twice in one batch with different content is still `409 span_conflict`.
+
+**Exception after `markers`.** Once a deletion marker is purged, only the age boundary blocks that trace. A span of it whose `started_at` is at or after the boundary is accepted again, for example one stamped in the future by a wrong client clock: ingestion does not reject future timestamps.
+
+**Local seed.** After a seeded trace is deleted or expired, running the seed again on the same database stops with `HTTP 409`. Seed an empty database instead.
+
+**What remains.** Content-free dataset cases (source IDs and position), deletion markers (project, trace, span IDs, time, reason and, for API requests, the actor), and retention events (project, class, count, time, and the age and boundary applied). A `traces` or `datasets` run that moves the boundary records an event even when it removes nothing, and so does each `reconcile-deletion`. Dispatched and uncertain jobs are kept until settled; job rows hold no captured content. Accounts, sessions, ingest keys, ingest quota buckets (a project ID, a key's public ID, a counter and a time), prices and proxy logs are outside this command.
+
+**Backups.** Live deletion does not reach backups. A deleted record survives in every copy taken before its cleanup until that copy expires, so the longest backup window is the real erasure delay. Keep backups for less than the `markers` age. Keep a record of markers outside the database and protect it like other operator records. Export it after each accepted deletion where you can, and at least as often as you back up:
+
+```sql
+SELECT project_id, trace_id FROM public.trace_deletions;
+```
+
+> **Window.** A deletion accepted after both the last export and the restored backup, and before the failure, is in neither. The trace **reappears** on restore, and nothing detects it. Keep the export interval as short as that risk allows, and after a restore ask project admins to repeat deletions requested since the last export.
+
+After a restore, reconcile and drain **before the API starts**: every API instance and evaluation runner of the deployment, replicas included, must be stopped until then. For every recorded pair, then for every project in the record:
+
+```sh
+python -m app.cli reconcile-deletion --project-id <uuid> --trace-id <uuid> --apply
+python -m app.cli retention --project-id <uuid> --class deletions --batches 10000 --apply
+```
+
+Repeat until it prints `Idle.` The restored age boundaries are those of the backup, so also run `traces` and `datasets` for every project with that project's own `--days`, again before the API starts. The [restore procedure](HARDENING.md#34-restore-into-isolation) shows the order.
+
 | Failure | Operator action | Evidence before resuming |
 | --- | --- | --- |
 | Postgres unavailable | Mark readiness false, return bounded transient failures, pause work | Reconnect, check schema and verify a synthetic write and read |

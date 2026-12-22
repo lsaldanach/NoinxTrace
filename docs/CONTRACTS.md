@@ -58,7 +58,7 @@ Preserve trace links when spans arrive in any order. Missing parents may arrive 
 
 Validate the whole batch before comparing or writing spans. Deduplicate by `(project, span_id)` within the batch and against committed spans. Compare the full validated submitted span. Ignore JSON object member order and transport metadata such as the batch ID. Preserve string contents, array order, booleans and omission of optional fields. Numerically equal values compare equal, including signed zero. A changed trace ID or payload is a conflict even if the batch ID changes. Reject conflicts with no partial write. Insert new spans under a project-scoped uniqueness constraint, create trace shells as needed and update aggregates only for new rows in the same transaction. Lock affected trace rows in stable order. Apply the server's storage policy before persisting captured content.
 
-A 200 acknowledges the committed batch. The `accepted` count is the number of new spans and `duplicates` is the number of identical entries already represented. Their sum equals the number of entries submitted. The [published examples](contracts/v1/fixtures/cases.json) cover a nested trace sent child-first, an identical retry, a masked and truncated span, malformed JSON, an atomic conflict and rejected version and privilege claims.
+A 200 acknowledges the committed batch. The `accepted` count is the number of new spans and `duplicates` is the number of identical entries already represented. Their sum equals the number of entries submitted. An entry that deletion or expiry no longer admits is discarded and counted in `duplicates`: the server acknowledges it so the client releases it, and stores nothing. The [published examples](contracts/v1/fixtures/cases.json) cover a nested trace sent child-first, an identical retry, a masked and truncated span, malformed JSON, an atomic conflict and rejected version and privilege claims.
 
 | HTTP status | Code | Condition |
 | --- | --- | --- |
@@ -94,6 +94,7 @@ Authenticate and apply transport gates before decoding. A parser may stop at the
 | `POST /v1/replay` and `GET /v1/replay/{id}` | Confirm unchanged preview with an idempotency key. Return 202 and a durable result handle. Never modify the original. |
 | `POST /v1/datasets` and revision routes | Store and read approved cases in [immutable dataset revisions](#dataset-revisions). |
 | `POST /v1/eval-runs`, `GET /v1/eval-runs/{id}` and `POST /v1/eval-runs/{id}/cancel` | Bind revision, candidate outputs, an explicit baseline, evaluators and thresholds. Return a job handle and paged per-case results. See [evaluation runs](../apps/server/app/evaluation/README.md). |
+| `DELETE /v1/projects/{project_id}/traces/{trace_id}` | Project admin session with Origin and CSRF. Return 202 once the trace is marked and hidden. Repeats return 202. Unknown and foreign traces return 404. |
 | Session, key and deletion routes | Require the appropriate credential class and project role. Revoke on logout and recheck rights before deferred work. |
 
 Use descending `(started_at, trace_id)` ordering for trace pages. Bind opaque cursors to scope and filters and recheck permissions for every page. Concurrent updates may change subsequent pages. A fresh query resets the view.
@@ -172,7 +173,7 @@ all project members and applies a separate content check for captured values.
 | datasets, dataset_revisions, dataset_cases, dataset_capture_content | Immutable ordered cases with durable lineage and a removable capture snapshot. |
 | jobs, reservations, replays | Unique project, actor, operation and idempotency key. Bind a payload digest, source, attempt state, lease and budget. |
 | eval_runs, eval_results | Reference exact revisions. Unique run, case and evaluator version within project. |
-| audit_events, deletion_markers | Minimal action metadata with finite retention. Prevent resurrection during retries and restore. |
+| retention_events, trace_deletions, deleted_spans | Minimal content-free metadata with finite [retention](OPERATIONS.md#retention-and-deletion). Prevent resurrection during retries and restore. |
 
 All project relationships include the project key. A caller cannot supply trusted price, permission, job state or budget fields. Out-of-order spans must never be joined by span ID alone.
 
