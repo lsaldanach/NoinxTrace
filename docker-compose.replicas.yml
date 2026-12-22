@@ -1,0 +1,72 @@
+{
+  "services": {
+    "api": {
+      "environment": {
+        "NOINXTRACE_EVALUATION_AUTOSTART": "false",
+        "NOINXTRACE_INGEST_MAX_IN_FLIGHT": "8"
+      }
+    },
+    "api-replica": {
+      "image": "${COMPOSE_PROJECT_NAME}-server:local",
+      "build": "./apps/server",
+      "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
+      "read_only": true,
+      "security_opt": ["no-new-privileges:true"],
+      "cap_drop": ["ALL"],
+      "environment": {
+        "NOINXTRACE_DB_USER": "noinxtrace_runtime",
+        "NOINXTRACE_DB_PASSWORD_FILE": "/run/secrets/runtime_password",
+        "NOINXTRACE_INGEST_KEY_PEPPER_FILE": "/run/secrets/ingest_pepper",
+        "NOINXTRACE_ALLOWED_ORIGINS": "http://127.0.0.1:3000",
+        "NOINXTRACE_ALLOWED_HOSTS": "127.0.0.1,api",
+        "NOINXTRACE_COOKIE_SECURE": "false",
+        "NOINXTRACE_EVALUATION_AUTOSTART": "false",
+        "NOINXTRACE_INGEST_MAX_IN_FLIGHT": "8"
+      },
+      "secrets": ["runtime_password", "ingest_pepper"],
+      "tmpfs": ["/tmp:mode=1777"],
+      "networks": ["database", "web"],
+      "depends_on": {"migrate": {"condition": "service_completed_successfully"}},
+      "healthcheck": {
+        "test": ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/readyz', timeout=3).close()"],
+        "interval": "5s", "timeout": "4s", "retries": 12, "start_period": "10s"
+      }
+    },
+    "runner": {
+      "image": "${COMPOSE_PROJECT_NAME}-server:local",
+      "build": "./apps/server",
+      "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
+      "read_only": true,
+      "security_opt": ["no-new-privileges:true"],
+      "cap_drop": ["ALL"],
+      "environment": {
+        "NOINXTRACE_DB_USER": "noinxtrace_runtime",
+        "NOINXTRACE_DB_PASSWORD_FILE": "/run/secrets/runtime_password"
+      },
+      "secrets": ["runtime_password"],
+      "tmpfs": ["/tmp:mode=1777"],
+      "networks": ["database"],
+      "depends_on": {"migrate": {"condition": "service_completed_successfully"}},
+      "restart": "on-failure",
+      "command": ["python", "-m", "app.evaluation.worker"]
+    },
+    "entry": {
+      "image": "${COMPOSE_PROJECT_NAME}-server:local",
+      "build": "./apps/server",
+      "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
+      "read_only": true,
+      "security_opt": ["no-new-privileges:true"],
+      "cap_drop": ["ALL"],
+      "volumes": ["./compose/replica_entry.py:/opt/replica_entry.py:ro"],
+      "tmpfs": ["/tmp:mode=1777"],
+      "networks": ["web"],
+      "ports": ["127.0.0.1:8002:8002"],
+      "depends_on": {
+        "api": {"condition": "service_healthy"},
+        "api-replica": {"condition": "service_healthy"}
+      },
+      "entrypoint": ["python", "/opt/replica_entry.py"],
+      "command": []
+    }
+  }
+}

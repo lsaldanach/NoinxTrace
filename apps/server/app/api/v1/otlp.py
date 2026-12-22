@@ -14,6 +14,7 @@ from app.api.v1.ingest import (
     _read_body,
     _temporarily_unavailable,
     get_quota,
+    ingest_admission,
 )
 from app.ingest.decode import check_representation
 from app.ingest.errors import IngestError
@@ -50,18 +51,8 @@ async def export_traces(
 ) -> Response:
     context = get_context(request)
     limits = context.settings.ingest_limits
-    if not hasattr(request.app.state, "ingest_slots"):
-        request.app.state.ingest_slots = asyncio.Semaphore(limits.max_in_flight)
-    slots = request.app.state.ingest_slots
-    if slots.locked():
-        raise _temporarily_unavailable()
     try:
-        async with slots:
-            retry_after = quota.take(principal.project_id, principal.key_id)
-            if retry_after is not None:
-                raise ApiError(
-                    429, "rate_limited", headers={"Retry-After": str(retry_after)}
-                )
+        async with ingest_admission(request, principal, quota):
             protobuf = _is_protobuf(request)
             try:
                 body = await asyncio.wait_for(

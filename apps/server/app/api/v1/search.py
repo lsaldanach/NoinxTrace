@@ -9,9 +9,9 @@ from fastapi.responses import JSONResponse
 from app.api.http import ApiError, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
 from app.api.v1.read_access import content_access, not_found, read_transaction
+from app.db.admission import AdmissionBusy, take_slot
 from app.read import search
 from app.read.cursors import UTC, Cursor, decode_cursor, encode_cursor
-from app.read.limits import ProjectBusy
 
 router = APIRouter(prefix="/v1/traces")
 
@@ -46,19 +46,22 @@ async def search_traces(
     )
     anchor = (cursor.window_end if cursor is not None else None) or datetime.now(UTC)
     # The caller is authorized for this project, so a stranger can neither probe
-    # nor use up another project's share. Refuse before any query runs.
-    limiter = request.app.state.read_limiter
+    # nor use up another project's share. Refuse before running the search.
     try:
-        with limiter.slot(access.project_id):
-            async with read_transaction(context) as db:
-                result = await search.search_spans(
-                    db,
-                    access.project_id,
-                    params.filters.window(anchor),
-                    params,
-                    cursor.position if cursor is not None else None,
-                )
-    except ProjectBusy:
+        async with read_transaction(context) as db:
+            await take_slot(
+                db,
+                f"search:{access.project_id}",
+                context.settings.read_limits.search_per_project,
+            )
+            result = await search.search_spans(
+                db,
+                access.project_id,
+                params.filters.window(anchor),
+                params,
+                cursor.position if cursor is not None else None,
+            )
+    except AdmissionBusy:
         raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
     except search.InvalidTerm:
         raise ApiError(400, "malformed_json") from None

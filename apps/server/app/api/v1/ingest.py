@@ -1,6 +1,7 @@
 """HTTP entry point for authenticated, bounded v1 span batches."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -12,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.http import ApiError, request_id_of
 from app.api.v1.deps import IngestPrincipal, get_context, ingest_principal
+from app.db.admission import AdmissionBusy, held_slot, ingest_project_slots
 from app.ingest.decode import MAX_BODY_BYTES, check_representation, decode
 from app.ingest.errors import IngestError, payload_too_large
 from app.ingest.quota import IngestQuota
@@ -49,12 +51,34 @@ router = APIRouter(prefix="/v1", route_class=IngestRoute)
 
 
 async def get_quota(request: Request) -> IngestQuota:
-    # One app per worker. Initialization and consumption do not await.
-    if not hasattr(request.app.state, "ingest_quota"):
-        request.app.state.ingest_quota = IngestQuota(
-            get_context(request).settings.ingest_quota
-        )
-    return request.app.state.ingest_quota
+    context = get_context(request)
+    return IngestQuota(context.settings.ingest_quota, context.session_factory)
+
+
+@asynccontextmanager
+async def ingest_admission(
+    request: Request, principal: IngestPrincipal, quota: IngestQuota
+):
+    limits = get_context(request).settings.ingest_limits
+    try:
+        # Both slots come before the quota, so one project's requests, including
+        # those about to get 429, cannot occupy everything others need.
+        async with held_slot(
+            request.app.state.admission_sessions,
+            (
+                f"ingest:{principal.project_id}",
+                ingest_project_slots(limits.max_in_flight),
+            ),
+            ("ingest", limits.max_in_flight),
+        ):
+            retry_after = await quota.take(principal.project_id, principal.key_id)
+            if retry_after is not None:
+                raise ApiError(
+                    429, "rate_limited", headers={"Retry-After": str(retry_after)}
+                )
+            yield
+    except AdmissionBusy:
+        raise _temporarily_unavailable() from None
 
 
 async def _read_body(request: Request) -> bytearray:
@@ -90,19 +114,8 @@ async def ingest(
 ) -> JSONResponse:
     context = get_context(request)
     limits = context.settings.ingest_limits
-    if not hasattr(request.app.state, "ingest_slots"):
-        request.app.state.ingest_slots = asyncio.Semaphore(limits.max_in_flight)
-    slots = request.app.state.ingest_slots
-    # Reject immediately. An available semaphore acquires without yielding.
-    if slots.locked():
-        raise _temporarily_unavailable()
     try:
-        async with slots:
-            retry_after = quota.take(principal.project_id, principal.key_id)
-            if retry_after is not None:
-                raise ApiError(
-                    429, "rate_limited", headers={"Retry-After": str(retry_after)}
-                )
+        async with ingest_admission(request, principal, quota):
             check_representation(
                 request.headers.getlist("content-type"),
                 request.headers.getlist("content-encoding"),

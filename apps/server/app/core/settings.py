@@ -28,6 +28,7 @@ INGEST_KEY_PER_MINUTE_ENV = "NOINXTRACE_INGEST_KEY_REQUESTS_PER_MINUTE"
 INGEST_BODY_TIMEOUT_ENV = "NOINXTRACE_INGEST_BODY_TIMEOUT_SECONDS"
 INGEST_MAX_IN_FLIGHT_ENV = "NOINXTRACE_INGEST_MAX_IN_FLIGHT"
 SEARCH_CONCURRENCY_ENV = "NOINXTRACE_SEARCH_MAX_CONCURRENT_PER_PROJECT"
+EVALUATION_AUTOSTART_ENV = "NOINXTRACE_EVALUATION_AUTOSTART"
 ARGON2_MEMORY_ENV = "NOINXTRACE_ARGON2_MEMORY_KIB"
 ARGON2_TIME_ENV = "NOINXTRACE_ARGON2_TIME_COST"
 ARGON2_PARALLELISM_ENV = "NOINXTRACE_ARGON2_PARALLELISM"
@@ -175,7 +176,7 @@ class IngestLimitsSettings:
 
 @dataclass(frozen=True, slots=True)
 class ReadLimitsSettings:
-    """Concurrent expensive reads one project may have in flight per worker."""
+    """Concurrent expensive reads one project may have in flight."""
 
     search_per_project: int = 2
 
@@ -186,6 +187,7 @@ class ReadLimitsSettings:
 @dataclass(frozen=True, slots=True)
 class AuthSettings:
     allowed_origins: frozenset[str]
+    evaluation_autostart: bool = True
     allowed_hosts: frozenset[str] = frozenset()
     cookie_secure: bool = True
     session_idle_seconds: int = 1800
@@ -304,6 +306,7 @@ def load_auth_settings(environ: Mapping[str, str] | None = None) -> AuthSettings
         allowed_origins=frozenset(origins),
         allowed_hosts=frozenset(hosts),
         cookie_secure=_read_bool(environ, COOKIE_SECURE_ENV, True),
+        evaluation_autostart=_read_bool(environ, EVALUATION_AUTOSTART_ENV, True),
         session_idle_seconds=_read_int(
             environ, SESSION_IDLE_ENV, defaults["session_idle_seconds"].default
         ),

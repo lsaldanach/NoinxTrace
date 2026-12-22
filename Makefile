@@ -4,7 +4,7 @@ COMPOSE ?= docker compose
 export NOINXTRACE_UID := $(shell id -u)
 export NOINXTRACE_GID := $(shell id -g)
 
-.PHONY: up down seed demo test logs clean secrets
+.PHONY: up down seed demo test test-replicas logs clean secrets
 
 up: secrets
 	$(COMPOSE) stop dashboard api
@@ -26,6 +26,12 @@ test:
 	$(PYTHON) -B -m unittest discover -s scripts -p test_compose.py -v
 	docker build --target test apps/server
 	docker build --target test apps/web
+
+# Two API processes and a runner on loopback against one disposable PostgreSQL 16.
+# It does not start Docker; it needs a superuser URL for that test server.
+test-replicas:
+	@test -n "$$NOINXTRACE_TEST_DATABASE_URL" || { echo 'Set NOINXTRACE_TEST_DATABASE_URL' >&2; exit 1; }
+	uv run --directory apps/server pytest tests/replicas
 
 logs:
 	$(COMPOSE) logs --follow

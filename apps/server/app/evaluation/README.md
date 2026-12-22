@@ -95,7 +95,7 @@ fields are null when there is no baseline.
   tables.
 - Limits: 3 active runs per actor, 6 per project, 100 stored runs per actor
   within a project, 1,000 stored runs per project, and two in-flight submissions
-  per actor and project on each API worker. Stored limits include cancelled runs
+  per actor and project, four in total across all API instances. Stored limits include cancelled runs
   and preserve immutable history. Idempotent repeats consume no new slot.
   Scoring has a 30-second allowance, a two-thread pool and a regex step
   budget. A lease lasts two minutes and a run has three attempts.
@@ -120,6 +120,9 @@ status is distinct for each outcome:
 ## Limits of this design
 
 Scoring shares the API process's interpreter lock, so a heavy run can slow
-requests for up to its allowance. Limiters are per worker process. A stalled
+requests for up to its allowance. To run evaluations outside the API, set
+`NOINXTRACE_EVALUATION_AUTOSTART=false` on every API and start
+`python -m app.evaluation.worker`, which polls PostgreSQL and uses the same
+runtime role. Without that process, a stalled
 queue resumes on the next submission or the command. A running run cannot be
 cancelled, and a run survives a worker restart only through its lease.

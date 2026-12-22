@@ -18,6 +18,140 @@ Compute peak database demand as the sum of each process count times its maximum 
 
 Estimate daily storage from accepted spans per day times measured bytes per span including indexes, plus jobs and derived results. Multiply by each class's retention, then budget for WAL, maintenance headroom and backups separately. Track provider costs separately from hosting. An unknown price cannot authorize an unbounded request.
 
+## Run more than one API instance
+
+API replicas share state only through PostgreSQL. Ingest keys and sessions are
+read on every request, so a revocation applies to the next request on every
+replica. These limits are deployment-wide:
+
+| Limit | Where it lives |
+| --- | --- |
+| Project and key ingest quotas | `ingest_quota_buckets` rows, timed by the database clock |
+| Ingest requests in flight (`NOINXTRACE_INGEST_MAX_IN_FLIGHT`), and one project's quarter of it | Transaction advisory locks |
+| Searches per project, 2 by default | Transaction advisory locks |
+| Replay previews and evaluation submissions: 2 per operator and project, 4 of each in total | Transaction advisory locks |
+| Replay dispatches, 4 in total and 2 per operator | Unexpired `dispatching` jobs |
+| Login failures, job budgets and stored run limits | Existing tables |
+
+Adding replicas therefore adds availability and CPU, not allowance. Raise
+`NOINXTRACE_INGEST_MAX_IN_FLIGHT` if the combined ingest concurrency must grow.
+One project can hold at most `max(1, MAX_IN_FLIGHT // 4)` ingest requests in
+flight, 8 by default, whatever keys it uses. The share is taken before the
+global slot and the quota, so a slow or flooding project leaves room for the
+others. A request above the share gets `503 temporarily_unavailable` with
+`Retry-After: 5`, even when the deployment is otherwise idle and even if its
+quota would have answered `429`. **A deployment with a single project is
+therefore limited to a quarter of the setting.** Raise the setting to about four
+times the concurrency that project needs and size PostgreSQL to match. Four or
+more projects can together still fill the global limit.
+
+The totals of 4 previews and 4 evaluation submissions are fixed. Slow uploads
+can use them up, until the read deadline (5 seconds for a preview,
+`NOINXTRACE_INGEST_BODY_TIMEOUT_SECONDS` for a submission); others then get
+`429` with `Retry-After: 1`. Neither can take connections reserved for ingest.
+
+Some bounds protect one process and stay local: password hashing, metrics
+scrapes and evaluation threads. Give every API and runner process the same
+settings.
+
+A slot is freed when its transaction ends, including when the process exits and
+its connection closes. If a host disappears without closing connections, the
+slot stays held until PostgreSQL notices; set the server's TCP keepalive
+settings. A replay marker left by a dead process keeps its share until the
+60 second lease expires and is never sent again. If PostgreSQL cannot record a
+quota or slot, the request is refused.
+
+### Test stack
+
+`docker-compose.replicas.yml` adds a second API container, one runner and a
+round-robin TCP entry on `127.0.0.1:8002`. The entry is for local tests only.
+The `migrate` service stays the single migration owner, and the dashboard keeps
+using the first API container. After `make secrets`:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.replicas.yml up --build --detach --wait
+```
+
+Set `NOINXTRACE_EVALUATION_AUTOSTART=false` on every API when a separate
+`python -m app.evaluation.worker` process runs evaluations. Without a runner,
+queued runs stay queued. `make test-replicas` checks races, limits, revocation
+and the runner with two API processes and one PostgreSQL, without Docker.
+
+**Status: the Compose profile is proposed.** It was checked only for syntax with
+`docker compose config` and has never been started, so its images, health checks,
+entry point and runner are unverified. The connection counts below come from the
+process tests, not from Compose.
+
+**Gap: the runner has no role of its own.** It connects as
+`noinxtrace_runtime`, like the API, and so can also write sessions, ingest keys
+and `principals.password_hash`, which it does not need. A compromised runner can
+do what a compromised API can. See [known gaps](HARDENING.md#6-known-gaps).
+
+### Known limitation: expired replay markers
+
+A replay whose process died stays in `dispatching`, and its status reads
+`uncertain` once the lease expires. It no longer counts against the replay
+slots, but nothing calls the job recovery for replay, so its reserved budget
+stays held. This predates replica support.
+
+### Connection arithmetic
+
+Each API process has two pools:
+
+- Requests: 5 plus 10 overflow, so at most 15.
+- Slots: at most `NOINXTRACE_INGEST_MAX_IN_FLIGHT` + 8, keeping up to 16 open.
+  Ingest, evaluation submission and replay preview hold one of these for the
+  whole request.
+
+The runner uses at most 2. With the default of 32 in flight, one API process can
+open 55 connections. Two replicas plus one extra during a rolling upgrade could
+open 165, above PostgreSQL's default `max_connections` of 100. The replica file
+sets 8 in flight: 31 per API, 62 for two, 93 during an upgrade, 95 with the
+runner. That leaves little room under 100 for migration and administration;
+raise `max_connections` before running a third API. Because the slots are
+shared, the per-process maximum is rarely reached, but size for it. The `noinxtrace-api`, `noinxtrace-admission` and
+`noinxtrace-runner` application names separate them in `pg_stat_activity`. The
+in-use connection metric covers the request pool only.
+
+Observed in the process tests with two API processes, summed over both. These
+are samples of small synthetic loads, not peaks or capacity figures:
+
+| Moment | Slot pools | Request pools | Runner |
+| --- | --- | --- | --- |
+| Concurrent identical batches, highest sample | 6 | 6 | none |
+| Two ingest slots held | 3 | 3 | none |
+| After a run finished by the runner | 2 | 2 | 1 |
+
+Readiness requires the exact schema revision. During an upgrade that migrates
+the schema, replicas of the previous version report unready, so plan for a short
+interruption instead of a rolling upgrade.
+
+### PgBouncer in transaction mode
+
+PgBouncer is optional and has **not been tested** with this project. Every
+advisory lock is transaction-scoped and every timeout uses `SET LOCAL`; the only
+session value sent is `application_name`, which PgBouncer tracks. asyncpg uses
+named prepared statements, so require PgBouncer 1.21 or later with
+`max_prepared_statements` above zero (for example 200). Without that setting,
+do not use transaction mode. Run migrations directly against PostgreSQL.
+
+A slot is an open transaction, so it pins one server connection while the same
+request asks for another to do its work. A server pool that is too small stalls
+requests until they time out. Give the pool at least:
+
+`MAX_IN_FLIGHT + 8` (slots) + 15 per API process (their request pools) + 2 per
+runner, plus a few for refused requests, which use one briefly.
+
+With the default of 32 and two APIs that is 72 or more, well above PgBouncer's
+`default_pool_size` of 20.
+
+The slot transaction stays idle for as long as its request runs.
+PgBouncer's `idle_transaction_timeout`, or PostgreSQL's
+`idle_in_transaction_session_timeout` (with or without PgBouncer), set below the
+longest request duration ends it early. The request continues, but its slot is
+free for another, so the limit no longer holds. Leave both at 0 or well above the
+body timeout plus processing time.
+
 ## Observe the service
 
 Use `GET /healthz` for liveness (200 `ok`, no database connection) and

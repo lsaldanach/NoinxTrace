@@ -11,12 +11,15 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.db.admission import AdmissionBusy
 from app.db.models import Job, Membership, Principal, ProjectJobBudget
 
 _MAX_UNITS = (1 << 63) - 1
 _KEY = re.compile(r"[!-~]{1,128}")
 _CURRENCY = re.compile(r"[A-Z]{3}")
 Operation = Literal["replay", "evaluation"]
+REPLAY_GLOBAL_SLOTS = 4
+REPLAY_ACTOR_SLOTS = 2
 
 
 class IdempotencyConflict(Exception):
@@ -161,6 +164,34 @@ class JobService:
             intent, idempotency_key, dispatch_guard=dispatch_guard
         )
 
+    async def _admit_replay(self, db: AsyncSession, intent: JobIntent) -> None:
+        # All inline dispatch markers serialize here, across projects. The
+        # marker keeps its share after commit without pinning a connection
+        # during provider I/O. Settlement or expiry frees the share.
+        await db.execute(
+            sa.select(
+                sa.func.pg_advisory_xact_lock(
+                    sa.func.hashtextextended("replay-dispatch", 0)
+                )
+            )
+        )
+        active = (
+            await db.execute(
+                sa.select(Job.project_id, Job.actor_id)
+                .where(
+                    Job.operation == "replay",
+                    Job.state == "dispatching",
+                    Job.lease_until > await self._now(db),
+                )
+                .limit(REPLAY_GLOBAL_SLOTS)
+            )
+        ).all()
+        if (
+            len(active) == REPLAY_GLOBAL_SLOTS
+            or active.count((intent.project_id, intent.actor_id)) >= REPLAY_ACTOR_SLOTS
+        ):
+            raise AdmissionBusy
+
     async def _submit(
         self,
         intent: JobIntent,
@@ -203,6 +234,8 @@ class JobService:
             available = budget.limit_units - budget.spent_units - budget.held_units
             if intent.currency != budget.currency or intent.ceiling_units > available:
                 raise BudgetExceeded
+            if dispatch:
+                await self._admit_replay(db, intent)
 
             job_id = uuid4()
             now = await self._now(db)

@@ -9,8 +9,9 @@ Configure the exporter with the full trace endpoint, for example
 Send `Authorization: Bearer <project ingest key>` using the exporter's trace
 headers setting and load the key from the deployment's secret store. The key
 selects the project. An ingest key can use both the SDK and OTLP routes for the
-same project, and both routes share the worker's key and project quotas and its
-pool of in-flight requests.
+same project, and both routes share the same key and project quotas and
+in-flight limit across all API instances. One project may hold at most a quarter
+of that limit, rounded down and never below one.
 
 The adapter accepts uncompressed OTLP/HTTP JSON (`application/json`, optionally
 with `charset=utf-8`) and binary protobuf (`application/x-protobuf`). For

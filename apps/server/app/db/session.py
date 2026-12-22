@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.metrics import MetricsPool
+from app.db.admission import EVAL_SUBMIT_SLOTS, PREVIEW_SLOTS
 
 
 def database_url() -> URL:
@@ -27,9 +28,30 @@ def database_url() -> URL:
     return url
 
 
-def create_database_engine() -> AsyncEngine:
+# Admission connections kept beyond the ingest slots. The other holders have
+# deployment-wide caps that add up to this, so they cannot use up ingest's part.
+ADMISSION_HEADROOM = EVAL_SUBMIT_SLOTS + PREVIEW_SLOTS
+ADMISSION_IDLE = 16
+
+
+def admission_pool(ingest_slots: int) -> dict[str, int]:
+    """Size the slot pool so it never refuses what the ingest limit admits."""
+    total = ingest_slots + ADMISSION_HEADROOM
+    idle = min(ADMISSION_IDLE, total)
+    return {"pool_size": idle, "max_overflow": total - idle, "pool_timeout": 1}
+
+
+def create_database_engine(
+    *,
+    application_name: str = "noinxtrace-api",
+    pool_options: dict[str, int] | None = None,
+) -> AsyncEngine:
     return create_async_engine(
-        database_url(), hide_parameters=True, poolclass=MetricsPool
+        database_url(),
+        hide_parameters=True,
+        poolclass=MetricsPool,
+        connect_args={"server_settings": {"application_name": application_name}},
+        **(pool_options or {}),
     )
 
 

@@ -1,15 +1,20 @@
 """Synthetic fixtures shared by the HTTP and authentication tests."""
 
+from collections import Counter
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Annotated
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import Depends
 from fastapi.responses import JSONResponse
 
 from app.api.v1.deps import IngestPrincipal, ingest_principal
+from app.api.v1.ingest import get_quota
 from app.core.ingest_keys import Peppers
 from app.core.settings import AuthSettings, PasswordSettings
+from app.db.admission import AdmissionBusy
 from app.main import create_app
 
 # Synthetic values for tests only.
@@ -36,7 +41,7 @@ def peppers():
 
 
 @pytest.fixture
-def probe_app(auth_settings, peppers):
+def probe_app(auth_settings, peppers, monkeypatch):
     """Build an app with a probe route behind the ingest dependency."""
 
     def build(*, settings=None, session_factory=None, engine=None):
@@ -46,6 +51,25 @@ def probe_app(auth_settings, peppers):
             session_factory=session_factory,
             engine=engine,
         )
+        quota = AsyncMock()
+        quota.take.return_value = None
+        app.dependency_overrides[get_quota] = lambda: quota
+
+        taken = Counter()
+
+        @asynccontextmanager
+        async def local_slot(sessions, *slots):
+            # Unit double for the PostgreSQL slots, proven in tests/replicas.
+            if any(taken[scope] >= limit for scope, limit in slots):
+                raise AdmissionBusy
+            scopes = [scope for scope, _ in slots]
+            taken.update(scopes)
+            try:
+                yield
+            finally:
+                taken.subtract(scopes)
+
+        monkeypatch.setattr("app.api.v1.ingest.held_slot", local_slot)
 
         async def probe(
             principal: Annotated[IngestPrincipal, Depends(ingest_principal)],

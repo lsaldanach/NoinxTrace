@@ -5,7 +5,6 @@ so a bad pepper, origin list or cookie setting stops the process at startup.
 Run it with an ASGI server factory, for example ``app.main:create_app``.
 """
 
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -42,10 +41,13 @@ from app.core.ingest_keys import (
 from app.core.passwords import PasswordService
 from app.core.sessions import SessionService
 from app.core.settings import AuthSettings, load_auth_settings
-from app.db.session import create_database_engine, create_session_factory
+from app.db.session import (
+    admission_pool,
+    create_database_engine,
+    create_session_factory,
+)
 from app.evaluation.runner import EvalRunner
 from app.provider_gateway import Gateway, load_gateway
-from app.read.limits import KeyedLimiter, ProjectReadLimiter
 
 
 def create_app(
@@ -55,15 +57,24 @@ def create_app(
     engine: AsyncEngine | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     replay_gateway: Gateway | None = None,
-    evaluation_autostart: bool = True,
+    evaluation_autostart: bool | None = None,
 ) -> FastAPI:
     """Build the application. Arguments exist for tests; production reads the environment."""
     settings = settings or load_auth_settings()
     peppers = peppers or load_peppers()
     replay_gateway = replay_gateway if replay_gateway is not None else load_gateway()
     owned_engine = None
+    admission_engine = None
     if session_factory is None:
         owned_engine = engine or create_database_engine()
+        admission_engine = (
+            None
+            if engine is not None
+            else create_database_engine(
+                application_name="noinxtrace-admission",
+                pool_options=admission_pool(settings.ingest_limits.max_in_flight),
+            )
+        )
         session_factory = create_session_factory(owned_engine)
 
     passwords = PasswordService(settings.passwords)
@@ -76,6 +87,8 @@ def create_app(
         ingest_keys=IngestKeyService(peppers, rotation_overlap=load_rotation_overlap()),
     )
 
+    if evaluation_autostart is None:
+        evaluation_autostart = settings.evaluation_autostart
     eval_runner = EvalRunner(session_factory) if evaluation_autostart else None
 
     @asynccontextmanager
@@ -85,6 +98,8 @@ def create_app(
         finally:
             if eval_runner is not None:
                 await eval_runner.aclose()
+            if admission_engine is not None:
+                await admission_engine.dispose()
             if owned_engine is not None:
                 await owned_engine.dispose()
 
@@ -98,14 +113,14 @@ def create_app(
     )
     app.state.context = context
     app.state.replay_gateway = replay_gateway
-    app.state.replay_slots = asyncio.Semaphore(4)
-    # One operator in one project cannot hold every preview or dispatch slot.
-    app.state.replay_preview_limiter = KeyedLimiter(2)
-    app.state.replay_dispatch_limiter = KeyedLimiter(2)
-    # Regression runs: one operator in one project holds at most two submissions.
-    app.state.eval_submit_limiter = KeyedLimiter(2)
+    # A slot that outlives several queries holds a connection of its own pool, so
+    # requests holding slots can never starve the pool their queries need.
+    app.state.admission_sessions = (
+        create_session_factory(admission_engine)
+        if admission_engine is not None
+        else session_factory
+    )
     app.state.eval_runner = eval_runner
-    app.state.read_limiter = ProjectReadLimiter(settings.read_limits.search_per_project)
     # The last middleware added is the outermost. The request context stamps every
     # response, including the 500 and the host rejection built inside it.
     app.add_middleware(UnhandledErrorMiddleware)

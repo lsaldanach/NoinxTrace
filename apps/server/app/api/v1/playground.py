@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.http import ApiError, read_json_bytes
@@ -25,6 +26,7 @@ from app.api.v1.read_access import not_found, read_transaction, summary_access
 from app.core.authorization import Action, Credential, is_allowed
 from app.core.ingest_keys import Peppers
 from app.core.sessions import session_digest
+from app.db.admission import PREVIEW_SLOTS, AdmissionBusy, held_slot
 from app.db.models import (
     BrowserSession,
     Job,
@@ -50,7 +52,6 @@ from app.jobs.service import (
 from app.pricing import estimate
 from app.provider_gateway import MODEL_ID, TIMEOUT_SECONDS, Gateway, GatewayError, Route
 from app.read.cursors import utc_text
-from app.read.limits import ProjectBusy
 
 router = APIRouter(prefix="/v1/replay")
 MAX_PROMPT_BYTES = 4096
@@ -306,15 +307,21 @@ def _cents(amount: Decimal) -> int:
 
 @router.post("/preview")
 async def preview(request: Request, access: ReplayAccess) -> JSONResponse:
+    operator = access.auth.principal.principal_id
     try:
-        with request.app.state.replay_preview_limiter.slot(_scope(access)):
+        # Taken before the body, which _body reads under a 5 second deadline.
+        async with held_slot(
+            request.app.state.admission_sessions,
+            (f"replay-preview:{access.project_id}:{operator}", 2),
+            ("replay-preview", PREVIEW_SLOTS),
+        ):
             return await _preview(request, access)
-    except ProjectBusy:
+    except AdmissionBusy:
         raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
-
-
-def _scope(access: ProjectAccess) -> tuple[UUID, UUID]:
-    return access.project_id, access.auth.principal.principal_id
+    except PoolTimeoutError:
+        raise ApiError(
+            503, "temporarily_unavailable", headers={"Retry-After": "5"}
+        ) from None
 
 
 async def _preview(request: Request, access: ProjectAccess) -> JSONResponse:
@@ -521,7 +528,6 @@ async def confirm(request: Request, access: ReplayAccess) -> JSONResponse:
             _session_live(request, access),
         )
 
-    slots: asyncio.Semaphore = request.app.state.replay_slots
     # Already committed duplicates can read their handle even at worker capacity.
     async with read_transaction(context) as db:
         await _policy(db, request, access)
@@ -539,35 +545,28 @@ async def confirm(request: Request, access: ReplayAccess) -> JSONResponse:
             await _status(request, access, existing_id, content=False),
             status_code=202,
         )
-    if slots.locked():
-        raise ApiError(429, "rate_limited", headers={"Retry-After": "1"})
     try:
-        with request.app.state.replay_dispatch_limiter.slot(_scope(access)):
-            async with slots:
-                jobs = JobService(
-                    context.session_factory,
-                    authorize=authorize,
-                    lease_duration=timedelta(seconds=LEASE_SECONDS),
-                )
-                send_deadline = asyncio.get_running_loop().time() + LEASE_SECONDS
-                try:
-                    job_id, lease = await jobs.dispatch_once(
-                        intent, key, dispatch_guard=dispatch_guard
-                    )
-                    if lease is not None:
-                        assert plan is not None
-                        await _dispatch(
-                            jobs, lease, gateway, plan, edits, send_deadline
-                        )
-                except JobForbidden:
-                    raise not_found() from None
-                except (IdempotencyConflict, BudgetExceeded):
-                    raise _conflict() from None
-                except DBAPIError as error:
-                    if getattr(error.orig, "sqlstate", None) != "57014":
-                        raise
-                    raise ApiError(503, "temporarily_unavailable") from None
-    except ProjectBusy:
+        jobs = JobService(
+            context.session_factory,
+            authorize=authorize,
+            lease_duration=timedelta(seconds=LEASE_SECONDS),
+        )
+        send_deadline = asyncio.get_running_loop().time() + LEASE_SECONDS
+        job_id, lease = await jobs.dispatch_once(
+            intent, key, dispatch_guard=dispatch_guard
+        )
+        if lease is not None:
+            assert plan is not None
+            await _dispatch(jobs, lease, gateway, plan, edits, send_deadline)
+    except JobForbidden:
+        raise not_found() from None
+    except (IdempotencyConflict, BudgetExceeded):
+        raise _conflict() from None
+    except DBAPIError as error:
+        if getattr(error.orig, "sqlstate", None) != "57014":
+            raise
+        raise ApiError(503, "temporarily_unavailable") from None
+    except AdmissionBusy:
         raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
     # Everything after the dispatch commit is unrecoverable by a retry. Return only
     # the handle, without a policy recheck: a 404 here would hide a sent request.

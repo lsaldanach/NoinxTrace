@@ -16,7 +16,8 @@ from app.db.models import Project, Span, Trace
 STARTED_AT = datetime(2025, 1, 1, tzinfo=UTC)
 BASELINE = "0001_baseline"
 INGEST_KEYS = "0002_ingest_keys"
-HEAD = "0010_eval_runs"
+HEAD = "0011_ingest_quota"
+EVAL_RUNS = "0010_eval_runs"
 REPLAY = "0009_replay"
 DATASETS = "0008_datasets"
 BASELINE_TABLES = {"projects", "traces", "spans"}
@@ -40,6 +41,7 @@ TABLES = INGEST_KEY_TABLES | {
     "eval_run_outputs",
     "eval_results",
     "eval_summaries",
+    "ingest_quota_buckets",
 }
 
 CONSTRAINTS = sa.text("""
@@ -320,7 +322,7 @@ def test_eval_runs_round_trip_preserves_jobs_and_datasets(
     command.upgrade(alembic_config, REPLAY)
     asyncio.run(seed())
     before = public_tables(fresh_database, db_connect)
-    command.upgrade(alembic_config, HEAD)
+    command.upgrade(alembic_config, EVAL_RUNS)
     assert public_tables(fresh_database, db_connect) == before | {
         "eval_runs",
         "eval_run_outputs",
@@ -330,6 +332,7 @@ def test_eval_runs_round_trip_preserves_jobs_and_datasets(
     assert asyncio.run(datasets()) == 1
     command.downgrade(alembic_config, REPLAY)
     assert public_tables(fresh_database, db_connect) == before
+    command.upgrade(alembic_config, EVAL_RUNS)
     command.upgrade(alembic_config, HEAD)
     command.check(alembic_config)
 

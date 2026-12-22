@@ -39,6 +39,7 @@ with patch(
         "traces",
         "spans",
         "ingest_keys",
+        "ingest_quota_buckets",
         "principals",
         "memberships",
         "sessions",

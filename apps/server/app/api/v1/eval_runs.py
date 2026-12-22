@@ -1,5 +1,6 @@
 """Dashboard endpoints for offline regression runs."""
 
+import asyncio
 import re
 from typing import Annotated
 from uuid import UUID
@@ -10,12 +11,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.api.http import ApiError, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
 from app.api.v1.read_access import not_found, read_transaction, summary_access
 from app.core.authorization import Action, Credential, Role, is_allowed
 from app.dataset_validation import MAX_BODY_BYTES, MAX_CASES
+from app.db.admission import EVAL_SUBMIT_SLOTS, AdmissionBusy, held_slot
 from app.db.models import ProjectJobBudget
 from app.evaluation import runs
 from app.evaluation.runner import EvalRunner
@@ -28,7 +31,6 @@ from app.jobs.service import (
     JobForbidden,
     JobService,
 )
-from app.read.limits import ProjectBusy
 
 router = APIRouter(prefix="/v1/eval-runs")
 SummaryAccess = Annotated[ProjectAccess, Depends(summary_access)]
@@ -89,10 +91,6 @@ async def _body(request: Request) -> RunRequest:
         raise ApiError(400, "malformed_json") from None
 
 
-def _scope(access: ProjectAccess) -> tuple[UUID, UUID]:
-    return access.project_id, access.auth.principal.principal_id
-
-
 async def _status(
     request: Request, project_id: UUID, run_id: UUID, *, after: int = 0, limit: int
 ) -> dict:
@@ -114,8 +112,22 @@ async def create_run(request: Request, access: WriteAccess) -> JSONResponse:
     actor = access.auth.principal.principal_id
     runner: EvalRunner | None = request.app.state.eval_runner
     try:
-        with request.app.state.eval_submit_limiter.slot(_scope(access)):
-            payload = await _body(request)
+        # The slot bounds buffered bodies, so it is taken before reading one. The
+        # read deadline keeps a slow upload from holding its connection.
+        async with held_slot(
+            request.app.state.admission_sessions,
+            (f"eval-submit:{access.project_id}:{actor}", 2),
+            ("eval-submit", EVAL_SUBMIT_SLOTS),
+        ):
+            try:
+                payload = await asyncio.wait_for(
+                    _body(request),
+                    timeout=context.settings.ingest_limits.body_timeout_seconds,
+                )
+            except asyncio.TimeoutError:  # noqa: UP041 - distinct on Python 3.10
+                raise ApiError(
+                    503, "temporarily_unavailable", headers={"Retry-After": "5"}
+                ) from None
             async with read_transaction(context) as db:
                 currency = await db.scalar(
                     sa.select(ProjectJobBudget.currency).where(
@@ -150,10 +162,14 @@ async def create_run(request: Request, access: WriteAccess) -> JSONResponse:
                 ) from None
             except DBAPIError as error:
                 raise _unavailable(error) or error
-    except ProjectBusy:
+    except AdmissionBusy:
         if runner is not None:
             runner.wake(access.project_id)
         raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
+    except PoolTimeoutError:
+        raise ApiError(
+            503, "temporarily_unavailable", headers={"Retry-After": "5"}
+        ) from None
     if runner is not None:
         runner.wake(access.project_id)
     return JSONResponse(
