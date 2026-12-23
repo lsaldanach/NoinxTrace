@@ -12,6 +12,7 @@ Revision `0011_ingest_quota` adds shared ingest quota buckets and an index over 
 Revision `0012_retention` adds expiry boundaries, deletion markers, retention events and the trace deletion function.
 Revision `0013_judge` adds the model judge opt-in, the `judge` job operation and advisory verdicts.
 Revision `0014_encryption` adds optional capture encryption: project keys, sealed capture columns and keyed fingerprints.
+Revision `0015_drop_span_unique` drops `uq_spans_project_id_span_id`, which repeated the primary key of `spans`.
 Run migrations with the designated schema owner. Supply its
 `postgresql+asyncpg` URL through `NOINXTRACE_DATABASE_URL`.
 
@@ -60,6 +61,34 @@ to the indexed tables, so keep writers stopped. Downgrading to `0011_ingest_quot
 drops the deletion markers, expiry boundaries and retention events, so late
 delivery or a restore could bring deleted traces back. Export the markers first
 and revoke nothing by hand: the dropped objects take their grants with them.
+
+### Dropping the duplicate span key (`0015_drop_span_unique`)
+
+Stop the API, replicas and runner, take a backup, run `upgrade head` and then
+`check`. `make up` already stops the API before migrating. No rows change.
+
+The upgrade takes `ACCESS EXCLUSIVE` on `spans`, which blocks its reads and
+writes until the whole `upgrade` transaction commits. On a normal installation
+both foreign keys to `spans` already use the primary key and only the constraint
+is dropped. A foreign key can use the duplicate instead if `pk_spans` was
+rebuilt, for example with `REINDEX INDEX CONCURRENTLY`, before the key was
+created. The upgrade then drops that key, drops the constraint and adds the key
+back `NOT VALID` before validating it. This also takes `ACCESS EXCLUSIVE` on the
+referencing table. The validation runs in the same transaction, so those locks
+last until the commit and `NOT VALID` does not shorten them.
+
+With 100,000 synthetic spans on one PC, the upgrade statement took about 40 ms,
+and about 0.6 s when both foreign keys (200,000 rows) had to be moved. These are
+single observations, not limits.
+
+The migration waits at most 5 seconds for each lock. If another session holds
+one, it fails with `lock timeout` (SQLSTATE `55P03`) and rolls back. End the
+long transaction and run `upgrade head` again.
+
+`downgrade 0014_encryption` builds the unique index again while holding
+`ACCESS EXCLUSIVE` on `spans` (about 0.5 s for 100,000 spans in the same test,
+and longer on larger tables). Stop writers for it too. Foreign keys stay on the
+primary key.
 
 Migrations use transactional PostgreSQL DDL and one `upgrade` runs in one
 transaction, except that `0004_ingest_fingerprint` commits before it validates
