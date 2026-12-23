@@ -41,6 +41,7 @@ There are no releases yet. Everything below is unreleased.
 - The API writes its security events (logins, throttling and ingest key changes with their actor) to the container output; no handler printed them before. The Compose files cap the size of container logs.
 - An address blocked for too many logins no longer adds failures to accounts.
 - Credential filters in the SDK and the server also match quoted keys such as `{"password": "..."}`. The SDK filter now covers `DB_PASSWORD=...` and common provider token prefixes too.
+- The span graph stays light when the operating system uses dark mode, so its labels remain readable.
 - An evaluation run interrupted by a process or database stop now reaches a final state, which is `error` after three lost attempts, as long as a runner is up: the runner inside the API scans stored jobs at start and every 5 seconds (NT-49).
 - The scoring allowance of a run starts when a thread takes it, so waiting behind other runs no longer ends it as `error` (NT-49).
 - An unreachable or restarting database now gets `503 temporarily_unavailable` instead of `500`, without `Retry-After` when a paid send, ingest key issuance or rotation, or dataset creation may have succeeded. Ingest routes answer `500` for constraint and programming errors (NT-48).
