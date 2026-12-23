@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/fields";
-import { pendingLogout } from "@/lib/pending-logout";
+import { isLogoutStorageEvent, pendingLogout } from "@/lib/pending-logout";
 import { ApiError, currentSession, type ProjectMembership } from "@/lib/trace-api";
 
 import { EvaluationReview, type ReviewAccess } from "./evaluation-review";
@@ -41,8 +41,8 @@ export function EvaluationWorkspace() {
     }
 
     async function authorize() {
-      leave(pendingLogout() ? "locked" : "checking");
-      if (pendingLogout()) return;
+      if (pendingLogout()) return leave("locked");
+      leave("checking");
       const controller = new AbortController();
       owner = controller;
       const startedAt = Date.now();
@@ -88,7 +88,14 @@ export function EvaluationWorkspace() {
     }
 
     const channel = new BroadcastChannel("noinxtrace-session");
-    channel.onmessage = () => leave("changed");
+    channel.onmessage = (event) => {
+      if (event.data === "changed" || event.data === "logout") {
+        leave(pendingLogout() ? "locked" : event.data === "changed" ? "changed" : "signed-out");
+      }
+    };
+    function storageChanged(event: StorageEvent) {
+      if (isLogoutStorageEvent(event)) leave(pendingLogout() ? "locked" : "signed-out");
+    }
     function hide() { flushSync(() => leave("checking")); }
     function restore(event: PageTransitionEvent) { if (event.persisted) void authorize(); }
     function checkExpiry() {
@@ -96,6 +103,7 @@ export function EvaluationWorkspace() {
       else if (owner && deadline && Date.now() >= deadline) leave("expired");
     }
     void authorize();
+    window.addEventListener("storage", storageChanged);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", restore);
     document.addEventListener("visibilitychange", checkExpiry);
@@ -103,6 +111,7 @@ export function EvaluationWorkspace() {
       owner?.abort();
       clearTimeout(expiry);
       channel.close();
+      window.removeEventListener("storage", storageChanged);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", restore);
       document.removeEventListener("visibilitychange", checkExpiry);

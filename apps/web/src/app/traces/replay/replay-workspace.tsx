@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/fields";
-import { pendingLogout } from "@/lib/pending-logout";
+import { isLogoutStorageEvent, pendingLogout } from "@/lib/pending-logout";
 import {
   ApiError, currentSession, inspectTrace, type ProjectMembership, type Session, type SpanSummary,
 } from "@/lib/trace-api";
@@ -105,7 +105,7 @@ export function ReplayWorkspace({ project, trace, span }: { project?: string; tr
       current = null;
       clearTimeout(timer);
     }
-    function leave(kind: "expired" | "changed" | "signed-out") {
+    function leave(kind: "expired" | "changed" | "signed-out" | "locked") {
       clear();
       setView({ kind });
     }
@@ -115,6 +115,10 @@ export function ReplayWorkspace({ project, trace, span }: { project?: string; tr
     }
     function accept(owner: AbortController, session: Session, startedAt: number) {
       if (controller !== owner || current !== session) return false;
+      if (pendingLogout()) {
+        leave("locked");
+        return false;
+      }
       if (Date.now() >= deadline) {
         leave("expired");
         return false;
@@ -138,6 +142,7 @@ export function ReplayWorkspace({ project, trace, span }: { project?: string; tr
       try {
         const session = await currentSession(owner.signal);
         if (owner.signal.aborted) return;
+        if (pendingLogout()) return leave("locked");
         const membership: ProjectMembership | undefined = session.memberships.find((item) => item.project_id === projectId);
         if (!membership) {
           clear();
@@ -164,7 +169,14 @@ export function ReplayWorkspace({ project, trace, span }: { project?: string; tr
     }
 
     const channel = new BroadcastChannel("noinxtrace-session");
-    channel.onmessage = () => leave("changed");
+    channel.onmessage = (event) => {
+      if (event.data === "changed" || event.data === "logout") {
+        leave(pendingLogout() ? "locked" : event.data === "changed" ? "changed" : "signed-out");
+      }
+    };
+    function storageChanged(event: StorageEvent) {
+      if (isLogoutStorageEvent(event)) leave(pendingLogout() ? "locked" : "signed-out");
+    }
     function hidePage() {
       // Remove private state before the browser can keep a back/forward snapshot.
       clear();
@@ -174,15 +186,18 @@ export function ReplayWorkspace({ project, trace, span }: { project?: string; tr
       if (event.persisted) void authorize();
     }
     function checkExpiry() {
-      if (current && Date.now() >= deadline) leave("expired");
+      if (controller && pendingLogout()) leave("locked");
+      else if (current && Date.now() >= deadline) leave("expired");
     }
     void authorize();
+    window.addEventListener("storage", storageChanged);
     window.addEventListener("pagehide", hidePage);
     window.addEventListener("pageshow", restorePage);
     document.addEventListener("visibilitychange", checkExpiry);
     return () => {
       channel.close();
       clear();
+      window.removeEventListener("storage", storageChanged);
       window.removeEventListener("pagehide", hidePage);
       window.removeEventListener("pageshow", restorePage);
       document.removeEventListener("visibilitychange", checkExpiry);

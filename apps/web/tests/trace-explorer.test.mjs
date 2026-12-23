@@ -12,7 +12,7 @@ const traceB = "22222222-2222-2222-2222-222222222222";
 // Install before hydration. Deliberately ignore aborts to exercise stale completions.
 function installDouble(projectA, projectB, traceA, traceB) {
   const nativeFetch = window.fetch;
-  const api = window.api = { reads: [], deletes: [], proof: "test-proof" };
+  const api = window.api = { reads: [], deletes: [], sessionReads: 0, proof: "test-proof" };
   const memberships = [
     { project_id: projectA, name: "Alpha", role: "viewer" },
     { project_id: projectB, name: "Beta", role: "operator" },
@@ -33,10 +33,12 @@ function installDouble(projectA, projectB, traceA, traceB) {
         const proof = options.headers["X-CSRF-Token"];
         api.deletes.push(proof);
         if (proof !== api.proof) return failure(403);
+        if (api.delayLogout) await new Promise((resolve) => { api.releaseLogout = resolve; });
         if (api.failLogout) return failure(503);
         document.cookie = "fixture=; Path=/; Max-Age=0";
         return new Response(null, { status: 204 });
       }
+      if ((options.method ?? "GET") === "GET") api.sessionReads++;
       return Response.json({
         csrf_token: api.proof, memberships: api.noAccess ? [] : memberships,
         expires_at: new Date(Date.now() + (api.lifetime ?? 300_000)).toISOString(),
@@ -213,4 +215,45 @@ test("scoped explorer in Chromium", {
   await waitFor("!location.search && document.querySelector('form')");
   assert.equal(await evaluate(`hasText('${traceA}') || hasText('${traceB}')`), false);
   await noPrivateHistory();
+});
+
+test("pending sign-out protects both tabs until a successful retry", {
+  skip: !browserPath && "Set CHROME_PATH to an installed Chromium browser",
+}, async (t) => {
+  const origin = await startProductionServer(t);
+  const first = await openBrowser(t);
+  const second = await first.openTab();
+  for (const tab of [first, second]) {
+    await tab.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `(${installDouble})(...${JSON.stringify([projectA, projectB, traceA, traceB])})`,
+    });
+  }
+  await first.send("Page.navigate", { url: origin + "/traces" });
+  await first.waitFor("document.querySelector('form')");
+  await first.evaluate("login()");
+  await first.waitFor(`hasText('${traceA}')`);
+  await second.send("Page.navigate", { url: origin + "/traces" });
+  await second.waitFor(`hasText('${traceA}')`);
+
+  await first.evaluate("api.delayLogout = true; api.failLogout = true; clickButton('Sign out')");
+  await first.waitFor("api.releaseLogout");
+  await second.waitFor("hasText('Check current session')");
+  await second.evaluate("clickButton('Check current session')");
+  await second.waitFor("hasText('Check current session')");
+  assert.equal(await second.evaluate(`api.sessionReads === 1 && !hasText('${traceA}')`), true);
+
+  await first.evaluate("api.releaseLogout()");
+  await first.waitFor("hasText('Retry sign-out')");
+  await second.evaluate("window.beforeReload = true");
+  await second.send("Page.reload");
+  await second.waitFor("!window.beforeReload && window.hasText?.('Check current session')");
+  assert.equal(await second.evaluate("document.cookie.includes('fixture=active')"), true);
+  assert.equal(await second.evaluate(`!api.sessionReads && !api.reads.length && !hasText('${traceA}')`), true);
+
+  await first.evaluate("api.delayLogout = false; api.failLogout = false; clickButton('Retry sign-out')");
+  await first.waitFor("document.querySelector('form')");
+  await second.waitFor("document.querySelector('form')");
+  assert.deepEqual(await first.evaluate("api.deletes"), ["test-proof", "test-proof"]);
+  await second.evaluate("login()");
+  await second.waitFor(`hasText('${traceA}')`);
 });

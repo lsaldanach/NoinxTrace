@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Card, Input } from "@/components/ui/fields";
-import { pendingLogout } from "@/lib/pending-logout";
+import { clearPendingLogouts, isLogoutStorageEvent, pendingLogout, pendingLogoutKeys, trackLogout } from "@/lib/pending-logout";
 import {
   ApiError, currentSession, defaultFilters, isTraceStatus, signIn, signOut,
   type Session, type TraceFilters,
@@ -112,6 +112,11 @@ export function TraceWorkspace() {
 
   const acceptRead = useCallback((scope: Scope, startedAt: number) => {
     if (scopeRef.current !== scope) return false;
+    if (pendingLogout()) {
+      clearScope();
+      setView({ kind: "locked" });
+      return false;
+    }
     if (Date.now() >= scope.deadline) {
       expire(scope);
       return false;
@@ -120,7 +125,7 @@ export function TraceWorkspace() {
       Math.max(scope.deadline, idleDeadline(scope.session, startedAt)));
     armExpiry(scope);
     return true;
-  }, [armExpiry, expire]);
+  }, [armExpiry, clearScope, expire]);
 
   const activate = useCallback((session: Session, startedAt: number, freshLogin: boolean) => {
     clearScope();
@@ -140,22 +145,40 @@ export function TraceWorkspace() {
     setView({ kind: "ready", scope });
   }, [armExpiry, clearScope, expire]);
 
-  const authorize = useCallback(async (credentials?: { username: string; password: string }) => {
+  const authorize = useCallback(async (credentials?: { username: string; password: string }, check = false) => {
     sessionRequest.current?.abort();
+    const observed = pendingLogoutKeys();
+    if (observed.length && !credentials && !check) {
+      setView({ kind: "locked" });
+      return;
+    }
     const controller = new AbortController();
     sessionRequest.current = controller;
     setView(credentials ? { kind: "sign-in", pending: true } : { kind: "checking" });
     const startedAt = Date.now();
     try {
+      if (check) {
+        logoutProof.current = null;
+        await clearPendingLogouts(observed);
+        if (controller.signal.aborted) return;
+        if (pendingLogout()) return setView({ kind: "locked" });
+      }
       const session = credentials
         ? await signIn(credentials.username, credentials.password, controller.signal)
         : await currentSession(controller.signal);
       if (controller.signal.aborted) return;
-      if (credentials) sessionChanges.current?.postMessage("changed");
+      if (credentials) {
+        await clearPendingLogouts(observed);
+        if (controller.signal.aborted) return;
+        sessionChanges.current?.postMessage("changed");
+      }
+      if (pendingLogout()) return setView({ kind: "locked" });
       activate(session, startedAt, Boolean(credentials));
     } catch (error) {
       if (controller.signal.aborted) return;
-      if (credentials) {
+      if (pendingLogout()) {
+        setView({ kind: "locked" });
+      } else if (credentials) {
         setView({ kind: "sign-in", message: loginMessage(error) });
       } else if (error instanceof ApiError && error.status === 401) {
         saveFilters();
@@ -171,16 +194,24 @@ export function TraceWorkspace() {
   useEffect(() => {
     const channel = new BroadcastChannel("noinxtrace-session");
     sessionChanges.current = channel;
-    channel.onmessage = () => {
+    function sessionChanged(message?: unknown) {
+      if (logoutInProgress.current) return;
       sessionRequest.current?.abort();
       clearScope();
       saveFilters();
-      logoutProof.current = null;
-      if (!logoutInProgress.current) {
-        pendingLogout(false);
-        setView({ kind: "sign-in", message: "Session changed in another tab. Sign in again." });
+      if (pendingLogout()) {
+        setView({ kind: logoutProof.current ? "logout-failed" : "locked" });
+      } else {
+        logoutProof.current = null;
+        setView({ kind: "sign-in", message: message === "changed" ? "Session changed in another tab. Sign in again." : undefined });
       }
+    }
+    channel.onmessage = (event) => {
+      if (event.data === "changed" || event.data === "logout") sessionChanged(event.data);
     };
+    function storageChanged(event: StorageEvent) {
+      if (isLogoutStorageEvent(event)) sessionChanged();
+    }
 
     function checkSession() {
       if (logoutInProgress.current || pendingLogout()) {
@@ -195,8 +226,8 @@ export function TraceWorkspace() {
       sessionRequest.current?.abort();
       clearScope();
       logoutProof.current = null;
-      if (!logoutInProgress.current && !pendingLogout()) {
-        flushSync(() => setView({ kind: "checking" }));
+      if (!logoutInProgress.current) {
+        flushSync(() => setView({ kind: pendingLogout() ? "locked" : "checking" }));
       }
     }
 
@@ -210,6 +241,7 @@ export function TraceWorkspace() {
     }
 
     checkSession();
+    window.addEventListener("storage", storageChanged);
     window.addEventListener("pagehide", hidePage);
     window.addEventListener("pageshow", restorePage);
     document.addEventListener("visibilitychange", checkExpiry);
@@ -218,6 +250,7 @@ export function TraceWorkspace() {
       sessionChanges.current = null;
       sessionRequest.current?.abort();
       clearScope();
+      window.removeEventListener("storage", storageChanged);
       window.removeEventListener("pagehide", hidePage);
       window.removeEventListener("pageshow", restorePage);
       document.removeEventListener("visibilitychange", checkExpiry);
@@ -247,25 +280,28 @@ export function TraceWorkspace() {
     logoutProof.current = csrfToken;
     clearScope();
     saveFilters();
-    pendingLogout(true);
-    sessionChanges.current?.postMessage("changed");
     logoutInProgress.current = true;
     setView({ kind: "signing-out" });
     const { signal } = new AbortController();
     try {
-      await signOut(csrfToken, signal);
+      await trackLogout(async () => {
+        sessionChanges.current?.postMessage("logout");
+        try {
+          await signOut(csrfToken, signal);
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 401)) throw error;
+        }
+      });
     } catch (error) {
-      if (!(error instanceof ApiError && error.status === 401)) {
-        if (error instanceof ApiError && error.status === 403) logoutProof.current = null;
-        setView({ kind: logoutProof.current ? "logout-failed" : "locked" });
-        return;
-      }
+      if (error instanceof ApiError && error.status === 403) logoutProof.current = null;
+      setView({ kind: logoutProof.current ? "logout-failed" : "locked" });
+      return;
     } finally {
       logoutInProgress.current = false;
     }
-    pendingLogout(false);
     logoutProof.current = null;
-    setView({ kind: "sign-in" });
+    sessionChanges.current?.postMessage("logout");
+    setView({ kind: pendingLogout() ? "locked" : "sign-in" });
   }
 
   const scope = view.kind === "ready" ? view.scope : null;
@@ -297,7 +333,7 @@ export function TraceWorkspace() {
       {view.kind === "locked" && (
         <Card className="session-card">
           <p role="alert">Sign-out was interrupted. Check the current session before signing out again.</p>
-          <Button onClick={() => { pendingLogout(false); void authorize(); }}>Check current session</Button>
+          <Button onClick={() => void authorize(undefined, true)}>Check current session</Button>
         </Card>
       )}
       {scope && (scope.projectId ? (
@@ -307,7 +343,7 @@ export function TraceWorkspace() {
             <select className="state-select" value={scope.projectId}
               onChange={(event) => selectProject(event.currentTarget.value)}>
               {scope.session.memberships.map(({ project_id, name }) => (
-                <option key={project_id} value={project_id}>{name}</option>
+                <option key={project_id} value={project_id} dir="auto">{name}</option>
               ))}
             </select>
           </label>
