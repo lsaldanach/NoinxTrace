@@ -1,100 +1,102 @@
 # NoinxTrace
 
-**Self-hosted observability and regression testing for Python AI agents, built around PostgreSQL.**
+NoinxTrace is a self-hosted tool for tracing Python agents and testing their
+behavior across changes. It gives developers a dashboard for following model and
+tool calls, investigating failures and turning selected cases into regression tests.
 
-[Roadmap](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Browse issues](https://github.com/lsaldanach/NoinxTrace/issues) · [Contribute](CONTRIBUTING.md) · [Apache 2.0](LICENSE)
+**Development preview.** Run the stack and SDK from a checkout. There is no
+release or PyPI package yet.
 
-> **Development preview.** The local stack and Python SDK are available from this checkout. A package release is pending.
+![NoinxTrace dashboard showing a trace waterfall and span details](docs/assets/dashboard-trace.png)
 
-## Follow a failure from a trace to a test
+## Quick start
 
-Imagine a retrieval agent that returns invalid JSON after two successful tool calls. Which step failed? How much did it cost? Would a shorter prompt fix the problem on the next release?
+On Linux or WSL 2, with Docker and the [local prerequisites](docs/GETTING-STARTED.md#1-start-the-stack):
 
-1. **Inspect the trace.** Follow nested Python calls in a waterfall or graph. Separate elapsed time from work that ran in parallel.
-2. **Explain the cost.** Compare reported tokens with versioned price estimates. Keep unknown usage visible.
-3. **Replay one model call.** Review the exact content and destination, change the prompt or model, then compare the result with the original. Recorded tools stay inert.
-4. **Keep the case.** Add a sanitized example to a versioned dataset and run it against a baseline during development.
+```sh
+git clone https://github.com/lsaldanach/NoinxTrace.git
+cd NoinxTrace
+make up
+export NOINXTRACE_UID="$(id -u)" NOINXTRACE_GID="$(id -g)"
+docker compose run --rm -it --no-deps migrate python -m app.cli bootstrap --username local-admin --project-name 'Local traces'
+make key
+```
 
-## Intended deployment
+Enter the administrator password at the hidden prompts. The
+[getting-started guide](docs/GETTING-STARTED.md) shows how to install the SDK,
+send your first trace and find it in the dashboard.
+
+## Python SDK
+
+Run this from the checkout after installing the SDK and creating the key with
+`make key`.
+
+```python
+from pathlib import Path
+from noinxtrace import BatchExporter, HttpTransport, init, log_event, observe, shutdown
+
+key = Path(".compose-secrets/ingest.key").read_text(encoding="ascii").strip()
+init(BatchExporter(HttpTransport("http://127.0.0.1:8000/v1/ingest", key)))
+
+@observe()
+def run_agent():
+    log_event("lookup.finished")
+    return "synthetic result"
+
+try:
+    run_agent()
+finally:
+    print(shutdown())
+```
+
+## Features
+
+- Inspect nested calls, errors and parallel work in a trace waterfall and graph.
+- Review known and unknown usage, and cost estimates where prices are available.
+- Replay one model call with explicit confirmation and a configured provider.
+- Compare results against versioned datasets and run deterministic regression
+  checks. A configured model judge can also review individual cases.
+
+## Privacy and security defaults
+
+- The Compose dashboard and API bind to loopback. PostgreSQL has no published port.
+- Ingest keys are scoped to one project. Dashboard reads use a separate session
+  and project membership.
+- The SDK defaults to metadata-only capture. Plaintext prompt and response
+  storage requires SDK capture and a project opt-in.
+- The SDK masks common credential patterns before export when text capture is
+  enabled. Enable capture only for approved content.
+- Replay and model judging need explicit server configuration and project
+  permissions. The local setup can collect traces without a provider.
+
+## How it fits together
 
 ```mermaid
 flowchart LR
-    Agent[Python agent] --> SDK[Bounded SDK queue]
-    SDK -->|Batches| API[FastAPI]
-    Browser[Browser] --> Web[Next.js]
-    Web -->|Same origin| API
-    API <--> DB[(PostgreSQL 16+)]
-    API -. Approved replay or judge .-> Model[Configured model]
+    Agent[Python agent] --> SDK[SDK batch exporter]
+    SDK -->|Project ingest key| API[FastAPI]
+    Browser[Browser] --> Web[Dashboard]
+    Web -->|Same-origin session| API
+    API <--> DB[(PostgreSQL)]
 ```
 
-Run `make up` to build and start PostgreSQL, FastAPI and the dashboard locally.
-See the [Compose guide](docs/LOCAL-COMPOSE.md) for prerequisites, first sign-in and
-recovery.
+## Known limits
 
-## Run the offline trace demo
+The SDK delivers spans on a best-effort basis. A full queue or early exit can
+lose spans. The OpenAI wrapper instruments Chat Completions `create`, including
+streaming, within the [supported adapter surface](packages/sdk/noinxtrace/wrappers/README.md#openai).
+The loopback setup is for development. See [operations](docs/OPERATIONS.md) for
+measured capacity and recovery.
 
-Start the local stack and create an administrator for the `Local traces` project
-using the [Compose guide](docs/LOCAL-COMPOSE.md#first-administrator-and-secrets).
-From the repository root, run the verified recipe used by `make demo`.
+## Seed two synthetic projects
 
-```sh
-PYTHONPATH=packages/sdk python3 -B examples/02_async_agent_tools.py --local-stack
-```
+See the [seed walkthrough](examples/README.md#seed-two-synthetic-projects)
+to load fixed traces into two projects and check their isolation.
 
-Enter the local administrator username and password at the prompts. The password
-input is hidden. The demo signs in on loopback, creates a five-minute ingest key for
-`Local traces`, and requests revocation of the key and session on exit.
-The model and tools use only synthetic data. A successful run confirms two traces
-and ten acknowledged spans. Each run adds a fresh pair of traces.
+## Documentation
 
-In the [local dashboard](http://127.0.0.1:3000/traces), sign in and select
-`Local traces`. Open the two newest demo traces. Each starts with `demo.agent`,
-followed by `demo.lookup` with its child `demo.read_record`, a fake model span,
-and `demo.validate`. The failure trace marks both `demo.validate` and `demo.agent`
-as errors and shows the `DemoToolError` class. The model span shows masked input
-and output. The SDK masks a synthetic token before sending. With the default
-project settings, the API stores capture states without the text.
-
-The local Compose demo and seed were verified on Ubuntu under WSL 2, including
-sign-in, project selection and trace inspection. See the
-[verified walkthrough](docs/LOCAL-COMPOSE.md#verified-walkthrough) for the setup,
-timings and remaining checks.
-
-### Seed two synthetic projects
-
-`make seed` fills the running stack with fixed synthetic data for two projects,
-`Seed: support desk` and `Seed: research lab`. It reuses the same trace and span
-identifiers in both, so you can check that each project sees only its own spans.
-The data include nested traces, errors, a cancelled branch, unknown token usage
-and the three capture states. Run it with the stack up and your administrator
-created. It runs in the Compose network, asks for the administrator name and
-hidden password, and prints neither a key nor the password.
-
-```sh
-make seed
-```
-
-It signs in first and writes nothing unless the account holds the admin role in
-a project. It refuses an API that is not loopback (the Compose `api` service
-only inside the migration service), and a database that is not local, with no
-connection options. Each run issues one short-lived ingest key per project,
-keeps it in memory only and revokes it at the end. A second run adds nothing
-new. Rebuild the images with `make up` after updating, because the
-command ships in the server image. See [examples](examples/README.md) for the offline
-examples that need no stack.
-
-## Start here
-
-| If you want to… | Read |
+| Goal | Guides |
 | --- | --- |
-| Pick a task or review dependencies | [Roadmap](docs/ROADMAP.md) and [milestones](https://github.com/lsaldanach/NoinxTrace/milestones) |
-| Understand module boundaries | [Repository map](docs/STRUCTURE.md) and [architecture decisions](docs/ARCHITECTURE.md) |
-| Integrate the SDK or API | [Proposed v1 contracts](docs/CONTRACTS.md) |
-| Evaluate privacy and outbound calls | [Threat model](docs/THREAT-MODEL.md) and [security reporting](SECURITY.md) |
-| Plan capacity, recovery and maintenance | [Operations and sustainability](docs/OPERATIONS.md) |
-| Decide when and how to scale | [Scaling path](docs/SCALING.md) |
-| Coordinate agents and contributors in parallel | [Agent workflow](docs/AGENT-WORKFLOW.md) |
-| Prepare an SDK release or check what is supported | [Release and support](docs/RELEASE.md) |
-| Understand project decisions and conduct | [Governance](GOVERNANCE.md) and [code of conduct](CODE_OF_CONDUCT.md) |
-
-The SDK targets bounded overhead and best-effort delivery. A full queue can lose spans. Raw prompts and responses require explicit capture permission. See the [measurement plan](docs/OPERATIONS.md) before making performance claims.
+| Use | [Getting started](docs/GETTING-STARTED.md), [Python SDK](packages/sdk/README.md), [offline demo](examples/README.md#run-the-offline-trace-demo), [v1 contracts](docs/CONTRACTS.md), [provider setup](docs/PROVIDERS.md) |
+| Operate | [Local Compose](docs/LOCAL-COMPOSE.md), [operations and recovery](docs/OPERATIONS.md), [scaling](docs/SCALING.md), [hardening](docs/HARDENING.md), [threat model](docs/THREAT-MODEL.md), [security reporting](SECURITY.md) |
+| Contribute | [Contributing](CONTRIBUTING.md), [roadmap](docs/ROADMAP.md), [repository map](docs/STRUCTURE.md), [architecture](docs/ARCHITECTURE.md), [workflow](docs/AGENT-WORKFLOW.md), [governance](GOVERNANCE.md), [conduct](CODE_OF_CONDUCT.md), [release and support](docs/RELEASE.md), [Apache 2.0](LICENSE) |

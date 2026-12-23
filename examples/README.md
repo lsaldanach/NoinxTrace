@@ -2,9 +2,9 @@
 
 [Repository map](../docs/STRUCTURE.md)
 
-Show one request from capture through diagnosis using synthetic inputs. Every
-example runs offline with local doubles. None needs a key, a server or a network.
-Each prints a `Trace ID:` line and exits non-zero when its own checks fail.
+Follow a request from capture through diagnosis using synthetic inputs. By
+default, each example runs offline with local doubles and prints a `Trace ID:`
+line. It exits non-zero when its own checks fail.
 
 ## Run them
 
@@ -45,15 +45,54 @@ optional OpenAI v1 package and your own `OPENAI_API_KEY` in the environment. It
 refuses `OPENAI_BASE_URL` (or `OPENAI_API_BASE`) unless it is
 `https://api.openai.com`, so the key cannot be sent to another address. It
 spends provider credits, reads the key only through the OpenAI client and never
-prints it. Nothing else in the repository makes a live call.
+prints it.
 
 ## Local stack
 
-- `make seed` loads two synthetic projects with fixed data. See
-  [seed two synthetic projects](../README.md#seed-two-synthetic-projects).
-- `make demo`, or `02_async_agent_tools.py --local-stack`, sends one success
-  and one failure trace to the `Local traces` project. Follow the
-  [offline demo walkthrough](../README.md#run-the-offline-trace-demo).
+Start the stack and [create the administrator](../docs/GETTING-STARTED.md#1-start-the-stack).
+
+### Run the offline trace demo
+
+From the root, run `make demo` or its equivalent.
+
+```sh
+PYTHONPATH=packages/sdk python3 -B examples/02_async_agent_tools.py --local-stack
+```
+
+Enter the local administrator username and hidden password. The demo signs in
+on loopback, creates a five-minute ingest key for `Local traces` and requests
+revocation of the key and session on exit. Each successful run adds two traces
+with ten acknowledged spans, using a fake model and synthetic tools.
+
+In the [dashboard](http://127.0.0.1:3000/traces), choose `Local traces` and open
+the two newest demo traces. Each starts at `demo.agent` and includes
+`demo.lookup` with child `demo.read_record`, a fake model span and
+`demo.validate`. The failure trace marks `demo.validate` and `demo.agent` as
+errors and shows `DemoToolError`. The SDK masks a synthetic token in the model
+span's input and output before sending. The default project policy stores the
+capture states without the text.
+
+### Seed two synthetic projects
+
+```sh
+make seed
+```
+
+With the stack running, enter the administrator username and hidden password.
+The seed adds fixed data to `Seed: support desk` and `Seed: research lab`. Both
+projects reuse the same trace and span IDs so you can check project isolation.
+They include nested traces, errors, a cancelled branch, unknown token usage and
+all three capture states. A second run adds nothing to an intact seed.
+
+The command runs inside the Compose network. It writes only after confirming
+an admin membership, accepts a loopback API or the Compose API service from the
+migration container, and requires a local database without connection options.
+Each project gets a short-lived key held only in memory and revoked on exit.
+The seed prints neither keys nor passwords. Rebuild with `make up` after
+updating because the seed command ships in the server image.
+
+The [verified Compose walkthrough](../docs/LOCAL-COMPOSE.md#verified-walkthrough)
+covers the demo, seed, sign-in, project selection and trace inspection on WSL 2.
 
 ## Measured setup time
 
