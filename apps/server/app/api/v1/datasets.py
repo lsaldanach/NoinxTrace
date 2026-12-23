@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Request
@@ -28,7 +28,6 @@ from app.dataset_validation import (
     DatasetRequest,
     RevisionRequest,
 )
-from app.db.models import Dataset
 from app.ingest.decode import check_representation, decode
 from app.ingest.errors import IngestError
 
@@ -85,6 +84,8 @@ async def _write_transaction(
     committing = False
     try:
         async with context.session_factory() as db, db.begin():
+            # The quota count must observe writes committed by the previous lock holder.
+            await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
             await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
             role = await context.sessions.role_in_project(
                 db, access.auth.principal.principal_id, access.project_id
@@ -93,6 +94,8 @@ async def _write_transaction(
                 raise not_found()
             yield db
             committing = True
+    except datasets.DatasetQuotaExceeded:
+        raise ApiError(429, "rate_limited", headers={"Retry-After": "5"}) from None
     except DBAPIError as error:
         state = getattr(error.orig, "sqlstate", None)
         if state == "40001":
@@ -115,15 +118,13 @@ async def _write_transaction(
 @router.post("")
 async def create_dataset(request: Request, access: WriteAccess) -> JSONResponse:
     payload = await _body(request, DatasetRequest)
-    dataset_id = uuid4()
     with outcome_unknown(request):
         async with _write_transaction(
             request, access, retry_commit_timeout=False
         ) as db:
-            db.add(
-                Dataset(id=dataset_id, project_id=access.project_id, name=payload.name)
+            dataset_id = await datasets.create_dataset(
+                db, access.project_id, payload.name
             )
-            await db.flush()
     return JSONResponse(
         {"dataset_id": str(dataset_id), "name": payload.name}, status_code=201
     )

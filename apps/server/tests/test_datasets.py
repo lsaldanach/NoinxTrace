@@ -44,7 +44,13 @@ class StubSession:
         return self
 
     async def execute(self, statement):
-        assert str(statement).startswith(("SET TRANSACTION", "SET LOCAL"))
+        assert str(statement).startswith(
+            ("SET TRANSACTION", "SET LOCAL", "SELECT pg_advisory_xact_lock(")
+        )
+
+    async def scalar(self, statement):
+        assert str(statement).startswith("SELECT count(*)")
+        return 0
 
     def add(self, dataset):
         assert dataset.project_id == PROJECT
