@@ -14,8 +14,9 @@ dependencies = []
 
 [project.optional-dependencies]
 langchain = [
-    "langchain-core>=1.4.7",
-    "langgraph>=1.2.14",
+    # Python 3.10 resolves an affected orjson through these dependencies.
+    "langchain-core>=1.4.7; python_version >= '3.11'",
+    "langgraph>=1.2.14; python_version >= '3.11'",
 ]
 litellm = [
     # Python 3.10 has no patched filelock in LiteLLM's dependency chain.

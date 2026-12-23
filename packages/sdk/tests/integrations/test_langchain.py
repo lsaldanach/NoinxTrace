@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 from typing import TypedDict
 from uuid import uuid4
 
@@ -7,6 +8,9 @@ import pytest
 
 from noinxtrace import init, observe
 from noinxtrace.capture import CapturePolicy
+
+if sys.version_info < (3, 11):
+    pytest.skip("The langchain extra requires Python 3.11+", allow_module_level=True)
 
 pytest.importorskip("langchain_core")
 
