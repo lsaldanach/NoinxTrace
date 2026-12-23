@@ -1,11 +1,92 @@
 import asyncio
 import json
+import os
 import socket
 
 import pytest
 
 from app import provider_gateway
 from app.provider_gateway import GatewayError, OpenAIGateway
+
+KEY_ENV = "NOINXTRACE_REPLAY_OPENAI_API_KEY"
+KEY_FILE_ENV = "NOINXTRACE_REPLAY_OPENAI_API_KEY_FILE"
+MODELS_ENV = "NOINXTRACE_REPLAY_OPENAI_MODELS"
+
+
+@pytest.fixture
+def gateway_environment(monkeypatch):
+    for name in (KEY_ENV, KEY_FILE_ENV, MODELS_ENV):
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def test_gateway_defaults_to_no_routes_and_keeps_legacy_env(gateway_environment):
+    assert provider_gateway.load_gateway().route("openai", "fixture-model") is None
+    gateway_environment.setenv(MODELS_ENV, "fixture-model")
+    with pytest.raises(ValueError, match="invalid replay provider configuration"):
+        provider_gateway.load_gateway()
+    gateway_environment.setenv(KEY_ENV, "LocalFixtureA0" * 2)
+    assert provider_gateway.load_gateway().route("openai", "fixture-model") is not None
+
+
+def test_file_backed_gateway_only_routes_listed_models(tmp_path, gateway_environment):
+    key = tmp_path / "key"
+    key.write_text("LocalFixtureA0" * 2, encoding="ascii")
+    key.chmod(0o600)
+    gateway_environment.setenv(KEY_FILE_ENV, str(key))
+    gateway_environment.setenv(MODELS_ENV, " fixture-model, fixture-second ")
+    gateway = provider_gateway.load_gateway()
+    assert gateway.route("openai", "fixture-model") is not None
+    assert gateway.route("openai", "fixture-second") is not None
+    assert gateway.route("openai", "fixture-third") is None
+    assert gateway.contains_credential("LocalFixtureA0" * 2)
+
+
+@pytest.mark.parametrize(
+    "value", [b"", b" " * 32, b"A" * 513, b"\xff" * 20, b"A" * 20 + b"\n"]
+)
+def test_invalid_file_is_rejected_without_allowlist_or_secret_echo(
+    value, tmp_path, gateway_environment
+):
+    key = tmp_path / "key"
+    key.write_bytes(value)
+    key.chmod(0o600)
+    gateway_environment.setenv(KEY_FILE_ENV, str(key))
+    with pytest.raises(ValueError, match=KEY_FILE_ENV) as stopped:
+        provider_gateway.load_gateway()
+    assert str(key) not in str(stopped.value)
+    assert "A" * 20 not in str(stopped.value)
+
+
+def test_gateway_rejects_conflicting_or_missing_file(tmp_path, gateway_environment):
+    key = tmp_path / "key"
+    gateway_environment.setenv(KEY_FILE_ENV, str(key))
+    gateway_environment.setenv(KEY_ENV, "")
+    with pytest.raises(ValueError, match="Set only one"):
+        provider_gateway.load_gateway()
+    gateway_environment.delenv(KEY_ENV)
+    with pytest.raises(ValueError, match="cannot be loaded") as stopped:
+        provider_gateway.load_gateway()
+    assert str(key) not in str(stopped.value)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX secret file modes")
+def test_gateway_rejects_a_shared_key_file(tmp_path, gateway_environment):
+    key = tmp_path / "key"
+    key.write_text("LocalFixtureA0" * 2, encoding="ascii")
+    key.chmod(0o640)
+    gateway_environment.setenv(KEY_FILE_ENV, str(key))
+    with pytest.raises(ValueError, match="private regular file"):
+        provider_gateway.load_gateway()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX named pipes")
+def test_gateway_rejects_a_named_pipe(tmp_path, gateway_environment):
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe, mode=0o600)
+    gateway_environment.setenv(KEY_FILE_ENV, str(pipe))
+    with pytest.raises(ValueError, match="private regular file"):
+        provider_gateway.load_gateway()
 
 
 class Wire:

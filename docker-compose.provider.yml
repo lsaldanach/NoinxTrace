@@ -1,0 +1,14 @@
+{
+  "services": {
+    "api": {
+      "environment": {
+        "NOINXTRACE_REPLAY_OPENAI_MODELS": "${NOINXTRACE_REPLAY_OPENAI_MODELS:?set the approved OpenAI model IDs}",
+        "NOINXTRACE_REPLAY_OPENAI_API_KEY_FILE": "/run/secrets/replay_openai_api_key"
+      },
+      "secrets": ["replay_openai_api_key"]
+    }
+  },
+  "secrets": {
+    "replay_openai_api_key": {"file": "./.compose-secrets/replay_openai_api_key"}
+  }
+}

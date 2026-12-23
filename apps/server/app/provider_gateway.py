@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import ssl
+import stat
 from dataclasses import dataclass, field
 from http.client import HTTPException, parse_headers
 from io import BytesIO
@@ -15,11 +16,15 @@ from typing import Protocol
 from app.ingest.decode import decode
 from app.ingest.errors import IngestError
 
+OPENAI_PROVIDER = "openai"
 OPENAI_HOST = "api.openai.com"
 OPENAI_PATH = "/v1/chat/completions"
 MAX_RESPONSE_BYTES = 65_536
 TIMEOUT_SECONDS = 10
 MODEL_ID = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"
+_API_KEY_ENV = "NOINXTRACE_REPLAY_OPENAI_API_KEY"
+_API_KEY_FILE_ENV = "NOINXTRACE_REPLAY_OPENAI_API_KEY_FILE"
+_API_KEY_PATTERN = r"[!-~]{16,512}"
 
 
 class GatewayError(Exception):
@@ -167,14 +172,14 @@ class OpenAIGateway:
         if (
             len(models) > 32
             or any(not re.fullmatch(MODEL_ID, model) for model in models)
-            or (models and not re.fullmatch(r"[!-~]{16,512}", credential))
+            or (models and not re.fullmatch(_API_KEY_PATTERN, credential))
         ):
             raise ValueError("invalid replay provider configuration")
         self._models = models
         self._credential = credential
 
     def route(self, provider: str, model: str) -> Route | None:
-        if provider == "openai" and model in self._models:
+        if provider == OPENAI_PROVIDER and model in self._models:
             return Route(provider, model, f"https://{OPENAI_HOST}{OPENAI_PATH}")
         return None
 
@@ -243,9 +248,30 @@ class OpenAIGateway:
         return result
 
 
+def _credential() -> str:
+    path = os.getenv(_API_KEY_FILE_ENV)
+    if path is None:
+        return os.getenv(_API_KEY_ENV, "")
+    if _API_KEY_ENV in os.environ:
+        raise ValueError(f"Set only one of {_API_KEY_ENV} and {_API_KEY_FILE_ENV}")
+    try:
+        # A misconfigured FIFO must not block startup before the type check.
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as source:
+            mode = os.fstat(source.fileno()).st_mode
+            if not stat.S_ISREG(mode) or (os.name == "posix" and mode & 0o077):
+                raise ValueError(f"{_API_KEY_FILE_ENV} must be a private regular file")
+            candidate = source.read(513).decode("ascii")
+    except (OSError, UnicodeError):
+        raise ValueError(f"{_API_KEY_FILE_ENV} cannot be loaded") from None
+    if not re.fullmatch(_API_KEY_PATTERN, candidate):
+        raise ValueError(f"{_API_KEY_FILE_ENV} must contain a valid provider key")
+    return candidate
+
+
 def load_gateway() -> Gateway:
     raw = os.getenv("NOINXTRACE_REPLAY_OPENAI_MODELS", "")
     models = (
         frozenset(value.strip() for value in raw.split(",")) if raw else frozenset()
     )
-    return OpenAIGateway(models, os.getenv("NOINXTRACE_REPLAY_OPENAI_API_KEY", ""))
+    return OpenAIGateway(models, _credential())
