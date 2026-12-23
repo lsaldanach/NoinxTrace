@@ -556,6 +556,17 @@ def test_one_address_cannot_spray_many_accounts(make_client, world):
     assert locked == [(True,)]
 
 
+def test_a_blocked_address_cannot_lock_accounts(make_client, world):
+    address = f"198.51.100.{next(_addresses)}"
+    client = make_client(address=address, login_max_failures_per_address=2)
+    for _ in range(2):
+        login(client, f"filler-{uuid4().hex[:6]}", WRONG)
+    victim = world.users["viewer-a"]
+    assert [login(client, victim, WRONG).status_code for _ in range(8)] == [429] * 8
+    elsewhere = make_client(address=f"198.51.100.{next(_addresses)}")
+    assert login(elsewhere, victim, PASSWORD).status_code == 200
+
+
 def test_a_successful_login_still_counts_against_the_address_budget(make_client, world):
     address = f"198.51.100.{next(_addresses)}"
     client = make_client(address=address, login_max_failures_per_address=3)
