@@ -23,6 +23,13 @@ otlp = [
     "opentelemetry-proto>=1.30",
 ]
 
+[project.urls]
+Homepage = "https://github.com/lsaldanach/NoinxTrace"
+Documentation = "https://github.com/lsaldanach/NoinxTrace/tree/main/docs"
+Source = "https://github.com/lsaldanach/NoinxTrace"
+Issues = "https://github.com/lsaldanach/NoinxTrace/issues"
+Changelog = "https://github.com/lsaldanach/NoinxTrace/blob/main/CHANGELOG.md"
+
 [dependency-groups]
 # Installed only in the container image, from the lockfile.
 serve = ["uvicorn>=0.38,<1"]

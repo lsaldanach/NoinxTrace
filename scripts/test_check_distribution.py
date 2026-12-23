@@ -23,6 +23,23 @@ METADATA = f"""Metadata-Version: 2.4
 Name: noinxtrace
 Version: {VERSION}
 Summary: Python SDK for NoinxTrace
+Keywords: agents,llm,observability,telemetry,tracing
+Author: NoinxTrace maintainers
+Classifier: Development Status :: 3 - Alpha
+Classifier: Intended Audience :: Developers
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Topic :: Software Development :: Libraries :: Python Modules
+Classifier: Topic :: System :: Monitoring
+Project-URL: Homepage, https://github.com/lsaldanach/NoinxTrace
+Project-URL: Documentation, https://github.com/lsaldanach/NoinxTrace/tree/main/docs
+Project-URL: Source, https://github.com/lsaldanach/NoinxTrace
+Project-URL: Issues, https://github.com/lsaldanach/NoinxTrace/issues
+Project-URL: Changelog, https://github.com/lsaldanach/NoinxTrace/blob/main/CHANGELOG.md
 License-Expression: Apache-2.0
 License-File: LICENSE
 Requires-Python: >=3.10
@@ -212,7 +229,7 @@ class DistributionTests(unittest.TestCase):
                 self.assertIn("RECORD does not match", self.problems())
 
     def test_rejects_unknown_headers_and_another_description(self):
-        for extra in (b"Author-email: a@example.invalid", b"Project-URL: x, y"):
+        for extra in (b"Author-email: a@example.invalid", b"Home-page: x"):
             with self.subTest(extra=extra):
                 changed = METADATA.replace(b"Name:", extra + b"\nName:")
                 self.wheel[f"{INFO}/METADATA"] = changed
@@ -222,6 +239,12 @@ class DistributionTests(unittest.TestCase):
         self.wheel[f"{INFO}/METADATA"] = METADATA + b"more\n"
         self.sdist[f"{TOP}/PKG-INFO"] = METADATA + b"more\n"
         self.assertEqual(self.problems().count("not the SDK README"), 2)
+
+    def test_rejects_an_added_project_url(self):
+        changed = METADATA.replace(b"Name:", b"Project-URL: x, y\nName:")
+        self.wheel[f"{INFO}/METADATA"] = changed
+        self.sdist[f"{TOP}/PKG-INFO"] = changed
+        self.assertEqual(self.problems().count("expected Project-URL"), 2)
 
     def test_rejects_wheel_links_tags_and_entry_points(self):
         link = zipfile.ZipInfo("noinxtrace/link.py")

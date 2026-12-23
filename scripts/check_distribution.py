@@ -22,6 +22,28 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = "noinxtrace"
 SUMMARY = "Python SDK for NoinxTrace"
 REQUIRES_PYTHON = ">=3.10"
+AUTHOR = "NoinxTrace maintainers"
+KEYWORDS = "agents,llm,observability,telemetry,tracing"
+CLASSIFIERS = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: System :: Monitoring",
+]
+REPOSITORY = "https://github.com/lsaldanach/NoinxTrace"
+PROJECT_URLS = [
+    f"Homepage, {REPOSITORY}",
+    f"Documentation, {REPOSITORY}/tree/main/docs",
+    f"Source, {REPOSITORY}",
+    f"Issues, {REPOSITORY}/issues",
+    f"Changelog, {REPOSITORY}/blob/main/CHANGELOG.md",
+]
 # (requirement, extra, minimum Python). The base package has no dependencies.
 # Change this together with packages/sdk/pyproject.toml.
 REQUIRES = {
@@ -170,6 +192,10 @@ def check_metadata(label, data, version, readme, problems):
         "Name": [NAME],
         "Version": [version],
         "Summary": [SUMMARY],
+        "Keywords": [KEYWORDS],
+        "Author": [AUTHOR],
+        "Classifier": CLASSIFIERS,
+        "Project-URL": PROJECT_URLS,
         "License-Expression": ["Apache-2.0"],
         "License-File": ["LICENSE"],
         "Requires-Python": [REQUIRES_PYTHON],
