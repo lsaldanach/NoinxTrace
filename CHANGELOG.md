@@ -8,6 +8,8 @@ There are no releases yet. Everything below is unreleased.
 
 ### Added
 
+- Project limits of 100 datasets and 1,000 dataset revisions. A write at the limit returns `429 rate_limited`.
+- Owner commands `uncertain-jobs` and `settle-job`, which record the verified charge of a replay or judge request with an unknown outcome and release the rest of its reservation.
 - Schema-owner commands to list projects and configure replay, judging, USD budgets and versioned token prices, with an optional file-backed provider key for Compose.
 - Local ingest key management with `make key` and a getting-started guide for sending and inspecting your first agent trace.
 - A reproducible check of startup ingest reads. During the paced runs, elevated `spans` index reads fell after the first autoanalyze and `traces` sequential reads cleared after the second (NT-51).

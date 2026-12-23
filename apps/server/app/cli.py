@@ -9,6 +9,8 @@ terminal. It never appears in arguments, the environment, files or logs.
 ``projects`` lists project metadata; ``set-budget``, ``set-replay`` and
 ``set-judge`` manage provider policy.
 ``prices`` lists token prices and ``set-price`` registers a new USD version.
+``uncertain-jobs`` lists held provider jobs and ``settle-job`` records a verified
+charge for one of them. Both require the schema owner's connection.
 ``encrypt-project``, ``rotate-data-key``, ``rewrap-keys`` and
 ``encryption-status`` manage capture encryption; see docs/ENCRYPTION.md.
 ``regress`` runs one queued regression run offline and reports it by exit status:
@@ -30,6 +32,7 @@ from decimal import Decimal
 from functools import partial
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import encryption, pricing, project_policy
@@ -43,10 +46,18 @@ from app.core.bootstrap import (
 from app.core.crypto import load_keyring
 from app.core.passwords import PasswordPolicyError, PasswordService
 from app.core.settings import SettingsError, load_password_settings
+from app.db.models import Job
 from app.db.session import create_database_engine, create_session_factory
 from app.evaluation.cli import add_regress_command, run_regress
 from app.ingest.search_text import SearchEncrypted, set_search_enabled
+from app.jobs.service import (
+    SETTLEMENT_LEASE_GRACE,
+    BudgetExceeded,
+    JobService,
+    JobSettlementError,
+)
 from app.provider_gateway import MODEL_ID, OPENAI_PROVIDER
+from app.read.cursors import utc_text
 from app.recovery import quarantine_outbound, revoke_restored_key
 from app.retention import DATA_CLASSES, MAX_BATCH_SIZE, reconcile_trace, sweep
 
@@ -59,6 +70,8 @@ ACTIVATION_WARNING = (
 PROVIDER_WARNING = "Approved requests will send project content to the provider."
 PROJECT_COMMANDS = ("projects", "set-budget", "set-replay", "set-judge")
 PRICE_COMMANDS = ("prices", "set-price")
+SETTLEMENT_COMMANDS = ("uncertain-jobs", "settle-job")
+UNCERTAIN_JOB_LIMIT = 100
 
 
 def _public_id(value: str) -> str:
@@ -69,11 +82,14 @@ def _public_id(value: str) -> str:
     return value
 
 
-def _project_id(value: str) -> UUID:
+def _parse_uuid(value: str, *, kind: str) -> UUID:
     try:
         return UUID(value)
     except ValueError:
-        raise argparse.ArgumentTypeError("expected a project UUID") from None
+        raise argparse.ArgumentTypeError(f"expected a {kind} UUID") from None
+
+
+_project_id = partial(_parse_uuid, kind="project")
 
 
 def _limit_cents(value: str) -> int:
@@ -176,6 +192,23 @@ def _parser() -> argparse.ArgumentParser:
     judge_switch.add_argument("--model", type=_model_id)
     judge_switch.add_argument("--off", dest="model", action="store_const", const=None)
     judge.add_argument("--apply", action="store_true", help="confirm approving a model")
+    uncertain = commands.add_parser(
+        "uncertain-jobs",
+        help="list held replay and judge jobs for one project",
+        allow_abbrev=False,
+    )
+    uncertain.add_argument("--project-id", required=True, type=_project_id)
+    settle = commands.add_parser(
+        "settle-job",
+        help="preview or record a verified charge on a held job",
+        allow_abbrev=False,
+    )
+    settle.add_argument("--project-id", required=True, type=_project_id)
+    settle.add_argument(
+        "--job-id", required=True, type=partial(_parse_uuid, kind="job")
+    )
+    settle.add_argument("--spent-cents", required=True, type=_limit_cents)
+    settle.add_argument("--apply", action="store_true", help="record the settlement")
     commands.add_parser(
         "prices", help="list token price versions and validity intervals"
     )
@@ -367,6 +400,93 @@ async def _run_projects(args: argparse.Namespace) -> None:
         await engine.dispose()
     for line in lines:
         print(line)
+
+
+async def _run_uncertain_jobs(args: argparse.Namespace) -> None:
+    engine = create_database_engine()
+    try:
+        sessions = create_session_factory(engine)
+        listing = args.command == "uncertain-jobs"
+        async with sessions() as db:
+            if not await db.scalar(
+                sa.text("""
+                SELECT count(*) = 2 FROM pg_catalog.pg_class AS relation
+                JOIN pg_catalog.pg_roles AS owner ON owner.oid = relation.relowner
+                WHERE owner.rolname = current_user
+                  AND relation.oid IN (pg_catalog.to_regclass('jobs'),
+                                       pg_catalog.to_regclass('project_job_budgets'))
+            """)
+            ):
+                raise JobSettlementError(
+                    "Run this command with the schema owner database role"
+                )
+            if listing:
+                rows = (
+                    await db.execute(
+                        sa.select(
+                            Job.id,
+                            Job.operation,
+                            Job.state,
+                            Job.dispatched_at,
+                            Job.ceiling_units,
+                            Job.lease_version,
+                        )
+                        .where(
+                            Job.project_id == args.project_id,
+                            Job.operation.in_(("replay", "judge")),
+                            Job.currency == "USD",
+                            sa.or_(
+                                Job.state == "uncertain",
+                                sa.and_(
+                                    Job.state == "dispatching",
+                                    Job.lease_until
+                                    <= sa.func.statement_timestamp()
+                                    - SETTLEMENT_LEASE_GRACE,
+                                ),
+                            ),
+                        )
+                        .order_by(Job.dispatched_at, Job.id)
+                        .limit(UNCERTAIN_JOB_LIMIT + 1)
+                    )
+                ).all()
+        if listing:
+            print("job_id\toperation\tstate\tdispatched_at\treserved_cents\tversion")
+            for job_id, operation, state, dispatched_at, reserved, version in rows[
+                :UNCERTAIN_JOB_LIMIT
+            ]:
+                print(
+                    f"{job_id}\t{operation}\t{state}\t{utc_text(dispatched_at)}\t{reserved}\t{version}"
+                )
+            if len(rows) > UNCERTAIN_JOB_LIMIT:
+                print("List limit reached. Settle reviewed jobs to see more.")
+            return
+
+        async def deny_dispatch(*_):
+            return False
+
+        try:
+            state, reserved, version = await JobService(
+                sessions, authorize=deny_dispatch
+            ).settle_provider_job(
+                args.project_id,
+                args.job_id,
+                actual_units=args.spent_cents,
+                apply=args.apply,
+            )
+        except BudgetExceeded:
+            raise JobSettlementError("Unable to settle the reservation") from None
+        if args.apply:
+            print(
+                f"Settled {args.job_id} as failed with {args.spent_cents} USD cents spent."
+            )
+        else:
+            print(
+                f"Would mark {args.job_id} version {version} ({state}) as failed, "
+                f"record {args.spent_cents} USD cents spent and release "
+                f"{reserved - args.spent_cents} unused cents. Use --apply to settle."
+            )
+    finally:
+        await engine.dispose()
 
 
 async def _run_prices(args: argparse.Namespace) -> None:
@@ -581,6 +701,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             asyncio.run(_run_projects(args))
         elif args.command in PRICE_COMMANDS:
             asyncio.run(_run_prices(args))
+        elif args.command in SETTLEMENT_COMMANDS:
+            asyncio.run(_run_uncertain_jobs(args))
         elif args.command in ("retention", "reconcile-deletion"):
             asyncio.run(_run_retention(args))
         elif args.command in (
@@ -601,10 +723,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         SettingsError,
         project_policy.ProjectPolicyError,
         pricing.PriceScheduleError,
+        JobSettlementError,
         RuntimeError,
     ) as error:
         message = str(error)
-        if password and password in message:
+        if args.command in SETTLEMENT_COMMANDS and isinstance(error, RuntimeError):
+            message = "Unable to configure or use the owner database connection"
+        elif password and password in message:
             message = "password operation failed"
     except (OSError, SQLAlchemyError) as error:
         # Only the type: driver messages can include connection details.

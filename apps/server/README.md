@@ -125,3 +125,5 @@ through the [replay API](app/api/v1/README.md#model-replay). The provider
 allowlist is empty by default. Follow the [operator guide](../../docs/PROVIDERS.md)
 to configure the file-backed key and approve replay or the
 [model judge](app/evaluation/README.md#model-judge) with a project budget.
+The schema owner's `uncertain-jobs` and `settle-job` commands inspect and settle
+[held provider jobs](../../docs/PROVIDERS.md#uncertain-jobs).

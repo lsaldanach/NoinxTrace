@@ -8,13 +8,17 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import cli
 from app.core.settings import PasswordSettings
+from app.db import session
 
 GENERATED_PASSWORD = "synthetic-generated-passphrase-7"
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
+JOB_ID = "00000000-0000-4000-8000-000000000002"
+SETTLE_ARGS = ["settle-job", "--project-id", PROJECT_ID, "--job-id", JOB_ID]
 PRICE_ARGS = [
     "set-price",
     "--model",
@@ -216,6 +220,71 @@ def test_project_command_reports_safe_policy_error(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_run_projects", operation)
     assert cli.main(["set-judge", "--project-id", PROJECT_ID, "--off"]) == 1
     assert capsys.readouterr().err == "error: No such project\n"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["uncertain-jobs"],
+        ["uncertain-jobs", "--project-id", "invalid"],
+        ["settle-job", "--project-id", PROJECT_ID, "--spent-cents", "0"],
+        [
+            "settle-job",
+            "--project-id",
+            PROJECT_ID,
+            "--job-id",
+            "invalid",
+            "--spent-cents",
+            "0",
+        ],
+        SETTLE_ARGS,
+        [*SETTLE_ARGS, "--spent-cents", "-1"],
+        [*SETTLE_ARGS, "--spent-cents", "0.5"],
+        [*SETTLE_ARGS, "--spent-cents", str(1 << 63)],
+        [*SETTLE_ARGS, "--spent-cents", "0", "--app"],
+    ],
+)
+def test_settlement_parser_refuses_before_connecting(argv, monkeypatch):
+    engine = Mock()
+    monkeypatch.setattr(cli, "create_database_engine", engine)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(argv)
+    assert stopped.value.code == 2
+    engine.assert_not_called()
+
+
+@pytest.mark.parametrize("flags", [[], ["--apply"]])
+def test_settlement_parser_requires_explicit_apply(flags, monkeypatch):
+    operation = AsyncMock()
+    monkeypatch.setattr(cli, "_run_uncertain_jobs", operation)
+    assert cli.main([*SETTLE_ARGS, "--spent-cents", "0", *flags]) == 0
+    args = operation.await_args.args[0]
+    assert str(args.project_id) == PROJECT_ID
+    assert str(args.job_id) == JOB_ID
+    assert args.spent_cents == 0
+    assert args.apply is bool(flags)
+    assert cli.main(["uncertain-jobs", "--project-id", PROJECT_ID]) == 0
+    assert operation.await_args.args[0].command == "uncertain-jobs"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["uncertain-jobs", "--project-id", PROJECT_ID],
+        [*SETTLE_ARGS, "--spent-cents", "0"],
+    ],
+)
+def test_settlement_uses_owner_connection_and_hides_connection_errors(
+    argv, monkeypatch, capsys
+):
+    url = make_url("postgresql+asyncpg://").set(password="synthetic-password")
+    monkeypatch.setattr(session, "database_url", lambda: url)
+    engine = Mock(side_effect=SQLAlchemyError("synthetic connection detail"))
+    monkeypatch.setattr(session, "create_async_engine", engine)
+    assert cli.main(argv) == 1
+    assert engine.call_args.args == (url,)
+    assert engine.call_args.kwargs["hide_parameters"] is True
+    assert capsys.readouterr().err == "error: database unavailable (SQLAlchemyError)\n"
 
 
 @pytest.fixture(params=["bootstrap", "set-password"])

@@ -62,20 +62,21 @@ boundaries.
 ## Uncertain outcomes and recovery
 
 After dispatch intent, a timeout or lost response may be marked
-`uncertain` with `mark_uncertain`. The next recovery polls also move expired
-dispatches to this state. The reservation stays held and the job is excluded
-from execution claims. The dispatch timestamp, lease version and handle remain
-available. A paused worker, partial request or provider response loss can all
-produce an uncertain outcome.
+`uncertain` with `mark_uncertain`. A `claim` pass also moves one expired
+dispatch for its operation to this state. The reservation stays held and the
+job is excluded from execution claims. The dispatch timestamp, lease version
+and handle remain available. A paused worker, partial request or provider
+response loss can all produce an uncertain outcome.
 
-Only a trusted reconciliation caller may call `reconcile`. Establish the
-definitive result and billed amount from independent evidence. Before
-settling a confirmed no-effect outcome, establish that the old sender can no
-longer dispatch. Reconciliation is fenced by project, handle and version,
-settles at most once and leaves the job terminal. Keep the reservation when
-evidence is incomplete. A reported cost above the original ceiling requires
-operator investigation. The service rejects that settlement and preserves
-the reservation.
+The schema owner's `uncertain-jobs` command lists replay and judge jobs in
+`uncertain` or in `dispatching` with a lease at least one hour past expiry.
+PostgreSQL supplies the clock. `settle-job` previews the verified charge or,
+with `--apply`, records it as a failed outcome. The service locks by project,
+handle and version. For an eligible `dispatching` job it advances the lease
+version and moves the job through `uncertain` to `failed` in the same
+transaction as the budget settlement. A late completion cannot record a
+result or change the budget. See the [operator procedure](../../../../docs/PROVIDERS.md#uncertain-jobs)
+for the evidence required before settlement.
 
 A restored copy of the database can list as unfinished a job that was sent after
 the copy was taken. Before any worker or the API connects to it, run
