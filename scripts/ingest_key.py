@@ -294,7 +294,7 @@ def create_key(
                 if public_id is not None:
                     api.request("POST", f"{route}/{public_id}/revoke", 200)
                     print(f"Revoked unsaved key {public_id}.", file=sys.stderr)
-            except CommandError:
+            except (CommandError, KeyboardInterrupt):
                 print(
                     f"Could not confirm revocation of {public_id}. Run list and revoke it.",
                     file=sys.stderr,

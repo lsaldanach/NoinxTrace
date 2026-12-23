@@ -165,7 +165,7 @@ contain delivery status without trace content or credentials.
 | Symptom | What to check |
 | --- | --- |
 | Sign-in fails or the API is unreachable | Check `docker compose ps -a`, the loopback address and the administrator password. See [local startup and recovery](LOCAL-COMPOSE.md#operation-and-verification). |
-| Create reports an unknown outcome | Run `make keys` for the selected project before trying again. Revoke an orphaned key by public ID. |
+| Create reports an unknown outcome, or the terminal closes before it finishes | Run `make keys` for the selected project before trying again. Revoke an orphaned key by public ID. |
 | Ingestion gets 401 or 403, or `suspended` is true | Check that the key belongs to this stack and is active in `make keys`. After fixing it, shut down the old exporter and initialize a new one. |
 | No trace or fewer spans than expected | Check the selected project and time filter. Inspect `acked_spans`, `dropped_queue_full` and `dropped_shutdown`. Call `shutdown()` at process exit to drain the queue within its deadline. |
 | Spans arrive without prompt text | Check both opt-ins above and send a new trace. |
