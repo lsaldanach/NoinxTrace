@@ -7,6 +7,7 @@
       }
     },
     "api-replica": {
+      "pids_limit": 200,
       "image": "${COMPOSE_PROJECT_NAME}-server:local",
       "build": "./apps/server",
       "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
@@ -34,6 +35,7 @@
       }
     },
     "runner": {
+      "pids_limit": 200,
       "image": "${COMPOSE_PROJECT_NAME}-server:local",
       "build": "./apps/server",
       "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
@@ -53,6 +55,7 @@
       "command": ["python", "-m", "app.evaluation.worker"]
     },
     "entry": {
+      "pids_limit": 100,
       "image": "${COMPOSE_PROJECT_NAME}-server:local",
       "build": "./apps/server",
       "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
