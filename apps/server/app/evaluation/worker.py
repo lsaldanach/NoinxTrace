@@ -3,44 +3,14 @@
 import asyncio
 import logging
 import signal
-from uuid import UUID
 
-import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import Job
 from app.db.session import create_database_engine, create_session_factory
-from app.evaluation.runner import EvalRunner
+from app.evaluation.runner import PROJECT_PAGE, EvalRunner, runnable_projects
 
 logger = logging.getLogger("noinxtrace.evaluation")
-PROJECT_PAGE = 32
 POLL_SECONDS = 1
-
-
-async def _projects(
-    sessions: async_sessionmaker[AsyncSession], after: UUID | None
-) -> list[UUID]:
-    query = (
-        sa.select(Job.project_id)
-        .distinct()
-        .where(
-            Job.operation == "evaluation",
-            # Matches the partial index over unfinished jobs.
-            Job.state.in_(("queued", "leased", "dispatching")),
-            sa.or_(
-                Job.state == "queued",
-                Job.lease_until <= sa.func.statement_timestamp(),
-            ),
-        )
-        .order_by(Job.project_id)
-        .limit(PROJECT_PAGE)
-    )
-    if after is not None:
-        query = query.where(Job.project_id > after)
-    async with sessions.begin() as db:
-        await db.execute(sa.text("SET LOCAL statement_timeout = '5s'"))
-        return list(await db.scalars(query))
 
 
 async def _serve() -> None:
@@ -60,7 +30,7 @@ async def _serve() -> None:
     try:
         while not stop.is_set():
             try:
-                projects = await _projects(sessions, after)
+                projects = await runnable_projects(sessions, after)
                 for project_id in projects:
                     if stop.is_set():
                         break

@@ -29,6 +29,7 @@ from app.db.models import (
     EvalRun,
     EvalRunOutput,
     EvalSummary,
+    Job,
     Membership,
     Principal,
 )
@@ -54,6 +55,7 @@ CPU_SECONDS = 30.0
 MAX_ATTEMPTS = 3
 DRAIN_LIMIT = 8
 MAX_DRAINERS = 4
+PROJECT_PAGE = 32
 
 
 class StaleSnapshot(Exception):
@@ -93,6 +95,35 @@ async def _eligible(db: AsyncSession, project_id: UUID, actor_id: UUID) -> bool:
             )
         )
     )
+
+
+async def runnable_projects(
+    sessions: async_sessionmaker[AsyncSession], after: UUID | None
+) -> list[UUID]:
+    """One page of projects with an evaluation job a claim could act on now.
+
+    A job under a live lease is not listed: its worker still owns it.
+    """
+    query = (
+        sa.select(Job.project_id)
+        .distinct()
+        .where(
+            Job.operation == "evaluation",
+            # Matches the partial index over unfinished jobs.
+            Job.state.in_(("queued", "leased", "dispatching")),
+            sa.or_(
+                Job.state == "queued",
+                Job.lease_until <= sa.func.statement_timestamp(),
+            ),
+        )
+        .order_by(Job.project_id)
+        .limit(PROJECT_PAGE)
+    )
+    if after is not None:
+        query = query.where(Job.project_id > after)
+    async with sessions.begin() as db:
+        await db.execute(sa.text("SET LOCAL statement_timeout = '5s'"))
+        return list(await db.scalars(query))
 
 
 class EvalRunner:
