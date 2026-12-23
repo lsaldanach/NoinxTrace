@@ -1,5 +1,8 @@
 """Operator CLI output checks with synthetic passwords and no database."""
 
+import asyncio
+from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -11,6 +14,208 @@ from app import cli
 from app.core.settings import PasswordSettings
 
 GENERATED_PASSWORD = "synthetic-generated-passphrase-7"
+PROJECT_ID = "00000000-0000-4000-8000-000000000001"
+PRICE_ARGS = [
+    "set-price",
+    "--model",
+    "fixture-model",
+    "--input-per-million",
+    "0.012",
+    "--output-per-million",
+    "0.034",
+]
+
+
+@pytest.mark.parametrize(
+    "value, message",
+    [
+        ("garbage", "nonnegative decimal"),
+        ("NaN", "nonnegative decimal"),
+        ("Infinity", "nonnegative decimal"),
+        ("1e2", "without an exponent"),
+        ("-0.01", "nonnegative decimal"),
+        ("0.1234567890120", "at most 12 fractional digits"),
+        ("100000000", "less than 100000000"),
+    ],
+)
+@pytest.mark.parametrize("flag", ["--input-per-million", "--output-per-million"])
+def test_set_price_rejects_invalid_rates_before_connecting(
+    value, message, flag, monkeypatch, capsys
+):
+    engine = Mock()
+    monkeypatch.setattr(cli, "create_database_engine", engine)
+    argv = PRICE_ARGS.copy()
+    argv[argv.index(flag) + 1] = value
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(argv)
+    assert stopped.value.code == 2
+    assert message in capsys.readouterr().err
+    engine.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2030-01-02",
+        "2030-01-02T12:30:00",
+        "2030-02-30T12:30:00Z",
+        "2030-01-02T12:30:00+00:60",
+        "2030-01-02T12:30:00.1234567Z",
+        "0001-01-01T00:00:00+01:00",
+    ],
+)
+def test_set_price_refuses_invalid_or_unzoned_dates(value, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([*PRICE_ARGS, "--effective-from", value])
+    assert stopped.value.code == 2
+    assert "ISO date-time with Z or a UTC offset" in capsys.readouterr().err
+
+
+def test_set_price_defaults_and_accepts_exact_trace_labels(monkeypatch):
+    operation = AsyncMock()
+    monkeypatch.setattr(cli, "_run_prices", operation)
+    assert cli.main(PRICE_ARGS) == 0
+    args = operation.await_args.args[0]
+    assert args.provider == cli.OPENAI_PROVIDER
+    assert args.effective_from is None
+    assert args.input_per_million == Decimal("0.012")
+
+    assert (
+        cli.main(
+            [
+                "set-price",
+                "--provider",
+                "FixtureProvider",
+                "--model",
+                "fixture/model:tag",
+                "--input-per-million",
+                "0",
+                "--output-per-million",
+                "99999999.999999999999",
+                "--effective-from",
+                "2030-01-02T12:30:00+04:00",
+            ]
+        )
+        == 0
+    )
+    args = operation.await_args.args[0]
+    assert args.provider == "FixtureProvider"
+    assert args.model == "fixture/model:tag"
+    assert args.input_per_million == Decimal(0)
+    assert args.output_per_million == Decimal("99999999.999999999999")
+    assert args.effective_from == datetime(2030, 1, 2, 8, 30, tzinfo=UTC)
+    assert cli.main(["prices"]) == 0
+    assert operation.await_args.args[0].command == "prices"
+
+
+def test_set_price_help_names_rate_source(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["set-price", "--help"])
+    assert stopped.value.code == 0
+    assert "your provider's pricing page" in capsys.readouterr().out
+
+
+def test_set_price_reports_schedule_error(monkeypatch, capsys):
+    message = "Effective time overlaps an existing price interval"
+    monkeypatch.setattr(
+        cli,
+        "_run_prices",
+        AsyncMock(side_effect=cli.pricing.PriceScheduleError(message)),
+    )
+    assert cli.main(PRICE_ARGS) == 1
+    assert capsys.readouterr().err == f"error: {message}\n"
+
+
+def test_projects_prints_one_metadata_line_per_project():
+    db = SimpleNamespace(
+        execute=AsyncMock(
+            return_value=[
+                (
+                    PROJECT_ID,
+                    "Fixture\x1b\n\t\u202ename",
+                    True,
+                    None,
+                    False,
+                    None,
+                    "USD",
+                    90,
+                    30,
+                    15,
+                )
+            ]
+        )
+    )
+    lines = asyncio.run(cli.project_policy.list_projects(db))
+    assert lines[1:] == [
+        f"{PROJECT_ID}\tFixture    name\ton\toff\toff\toff\tUSD 90 / 30 / 15"
+    ]
+
+
+@pytest.mark.parametrize(
+    "command, option",
+    [("set-replay", ["--on"]), ("set-judge", ["--model", "fixture-v1"])],
+)
+def test_provider_enable_requires_apply(command, option, monkeypatch, capsys):
+    engine = Mock()
+    monkeypatch.setattr(cli, "create_database_engine", engine)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([command, "--project-id", PROJECT_ID, *option])
+    assert stopped.value.code == 2
+    error = capsys.readouterr().err
+    assert "send project content to the provider" in error
+    assert "--apply" in error
+    engine.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        ["set-replay"],
+        ["set-replay", "--on", "--off"],
+        ["set-judge"],
+        ["set-judge", "--off", "--model", "fixture-v1"],
+        ["set-judge", "--model", "fixture/private", "--apply"],
+        ["set-judge", "--model", "x" * 129, "--apply"],
+        ["set-budget", "--limit-cents", "-1"],
+        ["set-budget", "--limit-cents", "0.01"],
+        ["set-budget", "--limit-cents", str(1 << 63)],
+    ],
+)
+def test_provider_parser_rejects_invalid_options(option):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([*option, "--project-id", PROJECT_ID])
+    assert stopped.value.code == 2
+
+
+@pytest.mark.parametrize(
+    "argv, warns",
+    [
+        (["projects"], False),
+        (["set-budget", "--limit-cents", "0"], False),
+        (["set-budget", "--limit-cents", str((1 << 63) - 1)], False),
+        (["set-replay", "--off"], False),
+        (["set-judge", "--off"], False),
+        (["set-replay", "--on", "--apply"], True),
+        (["set-judge", "--model", "fixture.v1-a_b", "--apply"], True),
+    ],
+)
+def test_project_commands_dispatch_without_password(argv, warns, monkeypatch, capsys):
+    operation = AsyncMock()
+    monkeypatch.setattr(cli, "_run_projects", operation)
+    if argv != ["projects"]:
+        argv = [*argv, "--project-id", PROJECT_ID]
+    assert cli.main(argv) == 0
+    operation.assert_awaited_once()
+    assert ("send project content to the provider" in capsys.readouterr().err) == warns
+
+
+def test_project_command_reports_safe_policy_error(monkeypatch, capsys):
+    operation = AsyncMock(
+        side_effect=cli.project_policy.ProjectPolicyError("No such project")
+    )
+    monkeypatch.setattr(cli, "_run_projects", operation)
+    assert cli.main(["set-judge", "--project-id", PROJECT_ID, "--off"]) == 1
+    assert capsys.readouterr().err == "error: No such project\n"
 
 
 @pytest.fixture(params=["bootstrap", "set-password"])
