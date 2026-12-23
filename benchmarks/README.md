@@ -31,6 +31,17 @@ scenario early on memory (1 GiB), free disk (under 2 GiB), database size
 | `cluster.py` | Throwaway PostgreSQL 16 cluster |
 | `sdk.py`, `stub.py` | SDK modes and the ingest double |
 | `server.py` | Mixed load and recovery |
+| `fk_plan.py` | Rows read per ingested span, to detect a stale foreign key plan |
 
-Unit tests are in `scripts/test_benchmarks.py`, run by CI with the other script
-tests.
+## Foreign key plans
+
+`python -B -m benchmarks.fk_plan --pg-bin <bin> --out <file>` ingests through the
+application and reads the PostgreSQL index and sequential scan counters. It
+reports rows read per span, not time, so it holds on a busy machine. `--scenarios`
+selects a case: a new installation, a restored copy, default autovacuum or a
+candidate change. Some candidates alter the schema of the disposable database.
+The full run takes long, because the affected cases are quadratic. The result
+and its limits are in [decision D9](../docs/ARCHITECTURE.md#d9--time-partitioning-for-spans).
+
+Unit tests are in `scripts/test_benchmarks.py` and `scripts/test_fk_plan.py`, run
+by CI with the other script tests.
