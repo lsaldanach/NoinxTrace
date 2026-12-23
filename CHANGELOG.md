@@ -8,6 +8,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Added
 
+- A reproducible check of the rows read per ingested span, and the finding that a new installation reads whole projects until `spans` is first analyzed by autovacuum; the server is unchanged (NT-51).
 - v1 ingestion contracts: JSON Schemas for spans, batches, acknowledgements and errors, with synthetic fixtures and a contract check in `docs/contracts/` (NT-01).
 - Independent Python workspaces for the SDK (`packages/sdk`) and the server (`apps/server`), each with its own `pyproject.toml`, lockfile and tests (NT-02).
 - Dashboard shell in `apps/web` using Next.js, React and Tailwind CSS, bound to loopback in development (NT-03).

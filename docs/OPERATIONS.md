@@ -205,6 +205,42 @@ The [load harness](../benchmarks/README.md) covers part of this list. The [capac
 | Expiry creates long locks | Short batched deletes, index review and vacuum monitoring | Keep one table ([D9](ARCHITECTURE.md#d9--time-partitioning-for-spans)). Past its thresholds, re-run the [partitioning experiment](../benchmarks/partitioning/README.md) at that volume. Partitions still need batched deletion of markers, keys and derived rows |
 | Provider outage | Pause new dispatch, surface unknown results and protect reservations | Evaluate alternatives only with matching authorization and cost limits |
 
+### Planner statistics after installing
+
+A new installation reads far more rows than it needs until `spans` is first analyzed. The two foreign key checks toward `spans` (usage estimates and search text) and the query behind the usage estimates can keep a plan, made while the table was empty, that filters by project only. Each then reads every span of the project. Only model spans and projects with text search run these statements. Default autovacuum ends it without restarting anything.
+
+- **Keep autovacuum on.** With PostgreSQL defaults the exposure lasted from the first request until the first automatic analyze.
+- **Do not run `ANALYZE` right after installing.** On an empty table it changes the plan to a sequential scan, which the connection also keeps.
+- **If autovacuum is off**, nothing refreshes the statistics. Run `ANALYZE spans` once the table holds a few thousand rows. An automatic analyze at about 1,000 rows still left one query scanning the table.
+
+Measured with `python -m benchmarks.fk_plan` ([harness](../benchmarks/README.md#foreign-key-plans)): batches of 20 model spans through the application and its pools, all to one project with text search, on PostgreSQL 16.2 on one Windows machine. Figures are rows of `spans` read per inserted span, from the statistics counters. With autovacuum off:
+
+| Case | First 1,000 spans | Spans 1,000 to 5,000 |
+| --- | --- | --- |
+| New installation, one request at a time | 761 to 831 | 4,617 to 5,072 |
+| Without the duplicate unique index on `spans` | 868 | 4,791 |
+| Eight concurrent requests | 822 | 481 |
+| `ANALYZE` or `VACUUM (ANALYZE)` on the empty tables | 1,527, sequential | 9,152, sequential |
+| Every connection replaced at 1,000 spans | 847 | 4,690 |
+| `plan_cache_mode = force_custom_plan` for the runtime role | 675 to 809 | 471 to 504 |
+| An added unique index on `(span_id, project_id)` | 26 | 151 |
+
+One new installation read 19,907 rows per span between 5,000 and 20,000 spans, so the total grows with the square of the table. Healthy runs read about 4 rows per span.
+
+With default autovacuum and 100 spans per second offered (the affected runs did not always reach it), three runs sampled every 15 s first showed an automatic analyze at 30 s, at 60 s (without the duplicate index) and at 90 s (`autovacuum_analyze_threshold` of 1,000, scale factor 0). From then on the same connections read about 4 rows per span. The highest figure of a 15 s interval before that was 3,934. The delay follows `autovacuum_naptime` (one minute by default), so a higher ingest rate would put more rows inside the window. That was not measured.
+
+A restored copy:
+
+| Spans in the backup | Rows read per span after restoring |
+| --- | --- |
+| 20,000 | 4, with or without `ANALYZE` |
+| 1,000, not analyzed | 76, then 176 up to 4,000 spans (one project-wide read per batch) |
+| 1,000, after autovacuum analyzed it (seen within 20 s) | 76, then 46 (sequential) |
+
+No change was made to the server. Reconnecting and custom plans help only once the table is large enough for the planner to choose the unique index. The added index leaves the estimate query affected, needs a migration and adds write and storage cost that was not measured; which index wins on an empty table is a planner choice that nothing guarantees.
+
+Not measured: elapsed time, higher ingest rates, several projects at once, Linux, the Compose stack, encrypted projects and retention. Whether this contributed to the latency in the [capacity report](CAPACITY.md) is unknown.
+
 ## Lifecycle and recovery
 
 The operator sets finite retention before accepting traffic. Document separate windows for spans and search text, dataset revisions, replay inputs, results, audit metadata, deduplication markers and backups. Keep markers longer than accepted retry windows. Limit accepted event age. Purge on schedule and on authorized requests. Track progress and propagate deletion to derived records. Exclude expired data immediately from reads while cleanup completes.
