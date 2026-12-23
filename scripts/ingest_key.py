@@ -228,8 +228,14 @@ def reserve_file(path: Path, *, default: bool) -> int:
             info.st_uid != os.getuid() or info.st_mode & (0o077 if default else 0o022)
         ):
             raise CommandError("Use a directory you own with restricted permissions.")
-        if os.name == "nt" and (path.is_reserved() or ":" in path.name):
-            raise CommandError("Use a regular Windows filename for the key file.")
+        if os.name == "nt":
+            # Python 3.13 added os.path.isreserved and 3.15 drops the Path method.
+            if hasattr(os.path, "isreserved"):
+                reserved = os.path.isreserved(path)
+            else:
+                reserved = path.is_reserved()
+            if reserved or ":" in path.name:
+                raise CommandError("Use a regular Windows filename for the key file.")
         return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         raise CommandError(
