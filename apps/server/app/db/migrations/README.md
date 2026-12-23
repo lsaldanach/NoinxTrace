@@ -5,6 +5,10 @@
 Revision `0001_baseline` creates projects, trace summaries and completed spans.
 Revision `0002_ingest_keys` adds project-scoped ingest key digests.
 Revision `0003_sessions` adds principals, memberships, browser sessions and login throttles.
+Revision `0004_ingest_fingerprint` adds span fingerprints for ingestion deduplication.
+Revision `0005_jobs` adds durable jobs and project spend reservations.
+Revision `0006_token_costs` adds effective model rates and project-scoped usage estimates.
+Revision `0007_search_text` adds the opt-in text projection used by trace search.
 Revision `0008_datasets` adds project dataset revisions, ordered cases and capture snapshots.
 Revision `0009_replay` adds project replay opt-in and immutable replay results.
 Revision `0010_eval_runs` adds immutable regression runs, candidate outputs, per-case results and verdicts.

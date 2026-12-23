@@ -1,12 +1,12 @@
 # SDK verification
 
-**Planned module** · [Repository map](../../../docs/STRUCTURE.md)
+[Repository map](../../../docs/STRUCTURE.md)
 
 Prove that callers keep control when telemetry is slow, interrupted or malformed.
 
-## Planned contents
+## Test coverage
 
-Contract fixtures, concurrency tests, transport doubles and a separate benchmark harness. `test_exporter.py` uses in-process transport doubles and a loopback HTTP server on `127.0.0.1` with a synthetic key.
+The suite covers wire schemas, context propagation, capture and sanitization, adapter doubles and exporter behavior. `test_exporter.py` uses in-process transport doubles and a loopback HTTP server on `127.0.0.1` with a synthetic key. Run the [SDK checks](../../../CONTRIBUTING.md#python-sdk) from `packages/sdk`. Capacity benchmarks live in the separate [load harness](../../../benchmarks/README.md).
 
 ## Review checkpoint
 

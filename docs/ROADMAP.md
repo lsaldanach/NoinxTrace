@@ -6,16 +6,13 @@
 
 ## How to sequence work
 
-- NT-07 and NT-08 must own separate SDK files and coordinate shared exports and the SDK lockfile. See the [agent workflow](AGENT-WORKFLOW.md#parallelism-table).
-- Merge NT-45 before NT-08 and NT-09 rely on the reserved-key rules.
-- The first product checkpoint is NT-15. Track cost, search and job work independently. Serialize changes to the migration head and shared API contracts.
-- Run deterministic evaluations before enabling any optional judge. NT-27 is optional. If included in a release, extend NT-32 to cover its provider and budget boundary before sign-off.
-- Priorities describe importance within the plan. P0 protects the first safe trace or a security gate, P1 covers core functionality and release work, P2 is optional. Dependencies govern order even for P0.
-- GitHub issues hold acceptance tests and live state. The tables record initial prerequisites by stable ID. See the [task handoff](../AGENTS.md) for shared files and ownership. Use the [contribution guide](../CONTRIBUTING.md) for handoff and review.
+The tables record the original prerequisites by stable ID. P0 protected the first safe trace or a security gate, P1 covered core functionality and release work, and P2 was optional. NT-45 aligned the reserved-key rules used in capture and ingestion. NT-15 was the first end-to-end checkpoint.
+
+GitHub issues hold acceptance tests and live state. Coordinate changes to shared contracts, SDK exports, lockfiles and the migration head through the [shared-file rules](AGENT-WORKFLOW.md#shared-file-conflicts). Use the [contribution guide](../CONTRIBUTING.md) for handoff and review.
 
 ## First end-to-end checkpoint
 
-The first walkthrough joins two paths. The SDK must export a bounded batch. The local stack must ingest it, authorize the user and display the same trace. NT-15 verifies both paths with no provider account.
+The offline walkthrough in NT-15 verifies both paths without a provider account. The SDK exports a bounded batch, and the local stack ingests it, authorizes the user and displays the same trace. Follow [Getting started](GETTING-STARTED.md) to run the walkthrough.
 
 ```mermaid
 flowchart TD
@@ -128,6 +125,6 @@ Demonstrate isolation, retention, recovery, measured capacity and a reviewable S
 
 A maintainer reviews the integrated candidate against the [threat model](THREAT-MODEL.md), [operating evidence](OPERATIONS.md), migration rehearsal and compatibility matrix. Record blockers and residual risks with owners. Release requires a separate decision after the dry run. The SDK steps are in the [release checklist](RELEASE.md).
 
-NT-34 and NT-43 are part of the release security gate.
+NT-34 and NT-43 are part of the release security gate. Run deterministic evaluations before enabling the optional model judge. If it is included in a release, confirm its provider and budget boundaries in the [security review](SECURITY-REVIEW.md) before sign-off.
 
 Deferred until justified by usage and evidence are managed hosting, multi-region replication, additional mandatory infrastructure, distributed agent execution and full tool replay.

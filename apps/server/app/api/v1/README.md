@@ -14,6 +14,7 @@ Validate caller, scope, media type and resource limits before passing data to do
 | `GET /v1/projects/{id}` | cookie, viewer or above | Project name and the caller's role. |
 | `/v1/projects/{id}/ingest-keys` (list, create) and `/{public_id}/rotate`, `/revoke` | cookie, administrator; writes need origin and CSRF | Key administration. |
 | `POST /v1/ingest` | bearer ingest key | Commit a completed span batch and return `batch_id`, `accepted` and `duplicates`. |
+| `POST /otlp/v1/traces` | bearer ingest key | Map and commit an OTLP batch when the [optional adapter](../../../../../docs/INTEGRATIONS-OTLP.md) is enabled. |
 | `GET /v1/traces` | cookie, viewer or above | List trace summaries with structured filters. |
 | `GET /v1/traces/{trace_id}` | cookie, viewer or above | Inspect one trace summary and a page of span metadata. |
 | `POST /v1/traces/search?project_id=` | cookie, operator or above on an opted-in project; origin and CSRF | Scoped search of permitted prompt and response text. Terms travel in the body only. See [search](../../read/README.md#prompt-and-response-search). |
@@ -52,10 +53,6 @@ counts and the relevant unknown counters. `unknown_cost_by_reason` distinguishes
 `missing_usage`, `missing_price` and legacy `not_estimated` spans. More than
 1,024 combined price and unknown groups returns `413 payload_too_large` so
 the caller can narrow the query.
-
-## Planned contents
-
-Evaluation routes.
 
 ## Model replay
 

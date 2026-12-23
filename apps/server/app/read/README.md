@@ -129,10 +129,12 @@ scratch tables for a no-index baseline, a full-text GIN index and a JSONB
 `jsonb_path_ops` GIN index, then prints `EXPLAIN (ANALYZE, BUFFERS)` output,
 index and heap bytes and load seconds as Markdown.
 
+From `apps/server`, set `NOINXTRACE_TEST_DATABASE_URL` using the
+[disposable PostgreSQL 16 setup](../../../../CONTRIBUTING.md#api-and-job-runner).
+The benchmark creates and drops its own database.
+
 ```sh
-# Disposable loopback PostgreSQL 16 only. It creates and drops its own database.
-NOINXTRACE_TEST_DATABASE_URL=postgresql+asyncpg://user:pass@127.0.0.1/postgres \
-  py -m uv run python tests/db/search_bench.py --rows 100000
+uv run --no-sync python tests/db/search_bench.py --rows 100000
 ```
 
 `tests/db/test_search_plans.py` runs a 4,000-row version in CI with
@@ -142,11 +144,8 @@ rows for single-word terms. It also explains the real projection query on 600
 rows and prints index bytes. The CI log is the recorded evidence for the
 checked-in code.
 
-**Measured results.** Not yet recorded in this document. The development
-machine for this change had no PostgreSQL 16, so the numbers come from the first
-CI run or a local run of the command above. Paste its Markdown table here when it
-exists. Treat any figure as specific to the fixture (40 words per row, 5,000-word
-Zipf vocabulary, four projects).
+Treat the measured figures as specific to the synthetic fixture (40 words per
+row, 5,000-word Zipf vocabulary, four projects).
 
 ### Known limits
 

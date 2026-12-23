@@ -1,12 +1,12 @@
 # Runtime boundaries
 
-**Partly implemented** · [Repository map](../../../../docs/STRUCTURE.md)
+[Repository map](../../../../docs/STRUCTURE.md)
 
-Own settings, session and key checks, database pool lifecycle, quotas and safe outbound policy.
+This package owns settings, session and key checks, authorization, encryption and operational metrics. Batch admission is in `app.ingest.quota` and `app.db.admission`. Provider policy and transport live in `app.provider_gateway`.
 
 ## Ingest keys
 
-`ingest_keys.py` implements the key service from [NT-35](https://github.com/lsaldanach/NoinxTrace/issues/42) as a library. It defines no HTTP routes. NT-06 owns bootstrap, sessions, roles, origin and CSRF checks. It mounts the key administration routes under `api/v1` and calls this service instead of storing credentials itself.
+`ingest_keys.py` implements the key service from [NT-35](https://github.com/lsaldanach/NoinxTrace/issues/42). The [key administration routes](../api/v1/README.md#implemented-routes) use this service after validating the dashboard session and project role. Writes also check origin and CSRF.
 
 A key has the form `nxt_<public id>_<secret>`: a 32-character lowercase hex lookup ID from `secrets.token_hex(16)` and a 64-character hex secret from `secrets.token_hex(32)` (256 bits). Parsing is strict and returns nothing for any other shape.
 
@@ -122,22 +122,18 @@ See [Observe the service](../../../../docs/OPERATIONS.md#observe-the-service)
 for database grants and listener setup.
 
 The in-process registry uses fixed `result` and contract `code` label values.
-Ingest outcomes currently count requests handled by `POST /v1/ingest`. NT-38 can attach
-the same hooks to its route when available. The duration summary covers API
+Native ingestion records outcomes for `POST /v1/ingest`. `POST /otlp/v1/traces`
+shares the commit metrics. The duration summary covers API
 HTTP requests outside the probe paths, including rejected requests. Pool
 wait measures checkout attempts, including new connection setup and timeouts.
 The gauge reports checked-out connections on the API's instrumented pool.
-There are no job series until NT-21 provides a persisted queue.
+The registry does not expose job series.
 
 ## Capture encryption
 
 `crypto.py` holds the AES-256-GCM sealing, key wrapping and loading of
 `NOINXTRACE_KEKS` or `NOINXTRACE_KEKS_FILE`. Its errors carry no key material or
 captured text. See [encryption](../../../../docs/ENCRYPTION.md).
-
-## Planned contents
-
-Quotas, safe outbound policy and provider registry modules.
 
 ## Review checkpoint
 
