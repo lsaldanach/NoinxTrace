@@ -24,7 +24,7 @@ jobs:
         run: |
           python --version
           python -B -m unittest discover -s docs/contracts -v
-      - name: Test coordinator scripts
+      - name: Test repository scripts
         run: python -B -m unittest discover -s scripts -v
 
   python-sdk:

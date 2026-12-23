@@ -1,4 +1,4 @@
-"""Report local and GitHub state for the project coordinator."""
+"""Report local and GitHub repository status."""
 
 import argparse
 import json
@@ -14,20 +14,7 @@ ORIGIN_MAIN = "refs/remotes/origin/main"
 # Override gh's default of 30 without imposing a small list cutoff.
 LIST_LIMIT = str(2**31 - 1)
 REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+")
-CO_AUTHOR = re.compile(r"^Co-authored-by:", re.IGNORECASE | re.MULTILINE)
 PASS_CONCLUSIONS = {"success", "neutral", "skipped"}
-PR_COMMITS = """
-query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      commits(first: 100, after: $endCursor) {
-        nodes { commit { oid message } }
-        pageInfo { hasNextPage endCursor }
-      }
-    }
-  }
-}
-"""
 
 
 class StatusError(Exception):
@@ -40,12 +27,11 @@ class Client:
         self.env = {**os.environ, "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1",
                     "GIT_NO_LAZY_FETCH": "1"}
 
-    def run(self, *args, action, input_text=None, missing_ok=False, timeout=60):
-        input_args = {"stdin": subprocess.DEVNULL} if input_text is None else {"input": input_text}
+    def run(self, *args, action, missing_ok=False, timeout=60):
         try:
             result = self.runner(
                 list(args), capture_output=True, encoding="utf-8", errors="replace",
-                env=self.env, timeout=timeout, **input_args,
+                env=self.env, timeout=timeout, stdin=subprocess.DEVNULL,
             )
         except FileNotFoundError:
             raise StatusError(f"{args[0]} is not installed or is not on PATH") from None
@@ -91,18 +77,6 @@ class Client:
         return self.api(f"repos/{repo}/git/ref/heads/{branch}",
                         action="could not resolve branch head", timeout=timeout)["object"]["sha"]
 
-    def pr_commits(self, repo, number):
-        owner, name = repo.split("/")
-        pages = self.api("graphql", "--paginate", "--slurp", "-f", f"query={PR_COMMITS}",
-                         "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
-                         action="could not read PR commits")
-        for page in pages:
-            if page.get("errors"):
-                raise StatusError("could not read PR commits")
-            commits = page["data"]["repository"]["pullRequest"]["commits"]
-            for node in commits["nodes"]:
-                yield node["commit"]
-
 
 def summarize_checks(runs):
     summary = {"passed": 0, "failed": 0, "pending": 0, "failing_names": []}
@@ -125,14 +99,6 @@ def summarize_checks(runs):
             summary["failed"] += 1
             summary["failing_names"].append(name)
     return summary
-
-
-def has_co_author(client, message):
-    if not CO_AUTHOR.search(message):
-        return False
-    trailers = client.run("git", "interpret-trailers", "--parse", "--no-divider", input_text=message,
-                          action="could not parse commit trailers")
-    return bool(CO_AUTHOR.search(trailers))
 
 
 def ahead_behind(client, branch):
@@ -185,16 +151,14 @@ def local_status(client):
 
 def make_report(client, repo):
     local = local_status(client)
-    raw = client.run("git", "log", "-n", "50", "-z", "--no-show-signature", "--no-notes", "--no-color",
-                     "--format=format:%H%x00%h%x00%s%x00%B",
+    raw = client.run("git", "log", "-n", "5", "-z", "--no-show-signature", "--no-notes", "--no-color",
+                     "--format=format:%H%x00%h%x00%s",
                      ORIGIN_MAIN, "--", action="could not read origin/main history")
     fields = raw.split("\0")
-    if not raw or len(fields) % 4:
+    if not raw or len(fields) % 3:
         raise StatusError("could not read origin/main history")
-    commits = list(zip(fields[::4], fields[1::4], fields[2::4], fields[3::4]))
-    findings = [{"ref": "origin/main", "sha": sha} for sha, _, _, message in commits
-                if has_co_author(client, message)]
-    main = {"commits": [{"sha": short, "subject": subject} for _, short, subject, _ in commits[:5]],
+    commits = list(zip(fields[::3], fields[1::3], fields[2::3]))
+    main = {"commits": [{"sha": short, "subject": subject} for _, short, subject in commits],
             "checks": summarize_checks(client.check_runs(repo, commits[0][0]))}
 
     prs = client.gh("pr", "list", "--repo", repo, "--state", "open", "--limit", LIST_LIMIT,
@@ -208,9 +172,6 @@ def make_report(client, repo):
             "draft": pr["isDraft"], "mergeable": pr["mergeable"],
             "checks": summarize_checks(pr["statusCheckRollup"] or []),
         })
-        for commit in client.pr_commits(repo, number):
-            if has_co_author(client, commit["message"]):
-                findings.append({"ref": f"PR #{number}", "sha": commit["oid"]})
 
     issues = {label: client.gh("issue", "list", "--repo", repo, "--state", "open",
                               "--label", f"status:{label}", "--limit", LIST_LIMIT, "--json",
@@ -218,7 +179,7 @@ def make_report(client, repo):
               for label in ("ready", "blocked")}
     return {"repo": repo, "local": local, "main": main, "pull_requests": pull_requests,
             "issues": {"ready": len(issues["ready"]), "blocked": len(issues["blocked"]),
-                       "ready_issues": issues["ready"]}, "co_author_trailers": findings}
+                       "ready_issues": issues["ready"]}}
 
 
 def single_line(text):
@@ -243,8 +204,8 @@ def section_rows(rows, limit):
 
 
 def format_report(report):
-    local, main, prs, issues, findings = (report[key] for key in (
-        "local", "main", "pull_requests", "issues", "co_author_trailers",
+    local, main, prs, issues = (report[key] for key in (
+        "local", "main", "pull_requests", "issues",
     ))
     branch = local["branch"] or "(detached)"
     tracking = "origin comparison unavailable"
@@ -269,8 +230,6 @@ def format_report(report):
     lines.append(f"Issues: {issues['ready']} status:ready, {issues['blocked']} status:blocked")
     lines.extend(section_rows([f"#{issue['number']} {issue['title']}"
                               for issue in issues["ready_issues"]], 7))
-    lines.append(f"Policy: {len(findings)} commits with Co-authored-by trailers")
-    lines.extend(section_rows([f"{entry['ref']} {entry['sha']}" for entry in findings], 6))
     return "\n".join(map(single_line, lines))
 
 
@@ -311,7 +270,6 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic, sleep=time.slee
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", metavar="OWNER/NAME", help="override repository detection")
     parser.add_argument("--json", action="store_true", help="print the full report as JSON")
-    parser.add_argument("--strict", action="store_true", help="exit 2 if the policy scan finds trailers")
     parser.add_argument("--wait", metavar="PR_OR_BRANCH", help="wait for checks on a pushed head")
     parser.add_argument("--interval", type=int, default=30, help="poll seconds (minimum 10, default 30)")
     parser.add_argument("--timeout", type=int, default=1800, help="wait seconds (default 1800)")
@@ -342,7 +300,7 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic, sleep=time.slee
         return 1
 
     print(output)
-    return 2 if args.strict and report["co_author_trailers"] else 0
+    return 0
 
 
 if __name__ == "__main__":
