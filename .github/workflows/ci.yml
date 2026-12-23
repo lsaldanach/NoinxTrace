@@ -56,6 +56,10 @@ jobs:
         run: uv run --no-sync ruff format --check .
       - name: Test
         run: uv run --no-sync pytest
+      - name: Build and inspect the distributions
+        run: |
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          python3 -B ../../scripts/check_distribution.py "$RUNNER_TEMP/dist"
 
   python-server:
     runs-on: ubuntu-24.04

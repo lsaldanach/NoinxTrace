@@ -16,6 +16,8 @@ The coordinator verifies blockers, allocates one owner per issue and records sha
 
 For assisted contributions, review every change and confirm that it can be shared publicly. Never include private prompts, account details, local paths or unreviewed external content.
 
+Releasing the SDK follows the [release checklist](docs/RELEASE.md). A contribution or task assignment does not authorize publishing.
+
 ## Review standard
 
 - Correctness includes failure, cancellation, concurrency and compatibility behavior where relevant.

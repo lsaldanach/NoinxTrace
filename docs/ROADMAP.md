@@ -127,7 +127,7 @@ Demonstrate isolation, retention, recovery, measured capacity and a reviewable S
 
 ## Release decision
 
-A maintainer reviews the integrated candidate against the [threat model](THREAT-MODEL.md), [operating evidence](OPERATIONS.md), migration rehearsal and compatibility matrix. Record blockers and residual risks with owners. Release requires a separate decision after the dry run.
+A maintainer reviews the integrated candidate against the [threat model](THREAT-MODEL.md), [operating evidence](OPERATIONS.md), migration rehearsal and compatibility matrix. Record blockers and residual risks with owners. Release requires a separate decision after the dry run. The SDK steps are in the [release checklist](RELEASE.md).
 
 NT-34 and NT-43 are part of the release security gate.
 

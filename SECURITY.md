@@ -12,6 +12,6 @@ Privately include the affected revision, impact, minimal synthetic reproduction 
 
 ## Maintainer response
 
-Confirm scope in isolation, identify affected versions, prepare a fix and regression test, review independently and coordinate disclosure with the reporter. Publish mitigations and affected versions once safe. Define a supported-version matrix before the first release.
+Confirm scope in isolation, identify affected versions, prepare a fix and regression test, review independently and coordinate disclosure with the reporter. Publish mitigations and affected versions once safe. Define a supported-version matrix before the first release; the [release guide](docs/RELEASE.md#compatibility) holds the SDK proposal.
 
 The [threat model](docs/THREAT-MODEL.md) describes planned controls. It does not certify a deployment.

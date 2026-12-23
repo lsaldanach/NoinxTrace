@@ -16,7 +16,7 @@ GitHub Discussions are not enabled. If they are enabled later, this page will sa
 
 ## Not supported yet
 
-- There are no releases, no published package and no supported production version.
+- There are no releases, no published package and no supported production version. The [release guide](docs/RELEASE.md#support) describes the support proposed for the first SDK release.
 - Commands and interfaces in the documentation are development targets and may change.
 - The `noinxtrace` package name is proposed. Ownership and release are pending.
 - There is no response-time commitment. Maintainers answer when they can.

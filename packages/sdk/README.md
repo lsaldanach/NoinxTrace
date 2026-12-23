@@ -48,6 +48,11 @@ diagnostics before enqueue.
 Install `noinxtrace[langchain]` for LangChain Core and LangGraph, or
 `noinxtrace[litellm]` for LiteLLM. Each integration is imported explicitly.
 
+**Warning for Python 3.10.** The `langchain` extra can install an `orjson`
+release with open security advisories and, as of 2026-12-22, no patched version.
+Use Python 3.11 or later with this extra. See
+[dependency alerts](../../docs/RELEASE.md#dependency-alerts).
+
 ```python
 from noinxtrace.integrations.langchain import LangChainCallback
 
@@ -185,6 +190,10 @@ callable handed to another thread. A raw thread without native inheritance
 starts a new trace. New processes need a separate handoff. Generator and async
 generator decoration raises `TypeError` immediately. See the
 [instrumentation guide](noinxtrace/README.md) for the sink API and examples.
+
+## Releases
+
+No release exists yet. See [release and support](../../docs/RELEASE.md).
 
 ## Review checkpoint
 

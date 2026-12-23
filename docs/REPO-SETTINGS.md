@@ -22,6 +22,10 @@ The NT-04 jobs inherit `contents: read` from their workflow. New workflows decla
 
 GitHub prevents authors from approving their own PRs. While the repository owner is the sole administrator, add **Repository admin** as the sole bypass actor and select **For pull requests only** (`bypass_mode: pull_request`). Keep PRs mandatory for the owner. If additional accounts receive that role, remove the role bypass to keep it from expanding to those accounts. Use [governance](../GOVERNANCE.md#merging-and-releasing) for independent review of sensitive changes even when an owner bypass is available.
 
+## Release environment
+
+The SDK publishing job needs a protected `pypi` environment and a `v*` tag ruleset. See the pending [owner setup](RELEASE.md#owner-setup-pending).
+
 ## Enable security features
 
 Configure these features in **Settings → Advanced Security** with repository administrator access.
