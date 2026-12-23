@@ -24,7 +24,7 @@ otlp = [
 ]
 
 [dependency-groups]
-dev = ["httpx2>=2.0,<3", "pytest>=9.2,<10", "ruff>=0.15,<0.17"]
+dev = ["httpx2>=2.0,<3", "pytest>=9.2,<10", "ruff>=0.15,<0.18"]
 
 [tool.uv.build-backend]
 module-name = "app"
@@ -34,7 +34,13 @@ module-root = ""
 target-version = "py312"
 
 [tool.ruff.lint]
-extend-select = ["I", "UP"]
+extend-select = ["B", "I", "S", "UP"]
+# Assertions narrow types here. Never use one as a security check.
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use assertions, synthetic credentials and fixed SQL.
+"tests/**" = ["B", "S"]
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"

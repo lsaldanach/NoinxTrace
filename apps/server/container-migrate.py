@@ -131,4 +131,4 @@ async def apply_grants() -> None:
 if __name__ == "__main__":
     command.upgrade(Config("alembic.ini"), "head")
     asyncio.run(apply_grants())
-    Path("/tmp/migration-complete").touch()
+    Path("/tmp/migration-complete").touch()  # noqa: S108 (container tmpfs)

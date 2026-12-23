@@ -139,9 +139,9 @@ class _Parser:
 
     def _class_char(self) -> str:
         token = self._take()
-        if token == "\\":
+        if token == "\\":  # noqa: S105
             return self._escaped()
-        if token in "[]-":
+        if token in "[]-":  # noqa: S105
             raise EvaluationError("invalid_pattern")
         return token
 

@@ -19,7 +19,7 @@ class _OllamaSpan(_ProviderSpan):
     _provider = "ollama"
 
     def __init__(self, policy, diagnostics, arguments, positional=()):
-        request = dict(zip(("model", "messages"), positional[:2]))
+        request = dict(zip(("model", "messages"), positional[:2], strict=False))
         for field in ("model", "messages"):
             if field in arguments:
                 request[field] = arguments[field]
