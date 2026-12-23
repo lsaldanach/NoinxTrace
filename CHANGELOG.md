@@ -35,6 +35,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Fixed
 
+- An evaluation run retries after its lease expires when the database becomes unavailable during scoring, instead of ending as `error` at the first attempt (NT-49).
 - An evaluation run interrupted by a process or database stop now reaches a final state, which is `error` after three lost attempts, as long as a runner is up: the runner inside the API scans stored jobs at start and every 5 seconds (NT-49).
 - The scoring allowance of a run starts when a thread takes it, so waiting behind other runs no longer ends it as `error` (NT-49).
 - An unreachable or restarting database now gets `503 temporarily_unavailable` instead of `500`, without `Retry-After` when a paid send, ingest key issuance or rotation, or dataset creation may have succeeded. Ingest routes answer `500` for constraint and programming errors (NT-48).
@@ -42,4 +43,5 @@ There are no releases yet. Everything below is unreleased.
 ### Security
 
 - Pinned the Python, uv and Node base images by digest, with weekly Dependabot updates.
+- The `langchain` extra of the SDK requires Python 3.11 or later, so it no longer installs `orjson` releases with open advisories on Python 3.10.
 - Documented the security policy and threat model before any runnable stack exists. See [SECURITY.md](SECURITY.md) and [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
