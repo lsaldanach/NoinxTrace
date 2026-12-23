@@ -1,4 +1,8 @@
-"""Runs whose wake was lost with a process or a database cut still finish."""
+"""Runs whose wake was lost with a process or a database cut still finish.
+
+A lost process is a new application or runner in this process, and a database
+cut is an injected connection error. No test stops PostgreSQL.
+"""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -72,7 +76,7 @@ async def lose_after_claim(env, project):
     await asyncio.sleep(0.3)
 
 
-def test_a_restarted_api_finishes_runs_without_a_new_submission(
+def test_a_new_app_instance_finishes_runs_without_a_new_submission(
     migrated_database, auth_settings, peppers
 ):
     async def exercise():
@@ -111,7 +115,7 @@ def test_a_restarted_api_finishes_runs_without_a_new_submission(
     asyncio.run(exercise())
 
 
-def test_a_run_dropped_by_a_database_cut_is_recovered_in_the_same_process(
+def test_a_run_dropped_by_a_simulated_database_cut_is_recovered(
     migrated_database, auth_settings, peppers, monkeypatch
 ):
     async def exercise():
@@ -157,7 +161,7 @@ def test_a_run_dropped_by_a_database_cut_is_recovered_in_the_same_process(
     asyncio.run(exercise())
 
 
-def test_two_scanners_run_once_and_leave_a_live_worker_alone(
+def test_two_runners_in_one_process_run_once_and_respect_a_live_lease(
     migrated_database, auth_settings, peppers, monkeypatch
 ):
     async def exercise():
@@ -218,7 +222,48 @@ def test_two_scanners_run_once_and_leave_a_live_worker_alone(
     asyncio.run(exercise())
 
 
-def test_recovery_stays_in_scope_and_never_touches_paid_work(
+def test_a_slow_worker_whose_lease_expired_cannot_settle(
+    migrated_database, auth_settings, peppers, monkeypatch
+):
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as env:
+            home = env.projects["home"]
+            run = await queue_run(env, home, "slow-0000001")
+            slow = EvalRunner(env.runtime, lease_seconds=0.5)
+            release, started = asyncio.Event(), asyncio.Event()
+            execute, complete = slow._execute, slow.jobs.complete
+            settled = []
+
+            async def held(*args):
+                started.set()
+                await release.wait()
+                await execute(*args)
+
+            async def observed(*args, **kwargs):
+                settled.append(await complete(*args, **kwargs))
+                return settled[-1]
+
+            monkeypatch.setattr(slow, "_execute", held)
+            monkeypatch.setattr(slow.jobs, "complete", observed)
+            try:
+                slow.wake(home)
+                await started.wait()
+                async with recovering(env):
+                    await in_state(env, run, "succeeded")
+                release.set()
+                await asyncio.gather(*slow._drainers.values())
+            finally:
+                release.set()
+                await slow.aclose()
+            assert settled == [False]
+            assert (await job_of(env, run)).lease_version == 2
+            assert await count(env, EvalSummary) == 1
+            assert await count(env, EvalResult) == 1
+
+    asyncio.run(exercise())
+
+
+def test_recovery_stays_in_scope_and_never_touches_quarantined_work(
     migrated_database, auth_settings, peppers
 ):
     async def allow(db, intent):
