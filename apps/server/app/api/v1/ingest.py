@@ -7,13 +7,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.concurrency import run_in_threadpool
 
 from app.api.http import ApiError, request_id_of
 from app.api.v1.deps import IngestPrincipal, get_context, ingest_principal
 from app.db.admission import AdmissionBusy, held_slot, ingest_project_slots
+from app.db.errors import is_database_unavailable
 from app.ingest.decode import MAX_BODY_BYTES, check_representation, decode
 from app.ingest.errors import IngestError, payload_too_large
 from app.ingest.quota import IngestQuota
@@ -23,6 +22,20 @@ from app.ingest.validation import Batch, validate_batch
 
 def _temporarily_unavailable() -> ApiError:
     return ApiError(503, "temporarily_unavailable", headers={"Retry-After": "5"})
+
+
+# A demoted server, write conflicts and time limits: an identical batch can pass
+# later, so the SDK must keep it.
+_RETRYABLE_STATES = frozenset({"25006", "40001", "40P01", "55P03", "57014"})
+
+
+def _retryable(error: Exception) -> bool:
+    state = getattr(getattr(error, "orig", None), "sqlstate", None)
+    return (
+        isinstance(error, OSError)
+        or state in _RETRYABLE_STATES
+        or is_database_unavailable(error)
+    )
 
 
 class IngestRoute(APIRoute):
@@ -36,12 +49,11 @@ class IngestRoute(APIRoute):
             except ApiError as error:
                 request.app.state.metrics.rejected(error.code)
                 raise
-            except (DBAPIError, PoolTimeoutError, OSError):
-                request.app.state.metrics.rejected("temporarily_unavailable")
-                raise _temporarily_unavailable() from None
-            except Exception:
+            except Exception as error:
                 # The outer HTTP error handler uses the same stable code for 500.
                 request.app.state.metrics.rejected("temporarily_unavailable")
+                if _retryable(error):
+                    raise _temporarily_unavailable() from None
                 raise
 
         return handle_outage
