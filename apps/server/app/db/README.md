@@ -172,6 +172,13 @@ execution of its function is revoked from `PUBLIC`. The downgrade is refused whi
 because sealed values would be lost. See
 [encryption](../../../../docs/ENCRYPTION.md).
 
+## Span key
+
+`(project_id, span_id)` is the primary key of `spans`, the target of the foreign
+keys to it and the arbiter for duplicate ingestion. `0015_drop_span_unique`
+removes a second unique index on the same columns. See
+[locks and operator steps](migrations/README.md#dropping-the-duplicate-span-key-0015_drop_span_unique).
+
 ## Ingest keys
 
 `ingest_keys` holds one row per key: the public ID, the project, a 32-byte

@@ -29,7 +29,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Changed
 
-- Nothing yet.
+- Dropped the unique constraint on `spans` that repeated its primary key; deduplication is unchanged (NT-50). Adds schema revision `0015_drop_span_unique`; upgrading locks `spans`, so stop writers first.
 
 ### Security
 
