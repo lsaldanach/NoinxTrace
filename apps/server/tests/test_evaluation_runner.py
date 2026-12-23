@@ -10,9 +10,44 @@ from uuid import uuid4
 
 import pytest
 
+from app.db.errors import DatabaseUnavailable
 from app.evaluation import compare
 from app.evaluation import runner as runner_module
 from app.evaluation.runner import EvalRunner
+
+
+@pytest.mark.parametrize(
+    ("error", "should_settle"),
+    [(DatabaseUnavailable(), False), (RuntimeError(), True)],
+    ids=["database-unavailable", "scoring-defect"],
+)
+def test_run_next_settles_only_the_scoring_defect(monkeypatch, error, should_settle):
+    async def exercise():
+        project_id, actor_id, run_id = uuid4(), uuid4(), uuid4()
+        lease = SimpleNamespace(version=1)
+        intent = SimpleNamespace(actor_id=actor_id, grant_id=run_id)
+        runner = EvalRunner(None)
+        execute = AsyncMock(side_effect=error)
+        complete = AsyncMock(return_value=True)
+        monkeypatch.setattr(
+            runner.jobs, "claim", AsyncMock(return_value=(lease, intent))
+        )
+        monkeypatch.setattr(runner, "_execute", execute)
+        monkeypatch.setattr(runner.jobs, "complete", complete)
+
+        try:
+            assert await runner.run_next(project_id) == run_id
+            execute.assert_awaited_once_with(lease, actor_id, run_id)
+            if should_settle:
+                complete.assert_awaited_once_with(
+                    lease, actual_units=0, succeeded=False
+                )
+            else:
+                complete.assert_not_awaited()
+        finally:
+            await runner.aclose()
+
+    asyncio.run(exercise())
 
 
 def test_wake_is_retained_while_running_and_at_capacity(monkeypatch):
