@@ -30,7 +30,7 @@ keys:
 
 test:
 	$(PYTHON) -B -m unittest discover -s scripts -p test_compose.py -v
-	docker build --target test apps/server
+	docker build --target test --build-context docs=docs apps/server
 	docker build --target test apps/web
 
 # Two API processes and a runner on loopback against one disposable PostgreSQL 16.
