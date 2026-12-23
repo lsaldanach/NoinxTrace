@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import (
 
 from app.core.metrics import MetricsPool
 from app.db.admission import EVAL_SUBMIT_SLOTS, PREVIEW_SLOTS
+from app.db.errors import DatabaseUnavailable
 
 
 def database_url() -> URL:
@@ -41,6 +42,16 @@ def admission_pool(ingest_slots: int) -> dict[str, int]:
     return {"pool_size": idle, "max_overflow": total - idle, "pool_timeout": 1}
 
 
+class DatabasePool(MetricsPool):
+    """Name a socket failure or timeout while connecting as a database outage."""
+
+    def connect(self):
+        try:
+            return super().connect()
+        except OSError:
+            raise DatabaseUnavailable("no database connection") from None
+
+
 def create_database_engine(
     *,
     application_name: str = "noinxtrace-api",
@@ -49,7 +60,7 @@ def create_database_engine(
     return create_async_engine(
         database_url(),
         hide_parameters=True,
-        poolclass=MetricsPool,
+        poolclass=DatabasePool,
         connect_args={"server_settings": {"application_name": application_name}},
         **(pool_options or {}),
     )
