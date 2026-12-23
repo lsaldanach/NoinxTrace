@@ -85,8 +85,8 @@ with `NOINXTRACE_SEARCH_MAX_CONCURRENT_PER_PROJECT` (1–32).
   inherited by everything nested under it. It over-blocks on purpose (`author`
   contains `auth`). Shapes dropped: provider keys (`sk-`, Stripe `sk_live_`,
   `sk_test_`, `rk_live_`, Google `AIza…`, AWS `AKIA…`, GitHub and Slack tokens),
-  bearer and `Basic <base64>` credentials, JWTs, private-key headers, URLs with
-  `user:password@` userinfo, `password=` pairs and NoinxTrace ingest keys. That
+  bearer and `Basic <base64>` credentials, JWTs, private-key headers, URLs with a password
+  in their userinfo (`user:password@` or `:password@`), `password=` pairs and NoinxTrace ingest keys. That
   filter is a second line, not a guarantee. The opt-in is the control: enable it only for projects
   whose capture policy is understood.
 * A deleted span removes its rows through `ON DELETE CASCADE`. A key query joins
