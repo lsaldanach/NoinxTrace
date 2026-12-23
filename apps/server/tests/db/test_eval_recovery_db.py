@@ -12,6 +12,7 @@ from uuid import UUID
 import sqlalchemy as sa
 
 from app.core.crypto import KeyRing
+from app.db.errors import DatabaseUnavailable
 from app.db.models import EvalResult, EvalSummary, Job, ProjectJobBudget
 from app.encryption import encrypt_project
 from app.evaluation import runner as runner_module
@@ -157,6 +158,40 @@ def test_a_run_dropped_by_a_simulated_database_cut_is_recovered(
             finally:
                 await runner.aclose()
             assert (await job_of(env, run)).lease_version == 2
+
+    asyncio.run(exercise())
+
+
+def test_database_back_before_failure_settlement_still_retries(
+    migrated_database, auth_settings, peppers, monkeypatch
+):
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as env:
+            home = env.projects["home"]
+            run = await queue_run(env, home, "cut-00000002")
+            runner = EvalRunner(env.runtime, lease_seconds=1, recovery_seconds=0.05)
+            lock_search = runner_module.lock_search_project
+
+            async def fail_once(*args, **kwargs):
+                # Lose the database in the result transaction after scoring.
+                monkeypatch.setattr(runner_module, "lock_search_project", lock_search)
+                raise DatabaseUnavailable
+
+            monkeypatch.setattr(runner_module, "lock_search_project", fail_once)
+            try:
+                assert await runner.run_next(home) == UUID(run)
+                job = await job_of(env, run)
+                assert (job.state, job.lease_version) == ("leased", 1)
+                assert await count(env, EvalSummary) == 0
+                assert await count(env, EvalResult) == 0
+                runner.start_recovery()
+                await in_state(env, run, "succeeded")
+            finally:
+                await runner.aclose()
+            assert (await job_of(env, run)).lease_version == 2
+            assert (await status(env, home, run)).json()["outcome"] == "passed"
+            assert await count(env, EvalSummary) == 1
+            assert await count(env, EvalResult) == 1
 
     asyncio.run(exercise())
 

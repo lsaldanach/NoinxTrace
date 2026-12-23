@@ -21,6 +21,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import datasets
+from app.db.errors import is_database_unavailable
 from app.db.models import (
     DatasetCaptureContent,
     DatasetRevision,
@@ -273,8 +274,11 @@ class EvalRunner:
                         raise
         except RunNotAuthorized:
             await self._jobs.cancel_unauthorized(lease)
-        except Exception as error:  # noqa: BLE001 - settle as an infrastructure error
+        except Exception as error:  # noqa: BLE001 - retry or settle the failed run
             logger.error("evaluation failed type=%s", type(error).__name__)
+            if is_database_unavailable(error):
+                # Recovery retries after expiry under a new lease version.
+                return intent.grant_id
             try:
                 await self._jobs.complete(lease, actual_units=0, succeeded=False)
             except Exception as settle:  # noqa: BLE001
