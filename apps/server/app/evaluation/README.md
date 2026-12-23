@@ -73,14 +73,19 @@ fields are null when there is no baseline.
 ## Recovery
 
 A run accepted before a process or database interruption stays `queued` or
-`running` in PostgreSQL. The API, with autostart on, and the separate runner
-both look for queued jobs and expired leases, so no new submission is needed.
-Once the database answers and a runner is up:
+`running` in PostgreSQL. It reaches a final state, which is `error` if its lease
+is lost on all three attempts. That needs a running runner: the API with
+autostart on, or the separate runner. Both look for queued jobs and expired
+leases, so no new submission is needed. Once the database answers:
 
 - a queued run is claimed within 5 seconds (1 second for the separate runner),
   after any runs ahead of it;
-- a run whose worker stopped, or lost the database, is claimed again when its
-  two-minute lease expires, then has the 30-second scoring allowance.
+- a run whose worker stopped, or lost the database, is claimed again after its
+  two-minute lease expires, on the same terms.
+
+A claimed run may wait up to 30 seconds for a scoring thread inside the API, and
+then has the 30-second scoring allowance. The API abandons a scan page that gets
+no answer for 10 seconds and scans again.
 
 A live lease is never taken over. Several replicas may scan at once: the claim
 locks the job and raises its lease version, so one of them runs it and a late
@@ -115,8 +120,9 @@ and leaves `uncertain` jobs as they are.
   within a project, 1,000 stored runs per project, and two in-flight submissions
   per actor and project, four in total across all API instances. Stored limits include cancelled runs
   and preserve immutable history. Idempotent repeats consume no new slot.
-  Scoring has a 30-second allowance, a two-thread pool and a regex step
-  budget. A lease lasts two minutes and a run has three attempts.
+  Scoring has a 30-second allowance from the moment a thread starts it, a
+  two-thread pool and a regex step budget.
+  A lease lasts two minutes and a run has three attempts.
 - Failures: logs contain an error type, never a value or a connection string.
 
 ## Offline command
