@@ -2,11 +2,10 @@
 
 [Project](../README.md) · [Milestones](https://github.com/lsaldanach/NoinxTrace/milestones) · [Ready queue](https://github.com/lsaldanach/NoinxTrace/issues?q=is%3Aissue%20is%3Aopen%20label%3Astatus%3Aready)
 
-**Phase** — Foundations are partly merged. Development proceeds issue by issue.
+**Phase** — Release readiness. The roadmap issues are closed. See [project status](STATUS.md) for current work.
 
 ## How to sequence work
 
-- The current parallel ready set is NT-04, NT-05, NT-07, NT-08, NT-45 and NT-46.
 - NT-07 and NT-08 must own separate SDK files and coordinate shared exports and the SDK lockfile. See the [agent workflow](AGENT-WORKFLOW.md#parallelism-table).
 - Merge NT-45 before NT-08 and NT-09 rely on the reserved-key rules.
 - The first product checkpoint is NT-15. Track cost, search and job work independently. Serialize changes to the migration head and shared API contracts.
@@ -55,8 +54,8 @@ Agree on the wire format, ownership and verification environment. Exit with vers
 | [NT-03](https://github.com/lsaldanach/NoinxTrace/issues/3) Establish the accessible Next.js dashboard shell | web | P0 | Ready · Done |
 | [NT-04](https://github.com/lsaldanach/NoinxTrace/issues/4) Validate pull requests without deployment privileges | ops | P0 | NT-02, NT-03 |
 | [NT-34](https://github.com/lsaldanach/NoinxTrace/issues/41) Harden the public repository and supply chain checks | ops | P0 | NT-04 |
-| [NT-45](https://github.com/lsaldanach/NoinxTrace/issues/52) Close gaps between the v1 contract text, schemas and verifier | design | P0 | Ready |
-| [NT-46](https://github.com/lsaldanach/NoinxTrace/issues/53) Harden dashboard response headers and fix shell search | web | P1 | Ready |
+| [NT-45](https://github.com/lsaldanach/NoinxTrace/issues/52) Close gaps between the v1 contract text, schemas and verifier | design | P0 | Ready · Done |
+| [NT-46](https://github.com/lsaldanach/NoinxTrace/issues/53) Harden dashboard response headers and fix shell search | web | P1 | Ready · Done |
 
 ## M1 · Trace end to end
 

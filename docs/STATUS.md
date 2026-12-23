@@ -7,35 +7,22 @@ This page lets a coordinator resume work with no prior conversation. Live state 
 ## Resume in three steps
 
 1. Run `python scripts/status.py` from the repository root. It prints `main`, open pull requests with check results, ready issues and anything not pushed. Run `python scripts/status.py --wait <PR or branch>` to block until a pushed change has finished its checks, instead of polling by hand.
-2. Read the ready queue in the [roadmap](ROADMAP.md#how-to-sequence-work) and the brief comment on each ready issue.
+2. Read the [current wave](#waves) and the brief on each issue. The [roadmap](ROADMAP.md#how-to-sequence-work) records the original dependencies.
 3. Check the open decisions below before starting a wave.
 
 ## Snapshot
 
-Update this section at the end of every wave. The script output wins if they disagree.
+Snapshot on 2026-12-23. Use the status script for current issue and PR state.
 
 | Item | State |
 | --- | --- |
-| Phase | Foundations. Merged: NT-01–NT-05, NT-07, NT-08, NT-45, NT-46, CI (NT-04) and the status script. |
-| Planning docs | Architecture D1–D8, contracts v1, threat model, operations, scaling, governance and agent workflow are on `main`. |
-| Issues | NT-01 to NT-46. Issue numbers differ from NT IDs after NT-33: NT-34 is #41 and NT-46 is #53. |
-| In progress | NT-10 (#10) SDK exporter, branch `nt-10-sdk-exporter`. NT-35 (#42) ingest keys, branch `nt-35-ingest-keys`. NT-34 (#41) in PR #62. |
-| Next | NT-06 (#6) after NT-35. NT-09 (#9) after NT-06. NT-11 after NT-09. |
-| CI | `ci.yml` on every PR: contracts and scripts, SDK on Python 3.10 and 3.13, server with PostgreSQL 16, web typecheck, build and header tests, `ci-ok`. PR #62 adds CodeQL, dependency review, Scorecard and workflow policy. |
-| Dependency PRs | Dependabot PRs #37–#40 are open and unmerged. #39 and #40 are major upgrades and need a compatibility decision. #37 and #38 move ruff past the `<0.17` pin. |
+| Phase | Release readiness. The roadmap issues are closed, including the capacity report (NT-31), draft security review (NT-32) and SDK release pipeline (NT-33). The first release is pending. |
+| Recent changes | NT-48 answers `503` on every route while PostgreSQL is unavailable. NT-49 recovers interrupted evaluation runs. NT-50 removes the duplicate span index in schema revision `0015_drop_span_unique`. NT-51 measured the planner statistics of a new installation. |
+| Local setup | The [Compose walkthrough](LOCAL-COMPOSE.md#verified-walkthrough) covered demo, seed, trace inspection, restart and failed-migration recovery. The [replica profile](OPERATIONS.md#test-stack) started and answered readiness checks. |
 
 ## Waves
 
-| Wave | Issues | Why together | Merge order |
-| --- | --- | --- | --- |
-| 1 | NT-04, NT-45, NT-46 and the status script | Separate paths. CI lets later waves verify on GitHub. | Status script, NT-45, NT-46, then NT-04 |
-| 2 | NT-05, NT-07, NT-08 | Need CI. NT-08 needs NT-45 merged. NT-07 and NT-08 split SDK files. | NT-07, NT-08, NT-05 |
-| 3 | NT-35, NT-34, NT-10 | Keys before access. Repository checks after CI. NT-10 needs NT-07 and NT-08. | Any order |
-| 4 | NT-06, then NT-09 | Credentials before ingest. | NT-06, NT-09 |
-
-Waves 1 and 2 are merged.
-
-Later waves follow the roadmap dependencies.
+No wave is open. The last one closed NT-48 to NT-51: database outages, interrupted evaluations, the duplicate span index and planner statistics after installing.
 
 ## Coordinator conventions
 
@@ -47,12 +34,11 @@ Later waves follow the roadmap dependencies.
 
 ## Open decisions
 
-| Decision | Owner | Status |
-| --- | --- | --- |
-| Enable private vulnerability reporting, the dependency graph, a ruleset on `main` (see [REPO-SETTINGS](REPO-SETTINGS.md) once PR #62 merges), Dependabot security updates and branch deletion on merge | Maintainer | Proposed. Not applied. The dependency review check in PR #62 fails until the dependency graph is on. |
-| SDK transport | Coordinator | Decided: standard library `http.client` behind a pluggable transport; no runtime dependencies. |
-| Accept or close the major dependency upgrades in #39 and #40 | Maintainer | Open |
-| Reserve the `noinxtrace` package name on PyPI before advertising installation | Maintainer | Open, tracked by NT-33 |
+The maintainer owns these items before the first release.
+
+- Sign off the [security review](SECURITY-REVIEW.md#sign-off) for the release revision.
+- Complete the [owner setup](RELEASE.md#owner-setup-pending) and the pre-release steps in the [release checklist](RELEASE.md#release-checklist), including the dry run. Check the effective [GitHub repository settings](REPO-SETTINGS.md) and release protections in GitHub.
+- Review Dependabot PRs #37–#40 and record the decisions. Recheck the [dependency alerts](RELEASE.md#dependency-alerts).
 
 ## Running agents
 
