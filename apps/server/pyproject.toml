@@ -24,6 +24,8 @@ otlp = [
 ]
 
 [dependency-groups]
+# Installed only in the container image, from the lockfile.
+serve = ["uvicorn>=0.38,<1"]
 dev = ["httpx2>=2.0,<3", "pytest>=9.2,<10", "ruff>=0.15,<0.18"]
 
 [tool.uv.build-backend]
