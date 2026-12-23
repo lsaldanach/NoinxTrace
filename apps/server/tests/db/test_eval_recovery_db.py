@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -289,5 +290,78 @@ def test_a_blocked_scan_is_abandoned_and_the_next_one_recovers(
                 await in_state(env, run, "succeeded")
             finally:
                 await runner.aclose()
+
+    asyncio.run(exercise())
+
+
+def test_recovery_leaves_expired_paid_dispatches_as_they_were(
+    migrated_database, auth_settings, peppers, monkeypatch
+):
+    async def allow(db, intent):
+        return True
+
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as env:
+            home, actor = env.projects["home"], env.ids["actor"]
+            async with env.owner.begin() as db:
+                await db.execute(sa.update(ProjectJobBudget).values(limit_units=100))
+            run = await queue_run(env, home, "unswept-00001")
+            # Sent by a process that died, in a database that was never restored.
+            sender = JobService(
+                env.runtime, authorize=allow, lease_duration=timedelta(seconds=0.5)
+            )
+            for operation in ("replay", "judge"):
+                intent = JobIntent(
+                    home, actor, operation, actor, actor, bytes(32), "USD", 20
+                )
+                await sender.dispatch_once(
+                    intent, f"{operation}-000001", dispatch_guard=sa.true
+                )
+            await asyncio.sleep(0.6)
+
+            async def paid_work():
+                async with env.owner() as db:
+                    jobs = await db.execute(
+                        sa.select(
+                            Job.operation,
+                            Job.state,
+                            Job.lease_version,
+                            Job.lease_until,
+                        )
+                        .where(Job.operation != "evaluation")
+                        .order_by(Job.operation)
+                    )
+                    budget = await db.execute(
+                        sa.select(
+                            ProjectJobBudget.held_units, ProjectJobBudget.spent_units
+                        ).where(ProjectJobBudget.project_id == home)
+                    )
+                    return jobs.all(), budget.one()
+
+            before = await paid_work()
+            assert [tuple(job[:3]) for job in before[0]] == [
+                ("judge", "dispatching", 1),
+                ("replay", "dispatching", 1),
+            ]
+            assert tuple(before[1]) == (40, 0)
+
+            scan, scans = runner_module.runnable_projects, []
+
+            async def counted_scan(sessions, after):
+                projects = await scan(sessions, after)
+                scans.append(projects)
+                return projects
+
+            async def several_scans():
+                return len(scans) >= 6
+
+            monkeypatch.setattr(runner_module, "runnable_projects", counted_scan)
+            async with recovering(env):
+                await in_state(env, run, "succeeded")
+                scans.clear()
+                await until(several_scans)
+            assert await paid_work() == before
+            # Only paid work is left, and a scan does not list its project.
+            assert scans[-1] == []
 
     asyncio.run(exercise())
