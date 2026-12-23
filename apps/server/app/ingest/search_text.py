@@ -60,7 +60,7 @@ _CREDENTIAL = re.compile(
     | \bAIza[0-9A-Za-z_-]{35}
     # Check for a valid scheme start once per run of scheme characters.
     | (?<![a-z0-9+.-])(?=[a-z0-9+.-]*?\b[a-z])
-      [a-z0-9+.-]++://[^\s/:@]+:[^\s/@]+@
+      [a-z0-9+.-]++://[^\s/:@]*:[^\s/@]+@
     | \bbasic\s+(?=(?-i:[A-Za-z0-9+/]*(?:[0-9+/]|[a-z][A-Z])))[A-Za-z0-9+/]{12,}={0,2}
     # The optional quote covers JSON keys, also inside an escaped string.
     | (?:password|passwd|secret|api[_-]?key|token)(?:\\{0,4}["'])?\s*[:=]\s*\S{6,}
