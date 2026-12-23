@@ -46,7 +46,7 @@ from app.jobs.service import (
     Lease,
 )
 from app.lifecycle_scope import trace_is_live
-from app.pricing import estimate
+from app.pricing import estimate, latest_price
 from app.provider_gateway import MODEL_ID, TIMEOUT_SECONDS, Gateway, GatewayError, Route
 from app.read.cursors import utc_text
 
@@ -223,16 +223,7 @@ async def _plan(
     if row is None or (before := _clean(gateway, row.body, MAX_PROMPT_BYTES)) is None:
         raise not_found()
     now = await db.scalar(sa.select(sa.func.clock_timestamp()))
-    rate = await db.scalar(
-        sa.select(Price)
-        .where(
-            Price.provider == route.provider,
-            Price.model == route.model,
-            Price.effective_from <= now,
-        )
-        .order_by(Price.effective_from.desc())
-        .limit(1)
-    )
+    rate = await latest_price(db, route.provider, route.model, now)
     # A byte per token plus framing is a conservative bound for the text-only
     # OpenAI route. Unknown prices and currencies fail closed.
     input_bound = len(prompt.encode("utf-8")) + INPUT_FRAMING_TOKENS

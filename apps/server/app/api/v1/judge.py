@@ -54,13 +54,18 @@ from app.jobs.service import (
     Lease,
 )
 from app.lifecycle_scope import revision_is_clean, revision_sources_unexpired
-from app.pricing import estimate
-from app.provider_gateway import TIMEOUT_SECONDS, Gateway, GatewayError, Route
+from app.pricing import estimate, latest_price
+from app.provider_gateway import (
+    OPENAI_PROVIDER,
+    TIMEOUT_SECONDS,
+    Gateway,
+    GatewayError,
+    Route,
+)
 from app.read.cursors import utc_text
 from app.read.search import search_enabled
 
 router = APIRouter(prefix="/v1/eval-runs")
-PROVIDER = "openai"
 INPUT_FRAMING_TOKENS = 256
 MAX_CEILING_CENTS = 100
 MAX_JUDGEMENTS_PER_RUN = 100
@@ -215,7 +220,7 @@ async def _plan(
 ) -> Plan:
     """Apply current permissions and policy, then build the exact request."""
     gateway: Gateway = request.app.state.replay_gateway
-    route = gateway.route(PROVIDER, await _policy(db, request, access))
+    route = gateway.route(OPENAI_PROVIDER, await _policy(db, request, access))
     instructions = judge.RUBRICS.get(body.rubric_version)
     if route is None:
         raise not_found()
@@ -269,16 +274,7 @@ async def _plan(
     if gateway.contains_credential(data):
         raise _conflict()
     now = await db.scalar(sa.select(sa.func.clock_timestamp()))
-    price = await db.scalar(
-        sa.select(Price)
-        .where(
-            Price.provider == route.provider,
-            Price.model == route.model,
-            Price.effective_from <= now,
-        )
-        .order_by(Price.effective_from.desc())
-        .limit(1)
-    )
+    price = await latest_price(db, route.provider, route.model, now)
     # A byte per token plus framing bounds the text-only request.
     input_bound = size + len(instructions.encode("utf-8")) + INPUT_FRAMING_TOKENS
     _, _, amount = estimate(input_bound, judge.MAX_OUTPUT_TOKENS, now, price)
