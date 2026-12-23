@@ -1,0 +1,37 @@
+name: Feature proposal
+description: Propose one bounded, testable improvement.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This proposal is public. Use [private security reporting](https://github.com/lsaldanach/NoinxTrace/security/advisories/new) for suspected vulnerabilities.
+        Use synthetic data only. Do not include secrets, real traces, prompts, responses, customer data, account names, local paths or private URLs.
+  - type: textarea
+    id: outcome
+    attributes:
+      label: User outcome
+      description: Who needs this and what should change?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and dependencies
+      description: Name affected modules, prerequisites, exclusions and possible contract changes.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance and review
+      description: Describe a measurable success case and a failure or boundary case. Include relevant privacy, cost, compatibility and verification needs.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy confirmation
+      options:
+        - label: All data in this proposal is synthetic and contains no secrets or private information.
+          required: true
