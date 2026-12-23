@@ -264,7 +264,7 @@ Repeat until it prints `Idle.` The restored age boundaries are those of the back
 
 | Failure | Operator action | Evidence before resuming |
 | --- | --- | --- |
-| Postgres unavailable | Mark readiness false, return bounded transient failures, pause work. The API answers `503 temporarily_unavailable` with `Retry-After: 5`, except after a replay or judge may have been sent, or while an ingest key was being issued or rotated, where it omits the header; list the keys before trying again | Reconnect, check schema and verify a synthetic write and read |
+| Postgres unavailable | Mark readiness false, return bounded transient failures, pause work. The API answers `503 temporarily_unavailable` with `Retry-After: 5`. It omits the header if a replay or judge may have been sent, an ingest key was being issued or rotated, or a dataset was being created. A statement timeout before a dataset commit still includes the header. Check whether the operation took effect before repeating it. | Reconnect, check schema and verify a synthetic write and read |
 | Migration interrupted | Keep traffic gated, inspect the schema revision and apply the reviewed forward fix or restore. An upgrade that crosses `0004_ingest_fingerprint` can stop partway | Fresh and previous-version upgrade tests agree |
 | Suspected duplicate provider spend | Hold dispatch and reconcile intent with provider evidence | Record an auditable resolution before any new charge |
 | Restore required | Restore encrypted backup to isolation, keep egress off, shut the runtime role out, quarantine unfinished provider work, reconcile external effects and reapply deletions and revocations from an independent record | Verify counts, scoped reads, permissions, job state and an offline smoke test |
