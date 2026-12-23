@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 from alembic import command
+from asyncpg import ConnectionDoesNotExistError
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
@@ -64,7 +65,10 @@ class Database:
             await asyncio.Event().wait()
         if self.down:
             raise OperationalError(
-                EXCEPTION, {"internal": EXCEPTION}, OSError(EXCEPTION)
+                EXCEPTION,
+                {"internal": EXCEPTION},
+                ConnectionDoesNotExistError(EXCEPTION),
+                connection_invalidated=True,
             )
         return SimpleNamespace(
             scalars=lambda: SimpleNamespace(all=lambda: self.revisions)

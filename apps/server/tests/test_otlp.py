@@ -425,6 +425,7 @@ def test_otlp_commit_failure_is_retryable_and_sanitized(endpoint, caplog):
     with TestClient(app, base_url=ORIGIN) as client, caplog.at_level("DEBUG"):
         response = client.post(PATH, json=fixture_json())
         assert_error(response, 503, "temporarily_unavailable")
+        assert response.headers["retry-after"] == "5"
         assert db.rows == {}
         assert "synthetic-private-marker" not in caplog.text
         db.fail_commit = False
