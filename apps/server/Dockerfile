@@ -18,8 +18,7 @@ USER 10001:10001
 RUN python -m pytest -p no:cacheprovider
 
 FROM locked AS build
-RUN uv sync --locked --no-dev --no-install-project \
-    && uv pip install --no-deps uvicorn==0.38.0 click==8.3.1 h11==0.16.0
+RUN uv sync --locked --no-dev --group serve --no-install-project
 
 FROM python-base AS runtime
 ENV PATH="/app/.venv/bin:$PATH"
