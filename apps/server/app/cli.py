@@ -6,6 +6,9 @@ Run them with ``NOINXTRACE_DATABASE_URL`` set to the schema owner, on the host.
 The password is typed at a hidden prompt or generated and printed once to the
 terminal. It never appears in arguments, the environment, files or logs.
 ``set-search`` switches the opt-in text projection of one project.
+``projects`` lists project metadata; ``set-budget``, ``set-replay`` and
+``set-judge`` manage provider policy.
+``prices`` lists token prices and ``set-price`` registers a new USD version.
 ``encrypt-project``, ``rotate-data-key``, ``rewrap-keys`` and
 ``encryption-status`` manage capture encryption; see docs/ENCRYPTION.md.
 ``regress`` runs one queued regression run offline and reports it by exit status:
@@ -19,13 +22,17 @@ import argparse
 import asyncio
 import getpass
 import logging
+import re
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from decimal import Decimal
+from functools import partial
 from uuid import UUID
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import encryption
+from app import encryption, pricing, project_policy
 from app.core import ingest_keys
 from app.core.bootstrap import (
     BootstrapError,
@@ -39,6 +46,7 @@ from app.core.settings import SettingsError, load_password_settings
 from app.db.session import create_database_engine, create_session_factory
 from app.evaluation.cli import add_regress_command, run_regress
 from app.ingest.search_text import SearchEncrypted, set_search_enabled
+from app.provider_gateway import MODEL_ID, OPENAI_PROVIDER
 from app.recovery import quarantine_outbound, revoke_restored_key
 from app.retention import DATA_CLASSES, MAX_BATCH_SIZE, reconcile_trace, sweep
 
@@ -48,6 +56,9 @@ ACTIVATION_WARNING = (
     "cannot be turned off, and from then on captured input and output are "
     "retained, encrypted."
 )
+PROVIDER_WARNING = "Approved requests will send project content to the provider."
+PROJECT_COMMANDS = ("projects", "set-budget", "set-replay", "set-judge")
+PRICE_COMMANDS = ("prices", "set-price")
 
 
 def _public_id(value: str) -> str:
@@ -56,6 +67,66 @@ def _public_id(value: str) -> str:
     if not ingest_keys.is_public_id(value):
         raise argparse.ArgumentTypeError("expected 32 lowercase hexadecimal digits")
     return value
+
+
+def _project_id(value: str) -> UUID:
+    try:
+        return UUID(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected a project UUID") from None
+
+
+def _limit_cents(value: str) -> int:
+    if re.fullmatch(r"[0-9]{1,19}", value):
+        limit = int(value)
+        if limit <= project_policy.MAX_LIMIT_CENTS:
+            return limit
+    raise argparse.ArgumentTypeError(
+        f"expected whole cents from 0 to {project_policy.MAX_LIMIT_CENTS}"
+    )
+
+
+def _model_id(value: str) -> str:
+    if not re.fullmatch(MODEL_ID, value):
+        raise argparse.ArgumentTypeError("expected a valid provider model ID")
+    return value
+
+
+def _price_label(value: str, *, limit: int) -> str:
+    if not value.strip() or len(value) > limit or not value.isprintable():
+        raise argparse.ArgumentTypeError(
+            f"expected a printable label up to {limit} characters"
+        )
+    return value
+
+
+def _price_rate(value: str) -> Decimal:
+    if not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", value):
+        raise argparse.ArgumentTypeError(
+            "expected a nonnegative decimal without an exponent"
+        )
+    whole, _, fraction = value.partition(".")
+    whole = whole.lstrip("0") or "0"
+    if len(fraction) > 12:
+        raise argparse.ArgumentTypeError("at most 12 fractional digits are allowed")
+    if len(whole) > 8:
+        raise argparse.ArgumentTypeError("rate must be less than 100000000")
+    return Decimal(f"{whole}.{fraction}")
+
+
+def _price_time(value: str) -> datetime:
+    if re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
+        r"(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])",
+        value,
+    ):
+        try:
+            return datetime.fromisoformat(value).astimezone(UTC)
+        except (ValueError, OverflowError):
+            pass
+    raise argparse.ArgumentTypeError(
+        "expected a valid ISO date-time with Z or a UTC offset"
+    )
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -76,6 +147,57 @@ def _parser() -> argparse.ArgumentParser:
     switch = search.add_mutually_exclusive_group(required=True)
     switch.add_argument("--enable", dest="enabled", action="store_const", const=True)
     switch.add_argument("--disable", dest="enabled", action="store_const", const=False)
+    commands.add_parser("projects", help="list project IDs, policies and budgets")
+    budget = commands.add_parser("set-budget", help="set a cumulative USD budget")
+    budget.add_argument("--project-id", required=True, type=_project_id)
+    budget.add_argument("--limit-cents", required=True, type=_limit_cents)
+    budget.add_argument(
+        "--apply",
+        action="store_true",
+        help="confirm a higher limit while replay or judging is on",
+    )
+    replay = commands.add_parser(
+        "set-replay", help="switch replay on or off", description=PROVIDER_WARNING
+    )
+    replay.add_argument("--project-id", required=True, type=_project_id)
+    replay_switch = replay.add_mutually_exclusive_group(required=True)
+    replay_switch.add_argument("--on", dest="enabled", action="store_const", const=True)
+    replay_switch.add_argument(
+        "--off", dest="enabled", action="store_const", const=False
+    )
+    replay.add_argument("--apply", action="store_true", help="confirm enabling replay")
+    judge = commands.add_parser(
+        "set-judge",
+        help="approve a judge model or turn it off",
+        description=PROVIDER_WARNING,
+    )
+    judge.add_argument("--project-id", required=True, type=_project_id)
+    judge_switch = judge.add_mutually_exclusive_group(required=True)
+    judge_switch.add_argument("--model", type=_model_id)
+    judge_switch.add_argument("--off", dest="model", action="store_const", const=None)
+    judge.add_argument("--apply", action="store_true", help="confirm approving a model")
+    commands.add_parser(
+        "prices", help="list token price versions and validity intervals"
+    )
+    price = commands.add_parser(
+        "set-price",
+        help="register a new USD token price version",
+        description="Copy both USD rates per million tokens from your provider's pricing page.",
+    )
+    price.add_argument(
+        "--provider",
+        default=OPENAI_PROVIDER,
+        type=partial(_price_label, limit=64),
+        help=f"exact provider label (default: {OPENAI_PROVIDER})",
+    )
+    price.add_argument("--model", required=True, type=partial(_price_label, limit=128))
+    price.add_argument("--input-per-million", required=True, type=_price_rate)
+    price.add_argument("--output-per-million", required=True, type=_price_rate)
+    price.add_argument(
+        "--effective-from",
+        type=_price_time,
+        help="ISO date-time with zone (default: now)",
+    )
     add_regress_command(commands)
     retention = commands.add_parser("retention", help="run bounded lifecycle batches")
     retention.add_argument("--project-id", required=True, type=UUID)
@@ -224,6 +346,73 @@ async def _run_search(args: argparse.Namespace) -> None:
         print("Search disabled and every stored search text row deleted.")
 
 
+async def _run_projects(args: argparse.Namespace) -> None:
+    engine = create_database_engine()
+    try:
+        async with create_session_factory(engine).begin() as db:
+            if args.command == "projects":
+                lines = await project_policy.list_projects(db)
+            elif args.command == "set-budget":
+                await project_policy.set_budget(
+                    db, args.project_id, args.limit_cents, confirmed=args.apply
+                )
+                lines = [f"Budget limit set to {args.limit_cents} USD cents."]
+            elif args.command == "set-replay":
+                await project_policy.set_replay(db, args.project_id, args.enabled)
+                lines = ["Replay enabled." if args.enabled else "Replay disabled."]
+            else:
+                await project_policy.set_judge(db, args.project_id, args.model)
+                lines = ["Judge model approved." if args.model else "Judge disabled."]
+    finally:
+        await engine.dispose()
+    for line in lines:
+        print(line)
+
+
+async def _run_prices(args: argparse.Namespace) -> None:
+    engine = create_database_engine()
+    try:
+        async with create_session_factory(engine).begin() as db:
+            if args.command == "prices":
+                rows = await pricing.list_prices(db)
+            else:
+                price = await pricing.set_price(
+                    db,
+                    args.provider,
+                    args.model,
+                    args.input_per_million,
+                    args.output_per_million,
+                    args.effective_from,
+                )
+    finally:
+        await engine.dispose()
+    if args.command == "set-price":
+        print(
+            f"Registered USD price version {price.version} from {price.effective_from.isoformat()}."
+        )
+        return
+    print(
+        "Provider\tModel\tVersion\tCurrency\tInput per million\tOutput per million\tFrom\tUntil"
+    )
+    for row in rows:
+        fields = (
+            row.provider,
+            row.model,
+            row.version,
+            row.currency,
+            format(row.input_per_million, "f"),
+            format(row.output_per_million, "f"),
+            row.effective_from.isoformat(),
+            row.effective_until.isoformat() if row.effective_until else "open",
+        )
+        print(
+            "\t".join(
+                "".join(c if c.isprintable() else " " for c in field)
+                for field in fields
+            )
+        )
+
+
 async def _run_retention(args: argparse.Namespace) -> None:
     engine = create_database_engine()
     factory = create_session_factory(engine)
@@ -367,6 +556,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     needs_age = args.command == "retention" and args.data_class != "deletions"
     if needs_age and args.days is None:
         parser.error(f"--days is required for --class {args.data_class}")
+    enables_provider = (args.command == "set-replay" and args.enabled) or (
+        args.command == "set-judge" and args.model is not None
+    )
+    if enables_provider:
+        if not args.apply:
+            parser.error(f"{PROVIDER_WARNING} Use --apply to confirm.")
+        print(PROVIDER_WARNING, file=sys.stderr)
     if getattr(args, "generate_password", False) and not _stdout_is_interactive():
         print(
             "error: --generate-password requires an interactive terminal on stdout. "
@@ -381,6 +577,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return run_regress(args)
         if args.command == "set-search":
             asyncio.run(_run_search(args))
+        elif args.command in PROJECT_COMMANDS:
+            asyncio.run(_run_projects(args))
+        elif args.command in PRICE_COMMANDS:
+            asyncio.run(_run_prices(args))
         elif args.command in ("retention", "reconcile-deletion"):
             asyncio.run(_run_retention(args))
         elif args.command in (
@@ -395,7 +595,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             password, generated = _read_password(args.generate_password)
             asyncio.run(_run(args, password, generated))
-    except (BootstrapError, PasswordPolicyError, SettingsError, RuntimeError) as error:
+    except (
+        BootstrapError,
+        PasswordPolicyError,
+        SettingsError,
+        project_policy.ProjectPolicyError,
+        pricing.PriceScheduleError,
+        RuntimeError,
+    ) as error:
         message = str(error)
         if password and password in message:
             message = "password operation failed"
@@ -407,6 +614,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "earlier batches stay. It is safe to run the command again, with a "
                 "smaller --batch-size if it repeats"
             )
+        elif (
+            args.command in (*PROJECT_COMMANDS, *PRICE_COMMANDS)
+            and getattr(getattr(error, "orig", None), "sqlstate", None) == "42501"
+        ):
+            message = "Run this command with the schema owner database role"
         else:
             message = f"database unavailable ({type(error).__name__})"
     except Exception:  # noqa: BLE001
