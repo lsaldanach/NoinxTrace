@@ -5,21 +5,29 @@ off without stopping the server the other tests use.
 """
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 
-from app.api.v1 import judge, playground
+from app.api.v1 import judge, playground, traces
 from app.db.session import create_database_engine
 from app.main import create_app
 from tests.db.test_trust_boundaries_db import (
+    CASES,
+    INGEST,
     callers,
     edits,
     judgement,
     query,
+    url,
     world,
 )
+
+PROBES = {"/healthz", "/readyz"}
+REQUESTER = ("/v1/replay", "/v1/replay/preview", "/v1/replay/{replay_id}")
 
 
 class Relay:
@@ -113,6 +121,102 @@ async def recovered(send):
         if response.status_code != 503:
             return response
     raise AssertionError("the application did not recover")
+
+
+def test_a_stopped_database_answers_503_and_recovers_without_a_restart(
+    migrated_database, auth_settings, peppers, monkeypatch, caplog
+):
+    caplog.set_level(logging.INFO, logger="noinxtrace")
+
+    async def exercise():
+        async with (
+            world(migrated_database, auth_settings(otlp_enabled=True), peppers) as env,
+            relayed(env, migrated_database, peppers, monkeypatch) as cut,
+            callers(cut) as who,
+        ):
+            reads = ("/v1/session", "/v1/traces", "/v1/metrics")
+
+            async def read_all():
+                for path in reads:
+                    response = await who["admin"].get(path, **query(cut.home))
+                    assert response.status_code == 200, (path, response.text)
+
+            await read_all()
+            cut.relay.cut()
+            caplog.clear()
+            for method, path, expected, build in CASES:
+                if path in PROBES:
+                    continue
+                name = "operator" if path in REQUESTER else "admin"
+                name = "ingest" if expected == INGEST else name
+                response = await who[name].request(
+                    method, url(path, cut.home), **build(cut.home)
+                )
+                assert_outage(response)
+            for secret in ("127.0.0.1", "SELECT", "synthetic-wrong", "Traceback"):
+                assert secret not in caplog.text
+
+            cut.relay.restore()
+            # Each pool may still hold one dead connection, which fails once and
+            # makes the pool discard the rest.
+            await recovered(lambda: who["admin"].get("/v1/session"))
+            # The outage neither ended the session nor deleted anything.
+            await read_all()
+
+    asyncio.run(exercise())
+
+
+def test_a_connection_that_dies_and_an_exhausted_pool_are_outages(
+    migrated_database, auth_settings, peppers, monkeypatch
+):
+    async def exercise():
+        options = {"pool_size": 1, "max_overflow": 0, "pool_timeout": 0.2}
+        async with (
+            world(migrated_database, auth_settings(), peppers) as env,
+            relayed(
+                env,
+                migrated_database,
+                peppers,
+                monkeypatch,
+                pool_options=options,
+            ) as cut,
+            callers(cut) as who,
+        ):
+
+            async def read():
+                return await who["admin"].get("/v1/traces", **query(cut.home))
+
+            assert (await read()).status_code == 200
+
+            async def terminated(db, *args, **kwargs):
+                await db.execute(
+                    sa.text("SELECT pg_terminate_backend(pg_backend_pid())")
+                )
+
+            with monkeypatch.context() as patched:
+                patched.setattr(traces.repository, "list_traces", terminated)
+                assert_outage(await read())
+            assert (await read()).status_code == 200
+
+            # The server closes an idle pooled connection behind the application.
+            async with env.owner.begin() as owner:
+                await owner.execute(
+                    sa.text(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                        "WHERE datname = current_database() "
+                        "AND application_name = 'noinxtrace-api'"
+                    )
+                )
+            await asyncio.sleep(0.2)
+            assert_outage(await read())
+            assert (await read()).status_code == 200
+
+            engine = cut.app.state.context.session_factory.kw["bind"]
+            async with engine.connect():
+                assert_outage(await read())
+            assert (await read()).status_code == 200
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("operation", ["replay", "judge"])
