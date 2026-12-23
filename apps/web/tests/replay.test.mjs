@@ -194,7 +194,8 @@ test("model replay in Chromium", {
     assert.equal(await evaluate("document.activeElement.textContent"), "Preview replay");
     await key("Enter", 13);
     await waitFor("hasText('Review before sending')");
-    assert.equal(await evaluate("document.activeElement.textContent"), "Review before sending");
+    // An effect moves the focus after the text is painted.
+    await waitFor("document.activeElement.textContent === 'Review before sending'");
     const review = await evaluate("document.querySelector('.replay-preview').innerText");
     assert.match(review, /Destination\s*https:\/\/fixture\.invalid\/v1\/chat/);
     assert.match(review, /Estimated cost\s*USD 0\.0123/);
@@ -306,7 +307,7 @@ test("model replay in Chromium", {
     await previewed();
     await evaluate("clickButton('Confirm and send')");
     await waitFor("hasText('Outcome unknown')");
-    assert.equal(await evaluate("document.activeElement.textContent"), "Outcome unknown");
+    await waitFor("document.activeElement.textContent === 'Outcome unknown'");
     assert.equal(await evaluate("hasText('Replay succeeded')"), false);
     await delay(2200);
     assert.equal(await evaluate("api.confirms.length"), 1);
