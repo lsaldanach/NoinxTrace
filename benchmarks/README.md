@@ -35,13 +35,18 @@ scenario early on memory (1 GiB), free disk (under 2 GiB), database size
 
 ## Foreign key plans
 
-`python -B -m benchmarks.fk_plan --pg-bin <bin> --out <file>` ingests through the
-application and reads the PostgreSQL index and sequential scan counters. It
-reports rows read per span, not time, so it holds on a busy machine. `--scenarios`
-selects a case: a new installation, a restored copy, default autovacuum or a
-candidate change. Some candidates alter the schema of the disposable database.
-The full run takes long, because the affected cases are quadratic. The result
-and its limits are in [the operations guide](../docs/OPERATIONS.md#planner-statistics-after-installing).
+Run the fresh-install baseline and default autovacuum cases with the server
+interpreter and PostgreSQL 16 binaries:
+
+```sh
+python -B -m benchmarks.fk_plan --pg-bin <bin> --out <file> --scenarios new autovacuum
+```
+
+The harness ingests through the application and reports PostgreSQL index entries
+and sequential rows read per span. Machine load can affect ingest pacing and
+when autoanalyze is observed. `--scenarios` also selects restores and candidate
+changes to the disposable database. The full run includes quadratic cases and
+can take a long time. See [results and limits](../docs/OPERATIONS.md#planner-statistics-after-installing).
 
 Unit tests are in `scripts/test_benchmarks.py` and `scripts/test_fk_plan.py`, run
 by CI with the other script tests.
