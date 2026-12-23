@@ -137,10 +137,42 @@ jobs:
       - name: Test if configured
         run: npm test --if-present
 
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and start the stack
+        run: make up
+      - name: Check the API and the dashboard
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8000/readyz
+          curl --fail --silent --show-error --output /dev/null \
+            --dump-header "$RUNNER_TEMP/headers" http://127.0.0.1:3000/traces
+          grep -i '^content-security-policy:' "$RUNNER_TEMP/headers"
+      - name: Check that no service runs as root
+        run: |
+          for service in db api dashboard; do
+            uid="$(docker compose exec -T "$service" id -u)"
+            printf '%s uid=%s\n' "$service" "$uid"
+            [[ "$uid" =~ ^[1-9][0-9]*$ ]]
+          done
+        env:
+          NOINXTRACE_UID: '1001'
+          NOINXTRACE_GID: '1001'
+      - name: Show logs after a failure
+        if: ${{ failure() }}
+        run: docker compose logs --no-color --tail 100
+        env:
+          NOINXTRACE_UID: '1001'
+          NOINXTRACE_GID: '1001'
+
   ci-ok:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [contracts, python-sdk, python-server, web]
+    needs: [contracts, python-sdk, python-server, web, compose]
     if: ${{ always() }}
     steps:
       - name: Require every check to succeed
@@ -149,8 +181,10 @@ jobs:
           PYTHON_SDK_RESULT: ${{ needs.python-sdk.result }}
           PYTHON_SERVER_RESULT: ${{ needs.python-server.result }}
           WEB_RESULT: ${{ needs.web.result }}
+          COMPOSE_RESULT: ${{ needs.compose.result }}
         run: |
-          printf 'contracts=%s\npython-sdk=%s\npython-server=%s\nweb=%s\n' \
-            "$CONTRACTS_RESULT" "$PYTHON_SDK_RESULT" "$PYTHON_SERVER_RESULT" "$WEB_RESULT"
+          printf 'contracts=%s\npython-sdk=%s\npython-server=%s\nweb=%s\ncompose=%s\n' \
+            "$CONTRACTS_RESULT" "$PYTHON_SDK_RESULT" "$PYTHON_SERVER_RESULT" "$WEB_RESULT" "$COMPOSE_RESULT"
           [[ "$CONTRACTS_RESULT" == success && "$PYTHON_SDK_RESULT" == success &&
-             "$PYTHON_SERVER_RESULT" == success && "$WEB_RESULT" == success ]]
+             "$PYTHON_SERVER_RESULT" == success && "$WEB_RESULT" == success &&
+             "$COMPOSE_RESULT" == success ]]

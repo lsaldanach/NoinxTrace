@@ -12,7 +12,7 @@ A repository administrator configures an **Active** branch ruleset under **Setti
 
 | Required check | Purpose |
 | --- | --- |
-| `ci-ok` | The NT-04 gate requires `contracts`, both `python-sdk` matrix jobs, `python-server`, and `web` to succeed. |
+| `ci-ok` | The NT-04 gate requires `contracts`, both `python-sdk` matrix jobs, `python-server`, `web` and `compose` to succeed. |
 | `workflow-policy` | Checks action pins, permissions declarations, and triggers. |
 | `dependency-review` | Reviews dependency changes and fails on known vulnerabilities at moderate severity or higher. |
 | `CodeQL (python)` | Completes Python code scanning analysis. |

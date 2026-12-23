@@ -32,6 +32,8 @@ There are no releases yet. Everything below is unreleased.
 
 ### Changed
 
+- The dashboard builds and runs on Node.js 26 LTS with TypeScript 7. The server image installs uvicorn from the lockfile, with hashes.
+- CI starts the Compose stack and checks the API, the dashboard and the container users. Lint adds the ruff `B` and `S` rules.
 - Recorded the verified local Compose walkthrough and replica startup, with a workaround for exhausted Docker address pools.
 - Dropped the unique constraint on `spans` that repeated its primary key; deduplication is unchanged (NT-50). Adds schema revision `0015_drop_span_unique`; upgrading locks `spans`, so stop writers first.
 
