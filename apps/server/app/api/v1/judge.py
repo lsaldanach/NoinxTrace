@@ -20,11 +20,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import datasets
-from app.api.http import ApiError, read_json_bytes
+from app.api.http import ApiError, outcome_unknown, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
 from app.api.v1.paid import cents, price_active, session_live
 from app.api.v1.read_access import not_found, read_transaction, summary_access
@@ -466,10 +465,6 @@ async def create_judgement(
         raise ApiError(503, "temporarily_unavailable") from None
     except AdmissionBusy:
         raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
-    except PoolTimeoutError:
-        raise ApiError(
-            503, "temporarily_unavailable", headers={"Retry-After": "5"}
-        ) from None
 
 
 async def _judge(
@@ -567,15 +562,18 @@ async def _judge(
         lease_duration=timedelta(seconds=LEASE_SECONDS),
     )
     send_deadline = asyncio.get_running_loop().time() + LEASE_SECONDS
-    job_id, lease = await jobs.dispatch_once(intent, key, dispatch_guard=dispatch_guard)
-    if lease is not None:
-        assert plan is not None
-        await _dispatch(
-            jobs, lease, request, run_id, body, plan, send_deadline=send_deadline
+    with outcome_unknown(request):
+        job_id, lease = await jobs.dispatch_once(
+            intent, key, dispatch_guard=dispatch_guard
         )
-    else:
-        await _require_run(request, project_id, run_id)
-    return await _handle(request, project_id, run_id, job_id)
+        if lease is not None:
+            assert plan is not None
+            await _dispatch(
+                jobs, lease, request, run_id, body, plan, send_deadline=send_deadline
+            )
+        else:
+            await _require_run(request, project_id, run_id)
+        return await _handle(request, project_id, run_id, job_id)
 
 
 async def _dispatch(

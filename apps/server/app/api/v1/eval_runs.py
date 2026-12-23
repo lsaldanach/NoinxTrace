@@ -11,7 +11,6 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.api.http import ApiError, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
@@ -166,10 +165,6 @@ async def create_run(request: Request, access: WriteAccess) -> JSONResponse:
         if runner is not None:
             runner.wake(access.project_id)
         raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
-    except PoolTimeoutError:
-        raise ApiError(
-            503, "temporarily_unavailable", headers={"Retry-After": "5"}
-        ) from None
     if runner is not None:
         runner.wake(access.project_id)
     return JSONResponse(
