@@ -1,4 +1,5 @@
 import { PromptDiff } from "@/components/PromptDiff";
+import { VisibleBidi } from "@/components/VisibleBidi";
 import { formatDuration, formatMinorUnits } from "@/lib/replay-view";
 import type { ReplayPreview, ReplayStatus, SpanSummary } from "@/lib/trace-api";
 
@@ -29,7 +30,7 @@ export function ReplayCompare({ id, span, preview, status, provider, model }: {
           <h4 id={`${id}-original`}>Original (unchanged)</h4>
           <dl>
             <div><dt>Output</dt><dd>{unavailable("The trace API exposes capture states only.")}</dd></div>
-            <div><dt>Provider and model</dt><dd><bdi>{span.provider ?? "Missing"}</bdi> / <bdi>{span.model ?? "Missing"}</bdi></dd></div>
+            <div><dt>Provider and model</dt><dd><bdi><VisibleBidi text={span.provider ?? "Missing"} /></bdi> / <bdi><VisibleBidi text={span.model ?? "Missing"} /></bdi></dd></div>
             <div><dt>Latency</dt><dd>{formatDuration(span.duration_ns)}</dd></div>
             <div><dt>Usage</dt><dd>{tokens(span.input_tokens)} in · {tokens(span.output_tokens)} out</dd></div>
             <div><dt>Cost</dt><dd>{unavailable("The trace API reports no per-span cost.")}</dd></div>
@@ -42,10 +43,10 @@ export function ReplayCompare({ id, span, preview, status, provider, model }: {
               <dt>Output</dt>
               <dd>
                 {result.output === null ? unavailable("The server withheld the output.")
-                  : <pre className="replay-output" tabIndex={0}>{result.output}</pre>}
+                  : <pre className="replay-output" dir="auto" tabIndex={0}><VisibleBidi text={result.output} /></pre>}
               </dd>
             </div>
-            <div><dt>Provider and model</dt><dd><bdi>{provider}</bdi> / <bdi>{model}</bdi></dd></div>
+            <div><dt>Provider and model</dt><dd><bdi><VisibleBidi text={provider} /></bdi> / <bdi><VisibleBidi text={model} /></bdi></dd></div>
             <div><dt>Latency</dt><dd>{unavailable("The replay API does not report latency.")}</dd></div>
             <div><dt>Usage</dt><dd>{tokens(result.input_tokens)} in · {tokens(result.output_tokens)} out</dd></div>
             <div>

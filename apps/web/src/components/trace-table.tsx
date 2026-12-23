@@ -68,12 +68,14 @@ export function TraceTable({ traces }: { traces: Trace[] }) {
             {visible.map((trace) => (
               <tr key={trace.id}>
                 <td>
-                  <button type="button" className="trace-open" aria-label={`Inspect ${trace.operation}, ${trace.id}`} onClick={() => {
+                  <button type="button" className="trace-open" onClick={() => {
                     setSelected(trace);
                     dialog.current?.showModal();
                   }}>
                     <span className="trace-operation-icon"><Activity size={16} aria-hidden="true" /></span>
-                    <span><strong>{trace.operation}</strong><small>{trace.service}</small></span>
+                    <span className="sr-only">Inspect </span>
+                    <span><strong><bdi>{trace.operation}</bdi></strong><small><bdi>{trace.service}</bdi></small></span>
+                    <span className="sr-only">{trace.id}</span>
                     <ArrowUpRight size={13} className="trace-arrow" aria-hidden="true" />
                   </button>
                 </td>
@@ -107,7 +109,7 @@ export function TraceTable({ traces }: { traces: Trace[] }) {
           <div className="dialog-header">
             <div>
               <p>Trace details</p>
-              <h2 id="trace-dialog-title">{selected?.operation}</h2>
+              <h2 id="trace-dialog-title"><bdi>{selected?.operation}</bdi></h2>
             </div>
             <form method="dialog">
               <Button type="submit" variant="ghost" className="square-button" aria-label="Close trace details" autoFocus><X aria-hidden="true" /></Button>
@@ -118,13 +120,13 @@ export function TraceTable({ traces }: { traces: Trace[] }) {
               <dl className="trace-description">
                 <div><dt>Trace ID</dt><dd><code>{selected.id}</code></dd></div>
                 <div><dt>Status</dt><dd><StatusBadge status={selected.status} /></dd></div>
-                <div><dt>Service</dt><dd>{selected.service}</dd></div>
+                <div><dt>Service</dt><dd><bdi>{selected.service}</bdi></dd></div>
                 <div><dt>Duration</dt><dd>{formatDuration(selected.durationMs)}</dd></div>
                 <div><dt>Started</dt><dd>{formatTime(selected.startedAt)} UTC</dd></div>
                 <div><dt>Spans</dt><dd>{selected.spans}</dd></div>
                 <div><dt>Tokens</dt><dd>{formatCount(selected.tokens)}</dd></div>
               </dl>
-              {selected.failure && <p className="dialog-error">{selected.failure}</p>}
+              {selected.failure && <p className="dialog-error" dir="auto">{selected.failure}</p>}
             </>
           )}
         </div>

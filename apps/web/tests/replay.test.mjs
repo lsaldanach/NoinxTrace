@@ -34,7 +34,7 @@ function installDouble(projectA, projectB, trace, spans, hostile) {
     actual_minor_units: state === "succeeded" ? 1 : null,
     result: state === "succeeded" ? {
       source_trace_id: trace, actor_id: projectA, preview_hash: "d".repeat(64), price_id: projectA,
-      created_at: "2026-12-18T10:01:00.000000Z", prompt, output: hostile, input_tokens: 5, output_tokens: 7,
+      created_at: "2026-12-18T10:01:00.000000Z", prompt, output: hostile + " \u2067text\u2069", input_tokens: 5, output_tokens: 7,
     } : null,
   });
   window.fetch = async (path, options = {}) => {
@@ -268,13 +268,17 @@ test("model replay in Chromium", {
   await t.test("a double click confirms once and shows both sides without touching the source", async () => {
     await ready();
     await evaluate("api.confirmDelay = true");
-    await previewed();
+    const prompt = "Say hello \u202epolitely\u202c";
+    await previewed(prompt);
+    assert.equal(await evaluate("api.previews[0].body.prompt"), prompt);
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.prompt-diff-body .bidi-control'), (node) => node.dataset.codepoint)"), ["⟨U+202E⟩", "⟨U+202C⟩"]);
     assert.ok(await evaluate(fits));
     await evaluate("(() => { const confirm = button('Confirm and send'); confirm.click(); confirm.click(); })()");
     await waitFor("hasText('Replay succeeded')");
     // The heading appears before the result content is read.
     await waitFor("document.querySelector('.replay-compare')");
     assert.equal(await evaluate("api.confirms.length"), 1);
+    assert.equal(await evaluate("api.confirms[0].body.prompt"), prompt);
     assert.equal(await evaluate("api.confirms[0].key === api.previews[0] && 0 || api.confirms[0].key"), "0".repeat(31) + "1");
     assert.equal(await evaluate("api.confirms[0].token.startsWith(api.confirms[0].key)"), true);
     assert.deepEqual(await evaluate("api.other"), []);
@@ -294,6 +298,8 @@ test("model replay in Chromium", {
     assert.match(compare, /Latency\s*Not available\. The replay API does not report latency\./);
     assert.match(compare, /Cost\s*USD 0\.01 \(ceiling USD 0\.02\)/);
     assert.ok(compare.includes(hostile));
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.replay-output .bidi-control'), (node) => getComputedStyle(node, '::before').content)"), ['"⟨U+2067⟩"', '"⟨U+2069⟩"']);
+    assert.equal(await evaluate("(() => { const selection = getSelection(); selection.selectAllChildren(document.querySelector('.replay-output')); const text = selection.toString(); selection.removeAllRanges(); return text; })()"), hostile + " \u2067text\u2069");
     assert.equal(await evaluate("document.querySelector('.replay-output img, .replay-output a, .replay-output script')"), null);
     assert.equal(await evaluate("window.pwned"), undefined);
     await privateState();
@@ -387,7 +393,7 @@ test("model replay in Chromium", {
   });
 
   await t.test("an interrupted sign-out keeps the replay page locked", async () => {
-    await evaluate("sessionStorage.setItem('noinxtraceLogoutPending', '1')");
+    await evaluate("localStorage.setItem('noinxtraceLogoutPending:fixture', 'interrupted')");
     try {
       await send("Page.navigate", { url: `${origin}/traces/replay?project=${projectA}&trace=${trace}&span=${spans.ok}` });
       await waitFor("window.api && hasText('Sign-out was interrupted')");
@@ -395,7 +401,7 @@ test("model replay in Chromium", {
       assert.equal(await evaluate("document.querySelector('textarea')"), null);
       assert.deepEqual(await evaluate("api.previews"), []);
     } finally {
-      await evaluate("sessionStorage.removeItem('noinxtraceLogoutPending')");
+      await evaluate("localStorage.removeItem('noinxtraceLogoutPending:fixture')");
     }
   });
 

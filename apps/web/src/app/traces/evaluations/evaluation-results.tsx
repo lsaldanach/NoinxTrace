@@ -1,3 +1,4 @@
+import { VisibleBidi } from "@/components/VisibleBidi";
 import type { CaseOutcome, DatasetCase, EvaluationPage } from "@/lib/evaluation-api";
 
 const outcomeLabels: Record<CaseOutcome, string> = {
@@ -55,8 +56,8 @@ function Evaluations({ title, result, missing, compared }: {
             const changed = prior && (prior.status !== row.status || prior.code !== row.code);
             return (
               <li key={index}>
-                <bdi>{row.kind}</bdi> v{row.version} · {outcomeLabels[row.status]}
-                {row.code && <> · <bdi>{row.code}</bdi></>}
+                <bdi><VisibleBidi text={row.kind} /></bdi> v{row.version} · {outcomeLabels[row.status]}
+                {row.code && <> · <bdi><VisibleBidi text={row.code} /></bdi></>}
                 {changed && <strong> · Changed</strong>}
               </li>
             );
@@ -91,11 +92,11 @@ export function CaseComparison({ datasetCase, result, baseline, unscored }: {
           <div className="replay-columns">
             <section>
               <h4>Input</h4>
-              <pre className="replay-output" tabIndex={0} aria-label={`Case ${datasetCase.position} input`}><bdi>{datasetCase.values.input}</bdi></pre>
+              <pre className="replay-output" dir="auto" tabIndex={0} aria-label={`Case ${datasetCase.position} input`}><VisibleBidi text={datasetCase.values.input} /></pre>
             </section>
             <section>
               <h4>Expected output</h4>
-              <pre className="replay-output" tabIndex={0} aria-label={`Case ${datasetCase.position} expected output`}><bdi>{datasetCase.values.expected}</bdi></pre>
+              <pre className="replay-output" dir="auto" tabIndex={0} aria-label={`Case ${datasetCase.position} expected output`}><VisibleBidi text={datasetCase.values.expected} /></pre>
             </section>
           </div>
         )}

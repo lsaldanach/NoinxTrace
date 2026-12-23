@@ -333,6 +333,7 @@
 .review-values .replay-columns { margin-top: 0; }
 .prompt-diff { display: grid; gap: 8px; margin: 0; }
 .prompt-diff figcaption { font-weight: 650; }
+.bidi-control::before { content: attr(data-codepoint); }
 .prompt-diff ins { background: #dff4eb; color: #16694f; text-decoration: underline; }
 .prompt-diff del { background: #fbe7ec; color: #a42940; text-decoration: line-through; }
 .prompt-diff summary { min-height: 40px; align-content: center; cursor: pointer; font-weight: 650; }

@@ -164,7 +164,7 @@ test("evaluation review uses scoped pages and supports keyboard-only comparison"
   assert.match(await evaluate("document.querySelectorAll('summary')[2].innerText"), /Passed → Skipped · Regression/);
   assert.match(await evaluate("document.querySelectorAll('summary')[3].innerText"), /Passed → Errored · Regression/);
   await summary(0);
-  assert.equal(await evaluate(`Array.from(document.querySelectorAll('details[open] pre bdi')).some((node) => node.textContent.includes(${JSON.stringify(literal)}))`), true);
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('details[open] pre')).some((node) => node.textContent.includes(${JSON.stringify(literal)}))`), true);
   await findText("[REDACTED]");
   assert.equal(await evaluate("document.querySelector('details[open] img, details[open] a, details[open] script') === null"), true);
   await summary(1);
