@@ -260,10 +260,10 @@ Docker can DNAT published ports before the routing decision, so forwarded traffi
 
 | Layer | Setting | Status |
 | --- | --- | --- |
-| API process | `--no-access-log`. The error middleware logs only the exception type and a request ID. The ingest key service logs only a short public ID prefix. A synthetic marker placed in the query string and body of ingest requests did not appear in the server output. | **Verified** (config and run) |
+| API process | `--no-access-log`. The error middleware logs only the exception type and a request ID. It writes logins, throttling and ingest key changes with opaque IDs: the principal, the project and a short public ID prefix. It never logs a submitted username, a password or a key. A synthetic marker placed in the query string and body of ingest requests did not appear in the server output. | **Verified** (config and run) |
 | Dashboard | Its output was not inspected. Cap its size with the `logging` block in 1.2, treat it as sensitive and do not forward it to a third party. | **Proposed** |
 | Proxy | The `noinxtrace_minimal` access format logs time, address, method, path without query, status, size and duration. nginx error logs can include the request line (with query), host and referrer. Use `crit` to reduce exposure, restrict access and retention, and treat error logs as sensitive at every level. | **Proposed** |
-| Container output | Docker keeps stdout and stderr on the host. Rotate it with the `logging` block and treat it as sensitive. | **Proposed** |
+| Container output | Docker keeps stdout and stderr on the host. The Compose files keep three files of 10 MB per service. Copy the events elsewhere if you need a longer history, and treat them as sensitive. | **Verified** by config |
 | PostgreSQL | The stack sets no logging parameter. PostgreSQL 16.2 defaults to `log_min_messages = warning` and `log_statement = none`. `log_min_error_statement` can still log failed SQL text, so keep plaintext credentials out of SQL (2.6) and treat database logs as sensitive. The container image was not inspected. | **Verified** (historical 16.2 defaults check); **Proposed** (log handling) |
 
 A client address in the proxy log can be personal data. Set its retention to what abuse handling needs.

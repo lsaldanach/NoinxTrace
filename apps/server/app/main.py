@@ -5,6 +5,7 @@ so a bad pepper, origin list or cookie setting stops the process at startup.
 Run it with an ASGI server factory, for example ``app.main:create_app``.
 """
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -53,6 +54,23 @@ from app.evaluation.runner import EvalRunner
 from app.provider_gateway import Gateway, load_gateway
 
 
+def enable_event_log(name: str = "noinxtrace") -> None:
+    """Send security events to stderr unless the process already set up logging.
+
+    Uvicorn configures only its own loggers, so without this Python drops every
+    login and key event below WARNING.
+    """
+    events = logging.getLogger(name)
+    if events.level == logging.NOTSET:
+        events.setLevel(logging.INFO)
+    if not events.hasHandlers():
+        handler = logging.StreamHandler()
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+        )
+        events.addHandler(handler)
+
+
 def create_app(
     *,
     settings: AuthSettings | None = None,
@@ -63,6 +81,7 @@ def create_app(
     evaluation_autostart: bool | None = None,
 ) -> FastAPI:
     """Build the application. Arguments exist for tests; production reads the environment."""
+    enable_event_log()
     settings = settings or load_auth_settings()
     peppers = peppers or load_peppers()
     replay_gateway = replay_gateway if replay_gateway is not None else load_gateway()
