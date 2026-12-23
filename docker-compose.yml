@@ -1,6 +1,7 @@
 {
   "services": {
     "db": {
+      "pids_limit": 200,
       "image": "postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811",
       "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
       "logging": {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}},
@@ -27,6 +28,7 @@
       }
     },
     "migrate": {
+      "pids_limit": 100,
       "image": "${COMPOSE_PROJECT_NAME}-server:local",
       "build": "./apps/server",
       "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
@@ -51,6 +53,7 @@
       }
     },
     "api": {
+      "pids_limit": 200,
       "image": "${COMPOSE_PROJECT_NAME}-server:local",
       "build": "./apps/server",
       "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
@@ -77,6 +80,7 @@
       }
     },
     "dashboard": {
+      "pids_limit": 200,
       "build": {
         "context": "./apps/web",
         "args": {"NOINXTRACE_API_ORIGIN": "http://api:8000"}

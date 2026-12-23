@@ -19,6 +19,35 @@ class ComposeTests(unittest.TestCase):
         )
         cls.services = cls.config["services"]
 
+    def test_process_limits_in_base_and_overlays(self):
+        expected = {"db": 200, "migrate": 100, "api": 200, "dashboard": 200}
+        self.assertEqual(
+            {name: service["pids_limit"] for name, service in self.services.items()},
+            expected,
+        )
+        for overlay, added in (
+            (
+                "docker-compose.replicas.yml",
+                {"api-replica": 200, "runner": 200, "entry": 100},
+            ),
+            ("docker-compose.provider.yml", {}),
+        ):
+            with self.subTest(overlay=overlay):
+                services = json.loads((ROOT / overlay).read_text(encoding="utf-8"))[
+                    "services"
+                ]
+                effective = {
+                    name: {**self.services.get(name, {}), **services.get(name, {})}
+                    for name in self.services.keys() | services.keys()
+                }
+                self.assertEqual(
+                    {
+                        name: service["pids_limit"]
+                        for name, service in effective.items()
+                    },
+                    expected | added,
+                )
+
     def test_loopback_ports_and_database_isolation(self):
         published = set()
         for name, service in self.services.items():
