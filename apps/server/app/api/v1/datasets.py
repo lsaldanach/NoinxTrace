@@ -13,7 +13,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import datasets
-from app.api.http import ApiError, read_json_bytes
+from app.api.http import ApiError, outcome_unknown, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
 from app.api.v1.read_access import (
     content_access,
@@ -79,9 +79,10 @@ async def _body[Model: BaseModel](request: Request, model: type[Model]) -> Model
 
 @asynccontextmanager
 async def _write_transaction(
-    request: Request, access: ProjectAccess
+    request: Request, access: ProjectAccess, *, retry_commit_timeout: bool = True
 ) -> AsyncIterator[AsyncSession]:
     context = get_context(request)
+    committing = False
     try:
         async with context.session_factory() as db, db.begin():
             await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
@@ -91,11 +92,12 @@ async def _write_transaction(
             if not is_allowed(Action.CREATE_DATASET, Credential.SESSION, role):
                 raise not_found()
             yield db
+            committing = True
     except DBAPIError as error:
         state = getattr(error.orig, "sqlstate", None)
         if state == "40001":
             raise ApiError(409, "revision_conflict") from None
-        if state == "57014":
+        if state == "57014" and (retry_commit_timeout or not committing):
             raise ApiError(
                 503, "temporarily_unavailable", headers={"Retry-After": "5"}
             ) from None
@@ -114,8 +116,14 @@ async def _write_transaction(
 async def create_dataset(request: Request, access: WriteAccess) -> JSONResponse:
     payload = await _body(request, DatasetRequest)
     dataset_id = uuid4()
-    async with _write_transaction(request, access) as db:
-        db.add(Dataset(id=dataset_id, project_id=access.project_id, name=payload.name))
+    with outcome_unknown(request):
+        async with _write_transaction(
+            request, access, retry_commit_timeout=False
+        ) as db:
+            db.add(
+                Dataset(id=dataset_id, project_id=access.project_id, name=payload.name)
+            )
+            await db.flush()
     return JSONResponse(
         {"dataset_id": str(dataset_id), "name": payload.name}, status_code=201
     )

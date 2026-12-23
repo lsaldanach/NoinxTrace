@@ -61,8 +61,8 @@ def error_response(request: Request, error: ApiError) -> JSONResponse:
 def outcome_unknown(request: Request) -> Iterator[None]:
     """Report an outage without ``Retry-After`` where a repeat is not safe.
 
-    Either a provider may already have been billed, or a commit may have issued a
-    credential whose secret was never returned.
+    A provider may already have billed the request, or a non-idempotent write
+    may have committed.
     """
     try:
         yield

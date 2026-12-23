@@ -1,6 +1,7 @@
 """Dataset contract and dashboard authorization tests without PostgreSQL."""
 
 import json
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
@@ -10,7 +11,9 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from asyncpg import ConnectionDoesNotExistError, QueryCanceledError
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from app.api.v1 import read_access
 from app.core.authorization import Role
@@ -45,6 +48,9 @@ class StubSession:
 
     def add(self, dataset):
         assert dataset.project_id == PROJECT
+
+    async def flush(self):
+        pass
 
 
 @pytest.fixture
@@ -122,6 +128,56 @@ def test_role_matrix(dashboard, role, status):
             "revision_id": str(REVISION),
             "version": 1,
         }
+
+
+@pytest.mark.parametrize(
+    "failure,retry_after",
+    [("flush", "5"), ("commit", None), ("acknowledgement", None)],
+)
+def test_create_dataset_outage_respects_commit_boundary(
+    dashboard, monkeypatch, failure, retry_after
+):
+    client, _ = dashboard
+    committed = []
+    timeout = DBAPIError(None, None, QueryCanceledError("synthetic timeout"))
+
+    def add(self, dataset):
+        self.pending = dataset
+
+    async def flush(self):
+        if failure == "flush":
+            raise timeout
+
+    @asynccontextmanager
+    async def begin(self):
+        yield
+        if not hasattr(self, "pending"):
+            return
+        if failure == "commit":
+            raise timeout
+        committed.append(self.pending)
+        raise OperationalError(
+            None,
+            None,
+            ConnectionDoesNotExistError("synthetic lost commit response"),
+            connection_invalidated=True,
+        )
+
+    monkeypatch.setattr(StubSession, "add", add)
+    monkeypatch.setattr(StubSession, "flush", flush)
+    monkeypatch.setattr(StubSession, "begin", begin)
+    response = client.post(
+        "/v1/datasets", params=QUERY, headers=HEADERS, json={"name": "Demo"}
+    )
+    assert response.status_code == 503
+    assert response.headers.get("retry-after") == retry_after
+    assert response.json() == {
+        "code": "temporarily_unavailable",
+        "request_id": response.headers["x-request-id"],
+    }
+    assert [dataset.name for dataset in committed] == (
+        ["Demo"] if failure == "acknowledgement" else []
+    )
 
 
 @pytest.mark.parametrize(
