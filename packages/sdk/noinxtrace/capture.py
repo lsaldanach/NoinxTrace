@@ -29,7 +29,18 @@ _RESERVED_PREFIXES = (
     "budget",
     "job",
 )
-_SECRET_KEYS = ("authorization", "apikey", "token", "secret", "password", "cookie")
+_SECRET_KEYS = (
+    "authorization",
+    "apikey",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "cookie",
+    "credential",
+    "privatekey",
+    "sessionid",
+)
 _RAW_SOURCE_KEYS = {
     "env",
     "environ",
@@ -43,7 +54,9 @@ _RAW_SOURCE_KEYS = {
 _SECRET_TEXT = re.compile(
     r"\bbearer[ \t]+[a-z0-9._~+/=-]+"
     r"|\b(?:sk|pk|api[_-]?key|token|secret)[_-][a-z0-9_-]{8,}"
-    r"|\beyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+"
+    # A JWT: look for "eyJ" once per run, not at every start inside the run.
+    r"|(?<![a-z0-9_-])(?=[a-z0-9_-]*?\beyJ[a-z0-9_-])"
+    r"[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+"
     r"|\bnxt_[0-9a-f]{32}_"
     r"|\bAKIA[0-9A-Z]{16}\b"
     r"|\b(?:gh[oprsu]|github_pat)_[a-z0-9_]{20,}"
@@ -52,7 +65,14 @@ _SECRET_TEXT = re.compile(
     # Also covers DB_PASSWORD=x and quoted, possibly escaped, JSON keys.
     r"|(?<![a-z0-9])(?:api[_ -]?key|token|secret|passw(?:or)?d)"
     r"(?:\\{0,4}[\"'])?[ \t]*[:=][ \t]*\S"
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|\brk_(?:live|test)_[a-z0-9]{8,}"
+    # URL user information with a password; the user name may be empty. Each
+    # attempt starts at "://" and stops at the next slash, so scans stay linear.
+    r"|(?<=[a-z0-9+.-])://[^\s/:@]*:[^\s/@]+@"
+    # A digit, +, / or a lower-to-upper step tells base64 apart from prose.
+    r"|\bbasic[ \t]+(?=(?-i:[A-Za-z0-9+/]*(?:[0-9+/]|[a-z][A-Z])))"
+    r"[a-z0-9+/]{12,}",
     re.ASCII | re.IGNORECASE,
 )
 
