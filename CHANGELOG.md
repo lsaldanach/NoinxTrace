@@ -25,6 +25,7 @@ There are no releases yet. Everything below is unreleased.
 - Apache 2.0 license.
 - Governance and repository files: `CODE_OF_CONDUCT.md`, `GOVERNANCE.md`, `SUPPORT.md`, this changelog, `.github/CODEOWNERS`, Dependabot configuration, issue template configuration, a development task template and `docs/AGENT-WORKFLOW.md`.
 - Integrated trust boundary suite over every API route, two projects and every role, a scan of the built web assets, and a draft [security boundary review](docs/SECURITY-REVIEW.md) (NT-32). The hardening guide now lists the replay and evaluation-review routes the dashboard forwards, and its proxy example limits replay requests.
+- SDK release preparation: a publishing workflow with a manual dry run, a wheel and sdist check with digests, the license file inside the SDK distributions, and a [release checklist and support policy](docs/RELEASE.md) (NT-33). Nothing is published and the registry setup is pending.
 
 ### Changed
 

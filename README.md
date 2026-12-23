@@ -93,6 +93,7 @@ examples that need no stack.
 | Plan capacity, recovery and maintenance | [Operations and sustainability](docs/OPERATIONS.md) |
 | Decide when and how to scale | [Scaling path](docs/SCALING.md) |
 | Coordinate agents and contributors in parallel | [Agent workflow](docs/AGENT-WORKFLOW.md) |
+| Prepare an SDK release or check what is supported | [Release and support](docs/RELEASE.md) |
 | Understand project decisions and conduct | [Governance](GOVERNANCE.md) and [code of conduct](CODE_OF_CONDUCT.md) |
 
 The SDK targets bounded overhead and best-effort delivery. A full queue can lose spans. Raw prompts and responses require explicit capture permission. See the [measurement plan](docs/OPERATIONS.md) before making performance claims.

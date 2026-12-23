@@ -56,6 +56,7 @@ NoinxTrace/
 │   ├── CAPACITY.md
 │   ├── CONTRACTS.md
 │   ├── OPERATIONS.md
+│   ├── RELEASE.md
 │   ├── ROADMAP.md
 │   ├── SCALING.md
 │   ├── SECURITY-REVIEW.md
@@ -100,6 +101,7 @@ NoinxTrace/
 - [Examples](../examples/README.md) in `examples/`
 - [Load harness](../benchmarks/README.md) in `benchmarks/`
 - [Partitioning experiment](../benchmarks/partitioning/README.md) in `benchmarks/partitioning/`
+- [SDK release](RELEASE.md) checks in `scripts/` and `.github/workflows/publish-pypi.yml`
 
 ## Ownership rules
 
