@@ -7,10 +7,11 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ValidationError
-from sqlalchemy.exc import InterfaceError, OperationalError
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.db.errors import is_database_unavailable
 
 logger = logging.getLogger("noinxtrace.http")
 
@@ -83,7 +84,9 @@ class RequestContextMiddleware:
 
 
 class UnhandledErrorMiddleware:
-    """Turn any uncaught exception into the contract's 500, and never re-raise.
+    """Turn any uncaught exception into a contract error, and never re-raise.
+
+    An unavailable database is a retryable 503. Everything else is a 500.
 
     Starlette's own outermost handler re-raises after it answers, so the ASGI
     server would log a traceback whose text can carry request values. This
@@ -111,14 +114,21 @@ class UnhandledErrorMiddleware:
             await self.app(scope, receive, tracking_send)
         except Exception as error:  # noqa: BLE001 - nothing may escape with its text
             request = Request(scope)
+            unavailable = is_database_unavailable(error)
             logger.error(
-                "unhandled error request_id=%s type=%s",
+                "%s request_id=%s type=%s",
+                "database unavailable" if unavailable else "unhandled error",
                 request_id_of(request),
                 type(error).__name__,
             )
             if started:
                 return
-            response = error_response(request, ApiError(500, "temporarily_unavailable"))
+            failure = (
+                ApiError(503, "temporarily_unavailable", headers={"Retry-After": "5"})
+                if unavailable
+                else ApiError(500, "temporarily_unavailable")
+            )
+            response = error_response(request, failure)
             await response(scope, receive, send)
 
 
@@ -216,16 +226,3 @@ def install_error_handlers(app: FastAPI) -> None:
     async def handle_validation(request: Request, error: RequestValidationError):
         # The default body echoes the rejected input, which could be a secret.
         return error_response(request, ApiError(400, "malformed_json"))
-
-    @app.exception_handler(OperationalError)
-    @app.exception_handler(InterfaceError)
-    async def handle_database_unavailable(request: Request, error: Exception):
-        logger.error(
-            "database unavailable request_id=%s type=%s",
-            request_id_of(request),
-            type(error).__name__,
-        )
-        return error_response(
-            request,
-            ApiError(503, "temporarily_unavailable", headers={"Retry-After": "5"}),
-        )
