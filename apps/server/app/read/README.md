@@ -68,7 +68,7 @@ with `NOINXTRACE_SEARCH_MAX_CONCURRENT_PER_PROJECT` (1–32).
   stranger, an unknown project and a project without the opt-in all receive the
   same `404 forbidden`. Roles and the opt-in are rechecked on every page.
 * The project must opt in. An administrator on the host runs
-  `py -m app.cli set-search --project-id <uuid> --enable`. Turning it off with
+  `python -m app.cli set-search --project-id <uuid> --enable`. Turning it off with
   `--disable` deletes every projected row of that project in one transaction.
 * Only the projection `span_search_text` is searched. It holds one row per span
   field: `captured` and `truncated` text that arrived with its value, strings

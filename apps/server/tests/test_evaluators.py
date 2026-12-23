@@ -1,4 +1,4 @@
-"""Synthetic fixtures for the offline NT-25 evaluator boundary."""
+"""Synthetic fixtures for the offline evaluator boundary."""
 
 from dataclasses import asdict
 

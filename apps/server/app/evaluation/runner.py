@@ -1,6 +1,6 @@
 """Execute queued regression runs with bounded CPU, outside the event loop.
 
-Claiming, authorization and settlement belong to the NT-21 job service. This
+Claiming, authorization and settlement belong to the job service. This
 module adds what the evaluators leave to a caller: it re-authorizes snapshot
 reads, counts every position in the denominator, records evaluator versions,
 runs the scoring on a small thread pool under a wall-clock allowance and writes

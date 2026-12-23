@@ -100,7 +100,7 @@ The three examples ran in 0.8 to 1.2 seconds each, on Windows 11 with Python
 3.14 and the SDK from this checkout, measured as wall-clock time of three runs
 each. This excludes installing Python and the SDK. The
 [Compose walkthrough](../docs/LOCAL-COMPOSE.md#verified-walkthrough) also verified
-the demo and seed recipes. Clean setup and seed duration are still unmeasured.
+the demo and seed recipes.
 
 The [smoke test](../packages/sdk/tests/test_examples.py) runs every example in a
 subprocess with no provider variables, checks the trace ID and that no

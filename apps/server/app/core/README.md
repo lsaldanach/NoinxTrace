@@ -4,9 +4,12 @@
 
 This package owns settings, session and key checks, authorization, encryption and operational metrics. Batch admission is in `app.ingest.quota` and `app.db.admission`. Provider policy and transport live in `app.provider_gateway`.
 
+Invalid settings stop startup. Logs never carry credentials, URLs containing
+secrets or captured payloads.
+
 ## Ingest keys
 
-`ingest_keys.py` implements the key service from [NT-35](https://github.com/lsaldanach/NoinxTrace/issues/42). The [key administration routes](../api/v1/README.md#implemented-routes) use this service after validating the dashboard session and project role. Writes also check origin and CSRF.
+`ingest_keys.py` implements the key service. The [key administration routes](../api/v1/README.md#implemented-routes) use this service after validating the dashboard session and project role. Writes also check origin and CSRF.
 
 A key has the form `nxt_<public id>_<secret>`: a 32-character lowercase hex lookup ID from `secrets.token_hex(16)` and a 64-character hex secret from `secrets.token_hex(32)` (256 bits). Parsing is strict and returns nothing for any other shape.
 
@@ -134,7 +137,3 @@ The registry does not expose job series.
 `crypto.py` holds the AES-256-GCM sealing, key wrapping and loading of
 `NOINXTRACE_KEKS` or `NOINXTRACE_KEKS_FILE`. Its errors carry no key material or
 captured text. See [encryption](../../../../docs/ENCRYPTION.md).
-
-## Review checkpoint
-
-Fail closed on invalid settings. Never log credentials, URLs containing secrets or captured payloads.

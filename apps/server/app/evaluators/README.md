@@ -23,7 +23,7 @@ assert result.status == "pass"
 
 ### Exact match
 
-`exact_match` compares a candidate with the NT-24 case's decoded
+`exact_match` compares a candidate with the dataset case's decoded
 `expected_output`. Both sides accept JSON values. JSON null is a valid
 reference. Arrays preserve order, object member order is irrelevant, and
 booleans are distinct from numbers. Integer and fractional representations

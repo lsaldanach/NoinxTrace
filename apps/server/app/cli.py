@@ -1,8 +1,7 @@
 """Host-side commands, including ``bootstrap``, ``set-password`` and ``regress``.
 
-Run them as ``py -m app.cli <command>``.
-
-Run them with ``NOINXTRACE_DATABASE_URL`` set to the schema owner, on the host.
+Run them on the host as ``python -m app.cli <command>``, with
+``NOINXTRACE_DATABASE_URL`` set to the schema owner.
 The password is typed at a hidden prompt or generated and printed once to the
 terminal. It never appears in arguments, the environment, files or logs.
 ``set-search`` switches the opt-in text projection of one project.

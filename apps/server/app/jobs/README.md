@@ -1,6 +1,6 @@
 # Durable jobs
 
-NT-21 provides a PostgreSQL service for replay, evaluation and the model judge.
+This package provides a PostgreSQL job service for replay, evaluation and the model judge.
 Replay and judge requests call a provider inline and share the dispatch slots.
 The callers supply authorized intent, immutable source and grant IDs,
 canonical request digests, and spend ceilings. Keep confirmation, result

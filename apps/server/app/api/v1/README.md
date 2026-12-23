@@ -17,18 +17,23 @@ Validate caller, scope, media type and resource limits before passing data to do
 | `POST /otlp/v1/traces` | bearer ingest key | Map and commit an OTLP batch when the [optional adapter](../../../../../docs/INTEGRATIONS-OTLP.md) is enabled. |
 | `GET /v1/traces` | cookie, viewer or above | List trace summaries with structured filters. |
 | `GET /v1/traces/{trace_id}` | cookie, viewer or above | Inspect one trace summary and a page of span metadata. |
+| `DELETE /v1/projects/{id}/traces/{trace_id}` | cookie, administrator, origin and CSRF | Request [deletion of one trace](../../../../../docs/OPERATIONS.md#retention-and-deletion) (202). |
 | `POST /v1/traces/search?project_id=` | cookie, operator or above on an opted-in project; origin and CSRF | Scoped search of permitted prompt and response text. Terms travel in the body only. See [search](../../read/README.md#prompt-and-response-search). |
 | `POST /v1/datasets?project_id=` and `POST /v1/datasets/{id}/revisions?project_id=` | cookie, operator or admin, origin and CSRF | Create a dataset and publish a bounded revision. Capture sources also require content access. |
 | `GET /v1/datasets/{id}/revisions/{revision_id}?project_id=` | cookie, project member | Read an exact [dataset revision](../../../../../docs/CONTRACTS.md#dataset-revisions), with captured values visible by policy. |
 | `GET /v1/metrics` | cookie, viewer or above | Trace timing, leaf usage and spend by price version and currency. |
 | `POST /v1/replay/preview`, `POST /v1/replay`, `GET /v1/replay/{id}` | cookie, operator or admin with project opt-in; writes need Origin and CSRF | Preview and confirm a single text-only model replay, then read its status. |
 | `POST /v1/eval-runs?project_id=`, `GET /v1/eval-runs/{id}?project_id=`, `POST /v1/eval-runs/{id}/cancel?project_id=` | cookie; operator or admin to submit and cancel (the creator or an admin cancels), any member reads; writes need Origin and CSRF | Queue an offline regression run, read its verdict and paged per-case statuses, cancel it before a worker claims it. See [evaluation runs](../../evaluation/README.md). |
+| `GET /v1/eval-runs/{id}/judgements?project_id=` | cookie, project member | List the advisory [model judge](../../evaluation/README.md#model-judge) requests of a run and their results. |
+| `POST /v1/eval-runs/{id}/judgements?project_id=` | cookie, operator or admin, origin and CSRF, `Idempotency-Key`; the project needs an approved judge model and budget | Send one case of a finished run to the model judge and return its handle (202). |
+| `GET /healthz`, `GET /readyz` (also `HEAD`) | none | Plain-text liveness, and readiness against the database schema revision (`200` or `503`). |
 
 `deps.py` provides `ingest_principal` (bearer key only), `dashboard_session` and
 `project_access(action)`. Every response carries
-`Cache-Control: no-store`, a server-assigned `X-Request-ID` and
-`X-Content-Type-Options: nosniff`. Error bodies have `code` and `request_id`,
-with an optional public schema `pointer` on ingestion errors. Project and key
+`Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and all but the
+probes carry a server-assigned `X-Request-ID`. Error bodies have `code` and
+`request_id`, with an optional public schema `pointer` on ingestion errors. They
+carry no SQL, stack traces or provider credentials. Project and key
 routes return `403 forbidden` for foreign projects and insufficient roles. A state conflict on a
 key returns `409` with code `forbidden`, and a body that fails validation returns
 `400 malformed_json`. The contract has no `not_found`, `conflict` or
@@ -143,7 +148,7 @@ The list returns `traces` and `next_cursor`, ordered by descending
 | `started_from`, `started_before` | Inclusive lower and exclusive upper trace start in UTC with a `Z` suffix. The range is at most 31 days, within 2000–2099. One bound selects up to 31 days adjacent to that bound. The default is the 31 days before the first page request. |
 | `status` | A span has status `success`, `error` or `cancelled`. |
 | `model` | A span has this exact model label (up to 128 characters). |
-| `attributes` | URL-encoded JSON object with one or both of `environment` and `service.name`, each an exact string value of 1–128 characters. All specified entries must be contained in the span's stored JSONB. NT-09 drops incoming attributes, so the filter matches only rows with retained attributes. |
+| `attributes` | URL-encoded JSON object with one or both of `environment` and `service.name`, each an exact string value of 1–128 characters. All specified entries must be contained in the span's stored JSONB. Ingestion drops incoming attributes, so the filter matches only rows with retained attributes. |
 
 When combined, `status`, `model` and `attributes` must match the same span.
 Trace summaries include start and update timestamps, span and error counts,
@@ -168,6 +173,7 @@ invalid or revoked keys return `401 unauthenticated`. A `200` is sent after the
 span transaction commits. Retry the same spans after response loss or a transient
 failure. Reusing a span ID with different content returns `409 span_conflict`
 for the whole batch.
+The server tests check ingestion against the published contract fixtures.
 
 The storage policy retains span metadata and event names and offsets. It masks
 capture values, drops span and event attribute objects, and keeps `omitted` and
@@ -204,8 +210,9 @@ worker stops reading without opening a span transaction. Both cases return
   serialized per project. See
   [replicas](../../../../../docs/OPERATIONS.md#run-more-than-one-api-instance).
 - Bearer verification touches the database before quota admission. Configure
-  pre-authentication rate limiting at the edge proxy. Operator guidance is
-  tracked in [NT-43](https://github.com/lsaldanach/NoinxTrace/issues/50).
+  pre-authentication rate limiting at the edge proxy. The
+  [hardening guide](../../../../../docs/HARDENING.md#13-reverse-proxy-example)
+  has a reverse proxy example.
 
 Apply schema revision `0004_ingest_fingerprint` before starting this route. A span
 written before that revision has no fingerprint and a retry for its ID returns
@@ -217,14 +224,15 @@ applies to new writes at that point.
 
 ## Ingest key routes
 
-NT-06 mounts the project administrator routes for ingest keys (create, list metadata, rotate, revoke) and calls `app.core.ingest_keys.IngestKeyService`; see [Ingest keys](../../core/README.md#ingest-keys). The routes must meet these conditions.
+The project administrator routes for ingest keys (create, list metadata, rotate,
+revoke) call `app.core.ingest_keys.IngestKeyService`; see
+[Ingest keys](../../core/README.md#ingest-keys).
 
-- Return the full key only in the create and rotate response, with `Cache-Control: no-store`. List and revoke responses carry metadata only.
-- Map `InvalidIngestKey` to one `401 unauthenticated` body for every cause, with no key or pepper detail.
-- Resolve the project from the verified key, never from client input. Pass `project_id` to `verify` when a route already knows it.
-- Call `load_peppers()` at startup and stop on `PepperConfigError`.
-- Log only the public ID prefix and an opaque request ID.
-
-## Review checkpoint
-
-Keep provider credentials, SQL and stack traces out of responses. Check parity with SDK contract fixtures.
+- Only the create and rotate responses contain the full key, with
+  `Cache-Control: no-store`. List and revoke responses carry metadata only.
+- Every cause of `InvalidIngestKey` produces the same `401 unauthenticated`
+  body, with no key or pepper detail.
+- Ingestion takes the project from the verified key, never from client input.
+- Startup calls `load_peppers()` and stops on `PepperConfigError`.
+- Key logs identify a key by its public ID prefix only. Committed changes are
+  also logged with the project, principal and opaque request ID.

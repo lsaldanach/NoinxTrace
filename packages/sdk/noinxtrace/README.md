@@ -2,11 +2,14 @@
 
 [Repository map](../../../docs/STRUCTURE.md)
 
-Keep the public API small. The observation context owns parentage, the exporter owns network I/O and the schema owns wire compatibility.
+The public API is small. The observation context owns span parentage, the
+exporter owns network I/O and the schemas module owns wire compatibility.
 
 ## Observe calls locally
 
-`__init__.py` for `init()`, `observe()`, `log_event()` and lifecycle calls, `context.py`, `exporter.py`, `wrappers/`.
+`__init__.py` exports `init()`, `observe()`, `log_event()` and the lifecycle
+calls. `context.py` tracks the current span, `exporter.py` sends batches and
+`wrappers/` holds the client adapters.
 
 ```python
 from noinxtrace import init, log_event, observe
@@ -147,7 +150,3 @@ Python's native inheritance where configured. Process boundaries need a
 separate handoff. The helpers support threads in the same process, and copying
 process memory with `fork` is outside the propagation contract. Decorating a
 generator or async generator raises `TypeError` at decoration time.
-
-## Review checkpoint
-
-Sanitize before enqueueing and bound both bytes and item count when adding capture and export.

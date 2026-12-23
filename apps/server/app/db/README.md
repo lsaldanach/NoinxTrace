@@ -73,7 +73,7 @@ as schema owner. Policy changes take the exclusive `search-text:<project UUID>`
 transaction advisory lock via `hashtextextended(..., 0)`, so they are ordered
 against dispatch commits, which hold the shared lock.
 
-NT-21 jobs keep the actor, source span, preview digest, reservation and
+Replay jobs keep the actor, source span, preview digest, reservation and
 dispatch marker. Successful results are inserted with settlement in the
 same transaction. The result belongs to its original job and input
 projection. Deleting the projection cascades to the replay result and retains
@@ -118,10 +118,6 @@ handle row locks and output cleanup. See the grants below.
 Downgrading to `0009_replay` drops all runs, candidate outputs and results.
 Their jobs remain, and the downgrade removes the `ix_jobs_evaluation_run`
 index. Export results first.
-For a local database already stamped with a development version of
-`0010_eval_runs`, rebuild the database or run the downgrade and upgrade after
-exporting results. Alembic applies the updated revision when upgrading from
-`0009_replay`.
 
 ## Ingest quota buckets
 
