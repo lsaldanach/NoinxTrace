@@ -50,6 +50,9 @@ There are no releases yet. Everything below is unreleased.
 
 ### Security
 
+- An interrupted sign-out now locks every dashboard tab until it is confirmed or the session is checked again.
+- Prompt and evaluation comparisons show bidirectional control characters instead of applying them silently.
+- Disabled the unused Next.js image optimizer, set process limits on the Compose services, and tightened the workflow policy check.
 - Pinned the Python, uv and Node base images by digest, with weekly Dependabot updates.
 - The `langchain` extra of the SDK requires Python 3.11 or later, so it no longer installs `orjson` releases with open advisories on Python 3.10.
 - Documented the security policy and threat model before any runnable stack exists. See [SECURITY.md](SECURITY.md) and [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
