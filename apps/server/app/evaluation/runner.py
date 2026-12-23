@@ -57,6 +57,8 @@ MAX_DRAINERS = 4
 SCORING_THREADS = 2
 PROJECT_PAGE = 32
 RECOVERY_SECONDS = 5.0
+# Client deadline for one scan page, above its 5-second statement timeout.
+SCAN_SECONDS = 10.0
 
 
 class StaleSnapshot(Exception):
@@ -137,6 +139,7 @@ class EvalRunner:
         cpu_seconds: float = CPU_SECONDS,
         max_attempts: int = MAX_ATTEMPTS,
         recovery_seconds: float = RECOVERY_SECONDS,
+        scan_seconds: float = SCAN_SECONDS,
     ) -> None:
         self._sessions = sessions
         self._owns_executor = executor is None
@@ -144,6 +147,7 @@ class EvalRunner:
         self._cpu_seconds = cpu_seconds
         self._max_attempts = max_attempts
         self._recovery_seconds = recovery_seconds
+        self._scan_seconds = scan_seconds
         self._recovery: asyncio.Task[None] | None = None
         self._jobs = JobService(
             sessions,
@@ -169,11 +173,14 @@ class EvalRunner:
             self._recovery = asyncio.create_task(self._scan_forever())
 
     async def _scan_forever(self) -> None:
-        while True:
+        # A driver may turn a cancellation into an error, so check the flag too.
+        while not self._closed:
             try:
                 after = None
-                while True:
-                    projects = await runnable_projects(self._sessions, after)
+                while not self._closed:
+                    # The server's statement timeout cannot end a silent network.
+                    async with asyncio.timeout(self._scan_seconds):
+                        projects = await runnable_projects(self._sessions, after)
                     for project_id in projects:
                         self.wake(project_id)
                     if len(projects) < PROJECT_PAGE:
@@ -181,7 +188,8 @@ class EvalRunner:
                     after = projects[-1]
             except Exception as error:  # noqa: BLE001 - the next scan tries again
                 logger.error("evaluation scan failed type=%s", type(error).__name__)
-            await asyncio.sleep(self._recovery_seconds)
+            if not self._closed:
+                await asyncio.sleep(self._recovery_seconds)
 
     def wake(self, project_id: UUID) -> None:
         """Coalesce wakes until a drainer is available for this project."""
