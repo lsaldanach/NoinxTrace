@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from app.api.http import ApiError, forbidden, read_json
+from app.api.http import ApiError, forbidden, outcome_unknown, read_json
 from app.api.v1.deps import ProjectAccess, get_context, project_access
 from app.core.authorization import Action
 from app.core.ingest_keys import (
@@ -62,10 +62,12 @@ async def create_key(request: Request, access: KeyAdmin) -> JSONResponse:
     context = get_context(request)
     body = await read_json(request, CreateKeyBody, allow_empty=True)
     try:
-        async with context.session_factory() as db, db.begin():
-            issued = await context.ingest_keys.create(
-                db, access.project_id, expires_at=body.expires_at
-            )
+        # A repeat after a lost commit would leave a second active key.
+        with outcome_unknown(request):
+            async with context.session_factory() as db, db.begin():
+                issued = await context.ingest_keys.create(
+                    db, access.project_id, expires_at=body.expires_at
+                )
     except ValueError:
         raise ApiError(400, "malformed_json") from None
     return _issued(issued)
@@ -91,14 +93,17 @@ async def rotate_key(
         else None
     )
     try:
-        async with context.session_factory() as db, db.begin():
-            issued = await context.ingest_keys.rotate(
-                db,
-                access.project_id,
-                public_id,
-                overlap=overlap,
-                expires_at=body.expires_at,
-            )
+        # After a lost commit the old key is already expiring and the successor
+        # was never shown, so the caller has to look before acting again.
+        with outcome_unknown(request):
+            async with context.session_factory() as db, db.begin():
+                issued = await context.ingest_keys.rotate(
+                    db,
+                    access.project_id,
+                    public_id,
+                    overlap=overlap,
+                    expires_at=body.expires_at,
+                )
     except IngestKeyNotFound:
         # A key of another project looks the same as one that does not exist.
         raise forbidden() from None

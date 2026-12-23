@@ -343,6 +343,31 @@ def test_losing_the_database_after_authentication_fails_reads_and_writes(
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("operation", ["create", "rotate"])
+def test_losing_the_database_while_issuing_a_key_does_not_invite_a_repeat(
+    migrated_database, auth_settings, peppers, monkeypatch, operation
+):
+    async def exercise():
+        async with (
+            world(migrated_database, auth_settings(), peppers) as env,
+            relayed(env, migrated_database, peppers, monkeypatch) as cut,
+            callers(cut) as who,
+        ):
+            path = url(KEY_PATH, cut.home)
+            if operation == "rotate":
+                path += f"/{cut.home['public_id']}/rotate"
+            keys = "SELECT count(*) FROM ingest_keys"
+            before = await count_of(env, keys)
+            cut_at_next_commit(
+                cut, monkeypatch, cut.app.state.context.ingest_keys, operation
+            )
+            assert_outage(await who["admin"].post(path), retry=None)
+            assert cut.relay.down
+            assert await count_of(env, keys) == before
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("operation", ["replay", "judge"])
 @pytest.mark.parametrize("lost", ["before the settlement", "before the answer"])
 def test_losing_the_database_after_a_paid_send_does_not_invite_a_repeat(
