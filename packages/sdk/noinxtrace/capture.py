@@ -44,7 +44,14 @@ _SECRET_TEXT = re.compile(
     r"\bbearer[ \t]+[a-z0-9._~+/=-]+"
     r"|\b(?:sk|pk|api[_-]?key|token|secret)[_-][a-z0-9_-]{8,}"
     r"|\beyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+"
-    r"|\b(?:api[_ -]?key|token|secret|password)[ \t]*[:=][ \t]*\S"
+    r"|\bnxt_[0-9a-f]{32}_"
+    r"|\bAKIA[0-9A-Z]{16}\b"
+    r"|\b(?:gh[oprsu]|github_pat)_[a-z0-9_]{20,}"
+    r"|\bxox[abprs]-[a-z0-9-]{10,}"
+    r"|\bAIza[0-9a-z_-]{35}"
+    # Also covers DB_PASSWORD=x and quoted, possibly escaped, JSON keys.
+    r"|(?<![a-z0-9])(?:api[_ -]?key|token|secret|passw(?:or)?d)"
+    r"(?:\\{0,4}[\"'])?[ \t]*[:=][ \t]*\S"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----",
     re.ASCII | re.IGNORECASE,
 )

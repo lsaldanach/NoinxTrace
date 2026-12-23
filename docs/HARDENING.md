@@ -37,7 +37,7 @@ Evidence from the original rehearsal, carried forward where the behavior still a
 | Services | `db`, `migrate` (one-shot), `api`, `dashboard` | `docker-compose.yml` |
 | Published ports | `127.0.0.1:8000` (API) and `127.0.0.1:3000` (dashboard). PostgreSQL has no port. | `docker-compose.yml`, `scripts/test_compose.py` |
 | Networks | `database` is `internal`, so it has no outbound route. `db` and `migrate` sit only on it. `dashboard` sits only on `web`. | `docker-compose.yml` |
-| Containers | Run as the invoking user's UID and GID, `read_only`, `cap_drop: ALL`, `no-new-privileges` | `docker-compose.yml` |
+| Containers | Run without root (the dashboard as `node`, the rest as the invoking user's UID and GID), `read_only`, `cap_drop: ALL`, `no-new-privileges` | `docker-compose.yml` |
 | Credentials | Four files in `.compose-secrets/` (directory `0700`, files `0600`) mounted at `/run/secrets/`. The API gets only the runtime role password and the ingest pepper. | `docker-compose.yml`, `scripts/compose_secrets.py` |
 | Database roles | `noinxtrace_owner` (schema owner, used by `migrate`) and `noinxtrace_runtime` (used by `api`; no DDL, no span update or delete, cannot delete ingest keys) | `compose/00-roles.sh`, `apps/server/container-migrate.py` |
 | Server process | `uvicorn ... --no-proxy-headers --no-access-log`, one process listening on `0.0.0.0:8000` inside its container. The docs and schema routes are off. | `apps/server/Dockerfile`, `apps/server/app/main.py` |

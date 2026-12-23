@@ -335,6 +335,9 @@ def test_projection_skips_values_under_credential_keys():
 @pytest.mark.parametrize(
     "text",
     [
+        '{"password": "hunter22222"}',
+        r"{\"api_key\": \"hunter22222\"}",
+        "{'token': 'hunter22222'}",
         "sk_live_" + "a1B2c3D4" * 2,
         "use rk_live_" + "Zy9" * 6,
         "sk_test_" + "0123456789abcdef",
