@@ -37,6 +37,8 @@ There are no releases yet. Everything below is unreleased.
 - The dashboard no longer includes the fixture preview page at `/traces/states`, and it has an icon.
 - The SDK package declares keywords, classifiers and project URLs.
 - Contribution rules, shared-file rules and issue labels are documented in `CONTRIBUTING.md`. `GOVERNANCE.md` states how changes are reviewed and merged while there is one maintainer.
+- The threat model states that its controls are requirements rather than proof, and that releases have no SBOM yet. The release checklist lists it.
+- Dependabot also proposes updates for the images in the Compose file, without PostgreSQL major versions.
 - The dashboard builds and runs on Node.js 26 LTS with TypeScript 7. The server image installs uvicorn from the lockfile, with hashes.
 - CI starts the Compose stack and checks the API, the dashboard and the container users. Lint adds the ruff `B` and `S` rules.
 - Contributor setup, repository map, support and security policies describe the working project. Issue forms require a synthetic-data confirmation, and `docs/README.md` indexes every guide.
@@ -45,6 +47,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Fixed
 
+- `make test` builds the server test target again: the tests could not find `docs/` inside the image. CI now runs it.
 - An evaluation run retries after its lease expires when the database becomes unavailable during scoring, instead of ending as `error` at the first attempt (NT-49).
 - The API writes its security events (logins, throttling and ingest key changes with their actor) to the container output; no handler printed them before. The Compose files cap the size of container logs.
 - An address blocked for too many logins no longer adds failures to accounts.
