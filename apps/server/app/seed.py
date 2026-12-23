@@ -177,7 +177,7 @@ def layout() -> tuple[list[str], list[list[str]]]:
 
     A span ID is unique only within its project, so both projects reuse these.
     """
-    rng = Random(SEED)
+    rng = Random(SEED)  # noqa: S311
     traces = [_uuid(rng) for _ in range(TRACES_PER_PROJECT)]
     spans = [[_uuid(rng) for _ in range(SPANS_PER_TRACE)] for _ in traces]
     return traces, spans
@@ -209,7 +209,7 @@ def build_batches(project_index: int, anchor: datetime) -> list[dict[str, object
     """Return one v1 batch per synthetic trace of a project. Pure and deterministic."""
     project = PROJECTS[project_index]
     trace_ids, span_ids = layout()
-    rng = Random(SEED + 1 + project_index)
+    rng = Random(SEED + 1 + project_index)  # noqa: S311
     batches = []
     for index, scenario in enumerate(project.scenarios):
         start = anchor + timedelta(minutes=10 * index)

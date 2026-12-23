@@ -160,7 +160,7 @@ async def create_run(request: Request, access: WriteAccess) -> JSONResponse:
                     429, "rate_limited", headers={"Retry-After": "5"}
                 ) from None
             except DBAPIError as error:
-                raise _unavailable(error) or error
+                raise _unavailable(error) or error  # noqa: B904
     except AdmissionBusy:
         if runner is not None:
             runner.wake(access.project_id)
@@ -213,7 +213,7 @@ async def cancel_run(
             access.project_id, job.id, operation="evaluation"
         )
     except DBAPIError as error:
-        raise _unavailable(error) or error
+        raise _unavailable(error) or error  # noqa: B904
     if not cancelled:
         raise _conflict()
     return JSONResponse(

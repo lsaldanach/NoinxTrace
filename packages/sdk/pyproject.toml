@@ -26,7 +26,7 @@ litellm = [
 [dependency-groups]
 dev = [
     "pytest>=9.2,<10",
-    "ruff>=0.15,<0.17",
+    "ruff>=0.15,<0.18",
     {include-group = "integrations"},
 ]
 # Offline fixtures for the optional callbacks. Select it alone with --only-group.
@@ -39,7 +39,11 @@ module-root = ""
 target-version = "py310"
 
 [tool.ruff.lint]
-extend-select = ["I", "UP"]
+extend-select = ["B", "I", "S", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use assertions, synthetic credentials and fixed SQL.
+"tests/**" = ["B", "S"]
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"
