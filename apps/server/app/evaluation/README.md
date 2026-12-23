@@ -163,18 +163,11 @@ baseline eligibility, and nothing in the release decision reads it.
 
 ### Enabling it
 
-All of these are required:
-
-1. The host operator lists the model in `NOINXTRACE_REPLAY_OPENAI_MODELS` and
-   provides `NOINXTRACE_REPLAY_OPENAI_API_KEY` to the API. Replay and the judge
-   share this destination list and key.
-2. The schema owner approves one listed model for the project by setting
-   `projects.judge_model`. This sends the project's evaluation content to that
-   provider. Setting it back to `NULL` stops new sends.
-3. The project has a USD `project_job_budgets` row with room for the call, and
-   the model has a USD price in `prices`.
-
-Captured cases also need the project's search opt-in and a live snapshot.
+Follow the [operator guide](../../../../docs/PROVIDERS.md) to configure the
+host allowlist and file-backed key, set a USD budget and approve one model
+with `set-judge --model <id> --apply`. Each request needs a current USD price
+and budget room. Captured cases also need the project's search opt-in and a
+live snapshot. Use `set-judge --off` to stop new dispatches.
 
 ### Request
 

@@ -8,6 +8,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Added
 
+- Schema-owner commands to list projects and configure replay, judging, USD budgets and versioned token prices, with an optional file-backed provider key for Compose.
 - A reproducible check of startup ingest reads. During the paced runs, elevated `spans` index reads fell after the first autoanalyze and `traces` sequential reads cleared after the second (NT-51).
 - v1 ingestion contracts: JSON Schemas for spans, batches, acknowledgements and errors, with synthetic fixtures and a contract check in `docs/contracts/` (NT-01).
 - Independent Python workspaces for the SDK (`packages/sdk`) and the server (`apps/server`), each with its own `pyproject.toml`, lockfile and tests (NT-02).

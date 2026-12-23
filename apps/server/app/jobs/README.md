@@ -9,9 +9,9 @@ boundaries.
 
 ## Submission and claims
 
-- The schema owner provisions one `project_job_budgets` row per project with a
-  currency and cumulative spending ceiling in integer minor units. A zero
-  ceiling supports local jobs. The project budget row serializes submissions
+- The schema owner uses [`set-budget`](../../../../docs/PROVIDERS.md#approve-a-project-and-set-its-budget)
+  to provision the cumulative USD ceiling in cents. A zero ceiling supports
+  local jobs. The project budget row serializes submissions
   and settlements. Job creation and reservation commit together.
 - `enqueue(intent, key)` binds the key to the project, actor, operation and
   canonical request digest. Build the digest on the server from validated

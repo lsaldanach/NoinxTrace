@@ -23,15 +23,16 @@ immutable for the application.
 ## Token prices
 
 Apply `0006_token_costs` and the runtime grants below before starting writers.
-The owner appends server-wide `prices` rows with a UUID, exact provider/model,
-unique version per pair, uppercase three-letter currency and nonnegative
-decimal input and output rates per million tokens. Use up to 12 fractional
-digits. The latest `effective_from` at or before the span start supersedes older
-versions. Optional `effective_until` is exclusive. A gap leaves cost unknown.
+The owner uses [`set-price` and `prices`](../../../../docs/PROVIDERS.md#1-register-a-token-price)
+to manage server-wide USD rates per million tokens for each exact provider and
+model pair. Rates take up to 12 fractional digits. The latest `effective_from`
+at or before the span start supersedes older versions. Optional
+`effective_until` is exclusive. A gap leaves cost unknown.
 
 Ingestion records one estimate per new model span in the same transaction.
-Keep referenced prices immutable and publish changes as new versions. Existing
-spans without a snapshot stay unpriced. Downgrading to `0005_jobs` drops both
+Each update publishes a new price version and closes the last open interval.
+Earlier rates and stored estimates are preserved. Existing spans without
+a snapshot stay unpriced. Downgrading to `0005_jobs` drops both
 pricing tables and all estimates. Restore a backup to recover price history.
 
 ## Search text
@@ -66,14 +67,11 @@ See the [lineage contract](../../../../docs/CONTRACTS.md#dataset-revisions).
 
 ## Replay
 
-Apply `0009_replay` before enabling replay. The schema owner provisions a
-`project_job_budgets` row with currency `USD` and a cumulative ceiling in
-cents. Enable `projects.replay_enabled` explicitly after approving the
-destination and enabling search for that project. The flag defaults to false.
-To order replay policy changes against dispatch commits, take the search
-projection's project advisory lock in the owner transaction before updating
-the flag. Use `pg_advisory_xact_lock(hashtextextended('search-text:' || project_id, 0))`
-with the canonical UUID text as `project_id`.
+Revision `0009_replay` adds the replay opt-in, which defaults to false. Use
+[`set-budget` and `set-replay`](../../../../docs/PROVIDERS.md#approve-a-project-and-set-its-budget)
+as schema owner. Policy changes take the exclusive `search-text:<project UUID>`
+transaction advisory lock via `hashtextextended(..., 0)`, so they are ordered
+against dispatch commits, which hold the shared lock.
 
 NT-21 jobs keep the actor, source span, preview digest, reservation and
 dispatch marker. Successful results are inserted with settlement in the
@@ -109,8 +107,8 @@ append-only for the runtime role:
   case and evaluator bounds and reject additions after the verdict.
 
 A run's job uses operation `evaluation`, the run ID as `grant_id`, the revision
-as `source_id` and a zero ceiling. Provision a `project_job_budgets` row for
-the project (a zero limit is enough) before submitting runs; without it the
+as `source_id` and a zero ceiling. Use [`set-budget`](../../../../docs/PROVIDERS.md#offline-evaluations)
+to provision the project's budget row before submitting runs. Without it the
 API answers 409. Runs make no provider call and spend nothing.
 
 The runtime role needs `SELECT, INSERT` on `eval_results` and `eval_summaries`,
@@ -144,10 +142,10 @@ price, token counts, verdict, score and uncertainty. It holds no content. The
 runtime role needs `SELECT` and column-level `INSERT`; PostgreSQL assigns
 `created_at`.
 
-The schema owner enables one project by setting `judge_model` to a model that
-the host lists for replay. To order that change against dispatch commits, take
-the same project advisory lock described under [Replay](#replay) first. See the
-[model judge](../evaluation/README.md#model-judge).
+The schema owner approves a model with [`set-judge`](../../../../docs/PROVIDERS.md#approve-a-project-and-set-its-budget).
+The command takes the same lock described under [Replay](#replay). Keep the
+runtime role's read-only grant on `projects` and its budget updates limited to
+`held_units` and `spent_units`.
 
 A judge job uses the run ID as `source_id` and a UUID derived from the run and
 case position as `grant_id`. [Retention](../../../../docs/OPERATIONS.md#retention-and-deletion) deletes a run's
