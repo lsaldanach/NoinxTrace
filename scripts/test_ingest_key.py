@@ -251,6 +251,23 @@ class KeyCommandsTest(unittest.TestCase):
             ],
         )
 
+    def test_interrupted_revocation_still_names_the_key(self):
+        request = ingest_key.LocalApi.request
+
+        def interrupt(api, method, path, *args, **kwargs):
+            if path.endswith("/revoke"):
+                raise KeyboardInterrupt
+            return request(api, method, path, *args, **kwargs)
+
+        with (
+            patch.object(ingest_key.os, "fsync", side_effect=OSError),
+            patch.object(ingest_key.LocalApi, "request", interrupt),
+        ):
+            result, _, err = self.run_command("create", "--output", str(self.path))
+        self.assertEqual(result, 1)
+        self.assertIn(f"Could not confirm revocation of {PUBLIC_ID}", err)
+        self.assertFalse(self.path.exists())
+
     def test_unknown_create_result_suggests_list_without_retry(self):
         self.create_status = 503
         result, _, err = self.run_command("create", "--output", str(self.path))
