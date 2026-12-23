@@ -4,7 +4,7 @@ COMPOSE ?= docker compose
 export NOINXTRACE_UID := $(shell id -u)
 export NOINXTRACE_GID := $(shell id -g)
 
-.PHONY: up down seed demo test test-replicas logs clean secrets
+.PHONY: up down seed demo key keys test test-replicas logs clean secrets
 
 up: secrets
 	$(COMPOSE) stop dashboard api
@@ -21,6 +21,12 @@ seed:
 # One success trace and one failure trace for the first project on loopback.
 demo:
 	PYTHONPATH=packages/sdk $(PYTHON) -B examples/02_async_agent_tools.py --local-stack
+
+key:
+	$(PYTHON) -B scripts/ingest_key.py create
+
+keys:
+	$(PYTHON) -B scripts/ingest_key.py list
 
 test:
 	$(PYTHON) -B -m unittest discover -s scripts -p test_compose.py -v
