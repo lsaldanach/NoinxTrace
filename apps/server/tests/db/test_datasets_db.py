@@ -93,10 +93,14 @@ async def dashboard(url, settings, peppers):
         await engine.dispose()
 
 
-async def new_dataset(client, project):
-    response = await client.post(
+async def post_dataset(client, project):
+    return await client.post(
         ROOT, params=scope(project), headers=HEADERS, json={"name": "Synthetic cases"}
     )
+
+
+async def new_dataset(client, project):
+    response = await post_dataset(client, project)
     assert response.status_code == 201, response.text
     return f"{ROOT}/{response.json()['dataset_id']}/revisions"
 
@@ -164,6 +168,85 @@ async def capture_source(
         "source_trace_id": str(trace_id),
         "source_span_id": str(span_id),
     }
+
+
+@pytest.mark.parametrize("quota", ["datasets", "revisions"])
+def test_project_quota_serializes_the_last_slot(
+    migrated_database, auth_settings, peppers, monkeypatch, quota
+):
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as (
+            client,
+            sessions,
+            projects,
+            _,
+        ):
+            project, other = projects["a"], projects["b"]
+            if quota == "datasets":
+                monkeypatch.setattr(datasets, "MAX_DATASETS_PER_PROJECT", 2)
+                await new_dataset(client, project)
+                attempts = [post_dataset(client, project) for _ in range(2)]
+                model = Dataset
+            else:
+                monkeypatch.setattr(datasets, "MAX_REVISIONS_PER_PROJECT", 2)
+                first = await new_dataset(client, project)
+                second = await new_dataset(client, project)
+                assert (
+                    await publish(client, project, first, 1, SYNTHETIC)
+                ).status_code == 201
+                attempts = [
+                    publish(client, project, second, version, SYNTHETIC)
+                    for version in (1, 2)
+                ]
+                model = DatasetRevision
+
+            barrier = asyncio.Barrier(2)
+            lock = datasets.lock_search_project
+
+            async def simultaneous(db, project_id, *, shared):
+                await asyncio.wait_for(barrier.wait(), timeout=5)
+                await lock(db, project_id, shared=shared)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(datasets, "lock_search_project", simultaneous)
+                results = await asyncio.gather(*attempts)
+            assert sorted(result.status_code for result in results) == [201, 429]
+            limited = next(result for result in results if result.status_code == 429)
+            assert limited.json() == {
+                "code": "rate_limited",
+                "request_id": limited.headers["x-request-id"],
+            }
+            assert limited.headers["retry-after"] == "5"
+
+            if quota == "datasets":
+                assert (await post_dataset(client, project)).status_code == 429
+                await new_dataset(client, other)
+            else:
+                assert (
+                    await publish(client, project, first, 2, SYNTHETIC)
+                ).status_code == 429
+                duplicate = await publish(client, project, first, 1, SYNTHETIC)
+                assert duplicate.status_code == 409
+                assert duplicate.json()["code"] == "revision_conflict"
+                foreign = await publish(client, other, first, 1, SYNTHETIC)
+                assert foreign.status_code == 404
+                other_path = await new_dataset(client, other)
+                assert (
+                    await publish(client, other, other_path, 1, SYNTHETIC)
+                ).status_code == 201
+
+            async with sessions() as db:
+                for project_id, expected in ((project, 2), (other, 1)):
+                    assert (
+                        await db.scalar(
+                            sa.select(sa.func.count())
+                            .select_from(model)
+                            .where(model.project_id == project_id)
+                        )
+                        == expected
+                    )
+
+    asyncio.run(exercise())
 
 
 def test_concurrent_revision_writes_commit_one_complete_version(

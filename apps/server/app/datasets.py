@@ -25,6 +25,13 @@ from app.lifecycle_scope import revision_in_window, trace_is_live
 from app.read.cursors import utc_text
 from app.read.search import search_enabled
 
+MAX_DATASETS_PER_PROJECT = 100
+MAX_REVISIONS_PER_PROJECT = 1000
+
+
+class DatasetQuotaExceeded(Exception):
+    """The project has reached its stored dataset or revision limit."""
+
 
 class RevisionConflict(Exception):
     pass
@@ -32,6 +39,22 @@ class RevisionConflict(Exception):
 
 class SourceUnavailable(Exception):
     pass
+
+
+async def create_dataset(db: AsyncSession, project_id: UUID, name: str) -> UUID:
+    # Count and insert under the same exclusive project lock as retention.
+    await lock_search_project(db, project_id, shared=False)
+    stored = await db.scalar(
+        sa.select(sa.func.count())
+        .select_from(Dataset)
+        .where(Dataset.project_id == project_id)
+    )
+    if stored >= MAX_DATASETS_PER_PROJECT:
+        raise DatasetQuotaExceeded
+    dataset_id = uuid4()
+    db.add(Dataset(id=dataset_id, project_id=project_id, name=name))
+    await db.flush()
+    return dataset_id
 
 
 async def _capture_texts(
@@ -71,7 +94,7 @@ async def _capture_texts(
 async def create_revision(
     db: AsyncSession, project_id: UUID, dataset_id: UUID, payload: RevisionRequest
 ) -> UUID | None:
-    await lock_search_project(db, project_id, shared=True)
+    await lock_search_project(db, project_id, shared=False)
     dataset = await db.scalar(
         sa.select(Dataset.id).where(
             Dataset.project_id == project_id, Dataset.id == dataset_id
@@ -79,6 +102,23 @@ async def create_revision(
     )
     if dataset is None:
         return None
+    if await db.scalar(
+        sa.select(
+            sa.exists().where(
+                DatasetRevision.project_id == project_id,
+                DatasetRevision.dataset_id == dataset_id,
+                DatasetRevision.version == payload.version,
+            )
+        )
+    ):
+        raise RevisionConflict
+    stored = await db.scalar(
+        sa.select(sa.func.count())
+        .select_from(DatasetRevision)
+        .where(DatasetRevision.project_id == project_id)
+    )
+    if stored >= MAX_REVISIONS_PER_PROJECT:
+        raise DatasetQuotaExceeded
     texts = await _capture_texts(
         db,
         project_id,

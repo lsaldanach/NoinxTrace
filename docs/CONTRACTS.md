@@ -155,7 +155,9 @@ all project members and applies a separate content check for captured values.
   or enabling search again leaves the old case tombstoned. Evaluation
   consumers must count that position as unavailable and preserve the original
   denominator.
-- A duplicate version number for the dataset returns `409 revision_conflict`.
+- A project can store up to 100 datasets and 1,000 revisions across its datasets.
+  A create at the relevant limit returns `429 rate_limited` with `Retry-After`.
+  A duplicate version number still returns `409 revision_conflict` at capacity.
   Concurrent write conflicts may also return 409. Choose another version for
   a new case set. Existing revisions have no edit or delete method. Missing,
   foreign and unavailable references share `404 forbidden`. Invalid
