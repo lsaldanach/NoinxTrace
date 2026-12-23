@@ -25,7 +25,7 @@ litellm = [
 [dependency-groups]
 dev = [
     "pytest>=9.2,<10",
-    "ruff>=0.15,<0.17",
+    "ruff>=0.15,<0.18",
     {include-group = "integrations"},
 ]
 # Offline fixtures for the optional callbacks. Select it alone with --only-group.
