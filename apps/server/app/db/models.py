@@ -299,7 +299,6 @@ class Span(Base):
     )
 
     __table_args__ = (
-        sa.UniqueConstraint("project_id", "span_id"),
         sa.ForeignKeyConstraint(
             ["project_id", "trace_id"], ["traces.project_id", "traces.trace_id"]
         ),

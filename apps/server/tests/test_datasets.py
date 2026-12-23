@@ -290,7 +290,9 @@ def test_dataset_revision_is_single_head_and_downgrades(monkeypatch):
     monkeypatch.setenv("NOINXTRACE_DATABASE_URL", "postgresql+asyncpg://")
     config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0014_encryption"]
+    assert scripts.get_heads() == ["0015_drop_span_unique"]
+    previous = scripts.get_revision("0015_drop_span_unique").down_revision
+    assert previous == "0014_encryption"
     assert scripts.get_revision("0014_encryption").down_revision == "0013_judge"
     assert scripts.get_revision("0013_judge").down_revision == "0012_retention"
     assert scripts.get_revision("0012_retention").down_revision == "0011_ingest_quota"

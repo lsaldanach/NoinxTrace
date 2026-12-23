@@ -16,7 +16,7 @@ from app.db.models import Project, Span, Trace
 STARTED_AT = datetime(2025, 1, 1, tzinfo=UTC)
 BASELINE = "0001_baseline"
 INGEST_KEYS = "0002_ingest_keys"
-HEAD = "0014_encryption"
+HEAD = "0015_drop_span_unique"
 RETENTION = "0012_retention"
 EVAL_RUNS = "0010_eval_runs"
 RETENTION_TABLES = {"trace_deletions", "deleted_spans", "retention_events"}
@@ -117,10 +117,7 @@ def test_catalog_and_time_lookup(migrated_database, db_connect):
             assert constraints["pk_projects"] == "PRIMARY KEY (id)"
             assert constraints["pk_traces"] == "PRIMARY KEY (project_id, trace_id)"
             assert constraints["pk_spans"] == "PRIMARY KEY (project_id, span_id)"
-            assert (
-                constraints["uq_spans_project_id_span_id"]
-                == "UNIQUE (project_id, span_id)"
-            )
+            assert "uq_spans_project_id_span_id" not in constraints
             assert constraints["fk_traces_project_id_projects"] == (
                 "FOREIGN KEY (project_id) REFERENCES projects(id)"
             )
@@ -141,7 +138,6 @@ def test_catalog_and_time_lookup(migrated_database, db_connect):
                 "pk_projects": "id",
                 "pk_traces": "project_id, trace_id",
                 "pk_spans": "project_id, span_id",
-                "uq_spans_project_id_span_id": "project_id, span_id",
                 "ix_spans_project_time": "project_id, started_at DESC, span_id DESC",
                 "ix_spans_project_trace_time": "project_id, trace_id, started_at, span_id",
                 "ix_spans_project_trace_parent": "project_id, trace_id, parent_span_id",
