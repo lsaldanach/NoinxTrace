@@ -139,11 +139,27 @@ def test_invalid_json_values_are_skipped():
         "token: SYNTHETIC_ASSIGNMENT_MARKER",
         "eyJSYNTHETIC.SYNTHETIC_JWT_MARKER.synthetic",
         "-----BEGIN PRIVATE KEY----- SYNTHETIC_PEM_MARKER",
+        '{"password": "SYNTHETIC_JSON_MARKER"}',
+        r"{\"api_key\": \"SYNTHETIC_ESCAPED_MARKER\"}",
+        "{'token': 'SYNTHETIC_REPR_MARKER'}",
+        "DB_PASSWORD=SYNTHETIC_ENV_MARKER",
+        "nxt_" + "0" * 32 + "_synthetic",
+        "AKIA" + "A1" * 8,
+        "ghp_" + "a1" * 18,
+        "xoxb-" + "1234567890",
     ],
 )
 def test_value_patterns_mask_the_whole_string(value):
     assert sanitize(value) == {"state": "masked"}
     assert sanitize([value]) == {"state": "captured", "value": ["[masked]"]}
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["reset the password today", '{"total_tokens": 5}', "a secretary: here"],
+)
+def test_ordinary_text_is_kept(value):
+    assert sanitize(value) == {"state": "captured", "value": value}
 
 
 @pytest.mark.parametrize(
