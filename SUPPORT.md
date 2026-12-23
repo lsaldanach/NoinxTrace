@@ -1,14 +1,14 @@
 # Support
 
-NoinxTrace is in design. This page says where to ask for help and what is not supported yet.
+NoinxTrace is available from source as a development preview. Start with the [documentation index](docs/README.md).
 
 ## Where to ask
 
 | Need | Where |
 | --- | --- |
-| Usage or design question | [Open an issue](https://github.com/lsaldanach/NoinxTrace/issues/new/choose) and add the `question` label. Search [existing questions](https://github.com/lsaldanach/NoinxTrace/issues?q=label%3Aquestion) first. |
-| Reproducible defect | Use the bug template. Include a minimal synthetic reproduction. |
-| Proposed improvement | Use the feature template. |
+| Usage or design question | Search [existing questions](https://github.com/lsaldanach/NoinxTrace/issues?q=label%3Aquestion) first. For a new question, choose the closest [issue form](https://github.com/lsaldanach/NoinxTrace/issues/new/choose) and say that you are asking for guidance. A maintainer can apply the `question` label. |
+| Reproducible defect | Use the [bug report form](https://github.com/lsaldanach/NoinxTrace/issues/new?template=bug.yml). Include a minimal synthetic reproduction. |
+| Proposed improvement | Use the [feature proposal form](https://github.com/lsaldanach/NoinxTrace/issues/new?template=feature.yml). |
 | Suspected vulnerability | Do not open a public issue. Follow [SECURITY.md](SECURITY.md). |
 | Conduct concern | Follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). |
 
@@ -17,8 +17,6 @@ GitHub Discussions are not enabled. If they are enabled later, this page will sa
 ## Not supported yet
 
 - There are no releases, no published package and no supported production version. The [release guide](docs/RELEASE.md#support) describes the support proposed for the first SDK release.
-- Commands and interfaces in the documentation are development targets and may change.
-- The `noinxtrace` package name is proposed. Ownership and release are pending.
 - There is no response-time commitment. Maintainers answer when they can.
 - Consulting, hosted service and deployment help for private systems are not offered.
 
