@@ -55,9 +55,10 @@ as errors and shows the `DemoToolError` class. The model span shows masked input
 and output. The SDK masks a synthetic token before sending. With the default
 project settings, the API stores capture states without the text.
 
-The demo recipe was exercised against a local FastAPI and PostgreSQL 16 instance.
-The full Compose walkthrough remains unverified. Clean setup time has not been
-measured yet.
+The local Compose demo and seed were verified on Ubuntu under WSL 2, including
+sign-in, project selection and trace inspection. See the
+[verified walkthrough](docs/LOCAL-COMPOSE.md#verified-walkthrough) for the setup,
+timings and remaining checks.
 
 ### Seed two synthetic projects
 

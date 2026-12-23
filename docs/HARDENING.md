@@ -22,7 +22,7 @@ Evidence from the original rehearsal, carried forward where the behavior still a
 
 - **Run** means executed as a local server process, with the API's own environment variables, against a disposable PostgreSQL 16.2 holding synthetic data.
 - **Config** means checked against the repository. The original rehearsal ran `docker compose config` on the base file. The revised command examples are marked **Proposed** where they have not been run.
-- No container image was built and no container ran: the Docker daemon was not available. Every command below that needs the daemon (`docker compose exec`, `run`, `up`) is therefore **Proposed** or **Verified** by config only, and says so.
+- The original rehearsal had no Docker daemon. A later [local Compose walkthrough](LOCAL-COMPOSE.md#verified-walkthrough) exercised stack startup and failed-migration recovery. The labels below describe the evidence for each hardening procedure.
 - The recovery rehearsal of section 3 runs in `apps/server/tests/db/test_recovery_db.py` with real `pg_dump` and `pg_restore` against disposable databases. It uses no Compose, no encryption tool and no second host.
 - No proxy, firewall or second host was available. The proxy example has not been through its own configuration test.
 
@@ -1030,4 +1030,4 @@ Controls this guide would like to rely on and cannot. Each should become an issu
 | Backups, their rotation and the record of deletions and revocations are not scheduled or monitored by anything shipped. | Schedule and alert from the host (3.1, 3.3). |
 | No dashboard route or screen for ingest-key administration, trace deletion, dataset writes, run submission or the model judge. | Use the loopback API from the host (2.3). |
 | The evaluation runner connects as `noinxtrace_runtime`; there is no narrower role for it. | It can write sessions, ingest keys and `principals.password_hash`. Treat a runner host as sensitive as an API host. |
-| No Compose-level test ran: the Docker daemon was unavailable. | Every `docker compose exec`, `run` and `up` command here still needs its first real run. |
+| The [local Compose walkthrough](LOCAL-COMPOSE.md#verified-walkthrough) covered the loopback stack. | The hardening procedures marked **Proposed** still need a run on the target host. |
