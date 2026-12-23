@@ -1,1 +1,1 @@
-"""Span partitioning experiment (NT-41)."""
+"""Span partitioning experiment."""

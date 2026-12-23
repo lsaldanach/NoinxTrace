@@ -7,7 +7,7 @@ cost of writing rows with each index in place.
 Run it against a disposable PostgreSQL 16 server on loopback:
 
     NOINXTRACE_TEST_DATABASE_URL=postgresql+asyncpg://user:pass@127.0.0.1/postgres \
-        py -m uv run python tests/db/search_bench.py --rows 100000
+        uv run python tests/db/search_bench.py --rows 100000
 
 The URL must be a loopback ``postgresql+asyncpg`` URL. The script creates and
 drops its own database. It is also exercised, at small size, by

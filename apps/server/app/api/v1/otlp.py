@@ -31,7 +31,7 @@ def _is_protobuf(request: Request) -> bool:
     content_types = request.headers.getlist("content-type")
     encodings = request.headers.getlist("content-encoding")
     if len(content_types) == 1 and content_types[0].strip(" \t").lower() == PROTOBUF:
-        # Apply NT-09's encoding gate to both representations.
+        # Apply the ingestion encoding gate to both representations.
         check_representation(["application/json"], encodings)
         return True
     check_representation(content_types, encodings)

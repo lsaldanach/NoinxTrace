@@ -6,7 +6,7 @@ A project can store up to 100 datasets and 1,000 dataset revisions. The dataset
 API returns `429 rate_limited` when the relevant quota is full. A repeated
 version still returns `409 revision_conflict`.
 
-NT-26 runs a candidate's outputs against an immutable dataset revision with the
+A regression run scores a candidate's outputs against an immutable dataset revision with the
 deterministic evaluators and compares the verdict with an explicit baseline. It
 is offline: a run never calls a model or provider, reserves nothing and spends
 nothing. The separate, opt-in [model judge](#model-judge) is the only paid step. It needs schema `0010_eval_runs` and the evaluation

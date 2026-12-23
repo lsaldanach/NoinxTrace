@@ -1,7 +1,7 @@
 """Rows read per ingested span: ``python -m benchmarks.fk_plan``.
 
 Checks whether the server keeps a foreign key plan made while ``spans`` was
-empty (NT-51). Batches go through the in-process ASGI application, its own
+empty. Batches go through the in-process ASGI application, its own
 connection pools and the merged migrations, against a throwaway PostgreSQL 16
 cluster on loopback. Every span is a model span of a project with text search,
 so each one is checked by both foreign keys that reference ``spans``. Figures are the

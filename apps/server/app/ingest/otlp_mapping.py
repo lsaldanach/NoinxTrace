@@ -60,7 +60,7 @@ def _parse_int(token: str) -> int:
 
 def decode_json(raw: bytes | bytearray):
     # OTLP permits both numeric tokens and decimal strings for uint64 timestamps.
-    # Keep NT-09's UTF-8, duplicate-member and pre-decode nesting checks.
+    # Keep native ingestion's UTF-8, duplicate-member and pre-decode nesting checks.
     try:
         source = raw.decode("utf-8")
         _check_depth(source)

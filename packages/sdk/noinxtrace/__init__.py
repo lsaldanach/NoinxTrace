@@ -1,6 +1,6 @@
 """Python SDK for NoinxTrace."""
 
-# NT-07 instrumentation and context propagation.
+# Instrumentation and context propagation.
 from .context import (
     bind_context,
     flush,
@@ -12,7 +12,7 @@ from .context import (
 )
 from .diagnostics import diagnostics
 
-# NT-10 bounded background exporter.
+# Bounded background exporter.
 from .exporter import BatchExporter, ExporterConfig, HttpTransport
 
 __all__ = [

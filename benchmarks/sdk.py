@@ -62,7 +62,9 @@ def run_mode(name: str, calls: int, warmup: int) -> dict:
     from noinxtrace.capture import CapturePolicy
     from noinxtrace.wrappers.openai import wrap_openai
 
-    assert Path(noinxtrace.__file__).is_relative_to(ROOT), "not the worktree SDK"
+    assert Path(noinxtrace.__file__).is_relative_to(ROOT), (
+        "not the SDK from this checkout"
+    )
     mode = MODES[name]
     completions = _Completions()
     client = SimpleNamespace(chat=SimpleNamespace(completions=completions))

@@ -210,7 +210,7 @@ def test_pg_trace_filters_match_a_single_scoped_span(
                 sessions, foreign, span(split, a, status="error", model=model)
             )
             async with sessions.begin() as db:
-                # NT-09 drops incoming attributes. Cover containment on legacy
+                # Ingestion drops incoming attributes. Cover containment on legacy
                 # metadata and keep the freshly written candidate unmodified.
                 assert (
                     await db.scalar(

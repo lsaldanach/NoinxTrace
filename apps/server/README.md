@@ -22,7 +22,7 @@ uv run --no-sync ruff format --check .
 uv run --no-sync pytest
 ```
 
-For database tests, follow the [disposable PostgreSQL setup](../../CONTRIBUTING.md#api-and-job-runner).
+Database tests need a [disposable PostgreSQL 16 setup](../../CONTRIBUTING.md#api-and-job-runner).
 
 ## Run and bootstrap
 
@@ -52,7 +52,8 @@ output and display the generated password once there. If standard output is
 non-interactive, the command exits with status 1 before accessing the database.
 Rerun in an interactive terminal or omit the flag to type a password. `set-password`
 replaces a password and ends every session of that account. The serving process
-uses the runtime role, which cannot create accounts. `set-search` (also a host
+uses the runtime role, which cannot create accounts. Keep that role separate
+from the schema owner, which applies migrations. `set-search` (also a host
 command run as the schema owner) enables or disables the opt-in text search of
 one project; `--disable` deletes that project's stored search text. See
 [Read paths and search](app/read/README.md#prompt-and-response-search).
@@ -95,16 +96,14 @@ uvicorn app.main:create_app --factory --proxy-headers --forwarded-allow-ips=<pro
   redirected output are refused. Store the password in a password manager at
   once, and if it was exposed, replace it with `set-password`.
 
-## Review checkpoint
-
-Run integration tests against disposable PostgreSQL 16. Keep the runtime role separate from schema migration privileges.
+## Datasets and evaluation
 
 Dataset endpoints require schema revision `0008_datasets` and the
 [runtime grants](app/db/README.md#runtime-grants). See the
 [dataset contract](../../docs/CONTRACTS.md#dataset-revisions) for the API and
 capture deletion behavior.
 
-NT-25 provides [offline deterministic evaluators](app/evaluators/README.md)
+[Offline deterministic evaluators](app/evaluators/README.md) are available
 as a Python library for authorized case values.
 
 ### Regression runs
