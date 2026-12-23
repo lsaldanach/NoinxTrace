@@ -25,8 +25,8 @@ REQUIRES_PYTHON = ">=3.10"
 # (requirement, extra, minimum Python). The base package has no dependencies.
 # Change this together with packages/sdk/pyproject.toml.
 REQUIRES = {
-    ("langchain-core>=1.4.7", "langchain", ""),
-    ("langgraph>=1.2.14", "langchain", ""),
+    ("langchain-core>=1.4.7", "langchain", "3.11"),
+    ("langgraph>=1.2.14", "langchain", "3.11"),
     ("litellm>=1.108.3", "litellm", "3.11"),
 }
 

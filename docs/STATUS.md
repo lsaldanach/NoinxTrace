@@ -18,6 +18,7 @@ Snapshot on 2026-12-23. Use the status script for current issue and PR state.
 | --- | --- |
 | Phase | Release readiness. The roadmap issues are closed, including the capacity report (NT-31), draft security review (NT-32) and SDK release pipeline (NT-33). The first release is pending. |
 | Recent changes | NT-48 answers `503` on every route while PostgreSQL is unavailable. NT-49 recovers interrupted evaluation runs. NT-50 removes the duplicate span index in schema revision `0015_drop_span_unique`. NT-51 measured the planner statistics of a new installation. |
+| SDK compatibility | The base SDK supports Python 3.10. The LangChain and LiteLLM extras require Python 3.11 or later. See the [dependency alerts](RELEASE.md#dependency-alerts). |
 | Local setup | The [Compose walkthrough](LOCAL-COMPOSE.md#verified-walkthrough) covered demo, seed, trace inspection, restart and failed-migration recovery. The [replica profile](OPERATIONS.md#test-stack) started and answered readiness checks. |
 
 ## Waves

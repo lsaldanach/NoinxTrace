@@ -48,9 +48,8 @@ diagnostics before enqueue.
 Install `noinxtrace[langchain]` for LangChain Core and LangGraph, or
 `noinxtrace[litellm]` for LiteLLM. Each integration is imported explicitly.
 
-**Warning for Python 3.10.** The `langchain` extra can install an `orjson`
-release with open security advisories and, as of 2026-12-22, no patched version.
-Use Python 3.11 or later with this extra. See
+**Python 3.10.** Both extras require Python 3.11 or later. On Python 3.10,
+selecting either extra installs only the base SDK. See the
 [dependency alerts](../../docs/RELEASE.md#dependency-alerts).
 
 ```python
@@ -63,8 +62,7 @@ result = runnable.invoke(value, config={"callbacks": [handler]})
 Pass the same config to a compiled LangGraph or to `ainvoke`, `stream` or
 `astream`. LangChain's callback IDs link graph nodes, chains, models and tools.
 Use a fresh handler per top-level invocation and let the framework generate
-unique run UUIDs. Reusing IDs can make late callbacks ambiguous. In async nodes on Python 3.10,
-forward the node's `RunnableConfig` explicitly when invoking child runnables.
+unique run UUIDs. Reusing IDs can make late callbacks ambiguous.
 
 ```python
 import litellm
@@ -102,27 +100,21 @@ recognizes specific keys and credential patterns in application data.
 
 ### Compatibility matrix
 
-| Library | Lowest tested (`compat/lowest/uv.lock`) | Latest tested (`uv.lock`) |
-| --- | --- | --- |
-| LangChain Core | `1.4.7` | `1.9.5` |
-| LangGraph | `1.2.14` | `1.3.5` |
-| LiteLLM | `1.108.3` | `1.114.2` |
+| Library | Python | Lowest tested (`compat/lowest/uv.lock`) | Latest tested (`uv.lock`) |
+| --- | --- | --- | --- |
+| LangChain Core | 3.11+ | `1.4.7` | `1.9.5` |
+| LangGraph | 3.11+ | `1.2.14` | `1.3.5` |
+| LiteLLM | 3.11+ | `1.108.3` | `1.114.2` |
 
-The extras declare these lowest versions as their minimums. The `litellm`
-extra installs LiteLLM only on Python 3.11 or newer: on Python 3.10 its
-dependency chain resolves to a `filelock` release with published advisories
-and no patched version, so the LiteLLM callback is unsupported there. Earlier releases
-have known vulnerabilities and are unsupported. Both columns run the offline
-callback fixtures. The tests use LangChain fake models, compiled LangGraph
-graphs and LiteLLM mock completions. On Python 3.10 the SDK lock resolves
-LangChain Core `1.7.7` and LangGraph `1.2.25`, so the latest column there
-differs from the Python 3.12 lock.
+The extras declare the lowest tested versions as their minimums. Both locked
+environments run offline fixtures with LangChain fake models, compiled LangGraph
+graphs and LiteLLM mock completions.
 
-The SDK development group includes `integrations`, which selects both extras.
+The SDK development group selects both extras through `integrations`. On
+Python 3.10, that group installs the base SDK and the callback tests are skipped.
 The separate [lowest environment](compat/lowest/pyproject.toml) pins all three
-frameworks and uses the local SDK. It requires Python 3.11 or newer because the
-patched `filelock` release that LiteLLM pulls in no longer supports 3.10. From `packages/sdk`, with both locked
-environments already synced, reproduce the checks offline with
+frameworks and uses the local SDK. From `packages/sdk`, with both environments
+already synced on Python 3.11 or later, run the checks offline:
 
 ```sh
 uv run --offline --no-sync --group integrations python -m pytest tests/integrations tests/test_import_cost.py

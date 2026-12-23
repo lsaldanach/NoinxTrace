@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 from queue import Queue
 from threading import Event
 from types import SimpleNamespace
@@ -8,6 +9,10 @@ import pytest
 
 from noinxtrace import init, observe
 from noinxtrace.capture import CapturePolicy
+
+pytestmark = pytest.mark.skipif(
+    sys.version_info < (3, 11), reason="The litellm extra requires Python 3.11+"
+)
 
 
 @pytest.fixture(autouse=True)

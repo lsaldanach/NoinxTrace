@@ -72,17 +72,18 @@ Supported: an SDK release with an API built from the commit named in its changel
 
 The package declares Python 3.10 or later with no upper bound. CI tests 3.10 and 3.13, and 3.12 is the development baseline. Newer versions install but are untested. Python 3.10 has reached upstream end of life and is kept as a compatibility target.
 
-The base package has no runtime dependencies. The `langchain` extra supports the versions listed in the [compatibility matrix](../packages/sdk/README.md#compatibility-matrix). The `litellm` extra requires Python 3.11 or later.
+The base package has no runtime dependencies. The `langchain` and `litellm` extras require Python 3.11 or later. Their framework versions are listed in the [compatibility matrix](../packages/sdk/README.md#compatibility-matrix).
 
 ## Dependency alerts
 
-On 2026-12-22 the repository had open alerts, including a critical one, for `orjson` 3.13.0 in `packages/sdk/uv.lock`, with no patched version listed. Recheck the repository's Security tab before each release.
+On 2026-12-22 the repository had open alerts, including a critical one, for
+`orjson` 3.13.0, with no patched version listed. The SDK lock previously resolved
+it through `langsmith` and `langgraph-sdk` on Python 3.10.
 
-- orjson is not a dependency of the base package and is not named in the published metadata.
-- The lockfile resolves it only for Python 3.10, through `langsmith` and `langgraph-sdk`, which the `langchain` extra pulls in. The releases locked for newer Python versions use a different JSON library.
-- The lockfile is not published, but a Python 3.10 user who installs `noinxtrace[langchain]` can still receive an affected orjson. The development environment on Python 3.10 installs it too.
-
-Decide before the first release: limit the `langchain` extra to Python 3.11 or later, as `litellm` is, or ship with a documented warning.
+The `langchain` dependencies now have Python 3.11+ markers, matching the
+`litellm` marker that avoids affected `filelock` releases on Python 3.10.
+`orjson` is absent from the SDK lock, including the development environment.
+Recheck the repository's Security tab before each release.
 
 ## Support
 

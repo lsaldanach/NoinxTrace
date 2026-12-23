@@ -26,8 +26,8 @@ Summary: Python SDK for NoinxTrace
 License-Expression: Apache-2.0
 License-File: LICENSE
 Requires-Python: >=3.10
-Requires-Dist: langchain-core>=1.4.7 ; extra == 'langchain'
-Requires-Dist: langgraph>=1.2.14 ; extra == 'langchain'
+Requires-Dist: langchain-core>=1.4.7 ; python_full_version >= '3.11' and extra == 'langchain'
+Requires-Dist: langgraph>=1.2.14 ; python_full_version >= '3.11' and extra == 'langchain'
 Requires-Dist: litellm>=1.108.3 ; python_full_version >= '3.11' and extra == 'litellm'
 Provides-Extra: langchain
 Provides-Extra: litellm
@@ -182,6 +182,13 @@ class DistributionTests(unittest.TestCase):
         found = self.problems()
         self.assertIn(f"expected Version: {VERSION}", found)
         self.assertIn("unexpected dependencies", found)
+
+    def test_rejects_langchain_dependencies_without_python_marker(self):
+        self.wheel[f"{INFO}/METADATA"] = METADATA.replace(
+            b"python_full_version >= '3.11' and extra == 'langchain'",
+            b"extra == 'langchain'",
+        )
+        self.assertIn("unexpected dependencies", self.problems())
 
     def test_rejects_local_paths(self):
         for folder in (self.root, Path.home()):
