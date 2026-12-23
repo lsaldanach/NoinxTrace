@@ -15,7 +15,7 @@ function formatCount(value: number | null) {
 }
 
 function currencyTotals(buckets: SpendBucket[]) {
-  // NT-18 stores 18 fractional digits. Add exact units and keep each currency separate.
+  // Amounts carry 18 fractional digits. Add exact units and keep each currency separate.
   const totals = new Map<string, bigint>();
   for (const { currency, amount } of buckets) {
     const [whole, fractional = ""] = amount.split(".");

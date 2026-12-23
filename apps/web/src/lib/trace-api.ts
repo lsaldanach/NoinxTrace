@@ -328,7 +328,7 @@ export async function getTraceMetrics(projectId: string, traceId: string, signal
   };
 }
 
-// ---- Model replay (NT-22 API). Destination and provider secrets stay on the server. ----
+// ---- Model replay API. Destination and provider secrets stay on the server. ----
 
 export const replayPromptByteLimit = 4096;
 export const replayStates = [
