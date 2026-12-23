@@ -1,6 +1,6 @@
 # Python SDK
 
-[Repository map](../../docs/STRUCTURE.md)
+[Repository map](https://github.com/lsaldanach/NoinxTrace/blob/main/docs/STRUCTURE.md)
 
 Capture spans from Python functions and model calls without waiting for a
 server response. The SDK runs in your application process.
@@ -8,16 +8,16 @@ server response. The SDK runs in your application process.
 ## Start tracing
 
 With your Python environment active, run `python -m pip install ./packages/sdk`
-from the checkout root. Follow [getting started](../../docs/GETTING-STARTED.md)
+from the checkout root. Follow [getting started](https://github.com/lsaldanach/NoinxTrace/blob/main/docs/GETTING-STARTED.md)
 to create a project ingest key, instrument an agent and inspect its first trace.
-Use the [offline examples](../../examples/README.md) to try instrumentation
+Use the [offline examples](https://github.com/lsaldanach/NoinxTrace/blob/main/examples/README.md) to try instrumentation
 without running the stack.
 
 ## Capture policy
 
 The span builder defaults to metadata only. Opt in separately to input,
 output, span attributes and event attributes. See the
-[capture policy](noinxtrace/README.md#capture-policy) for limits, masking and
+[capture policy](https://github.com/lsaldanach/NoinxTrace/blob/main/packages/sdk/noinxtrace/README.md#capture-policy) for limits, masking and
 diagnostics before enqueue.
 
 ## Framework callbacks
@@ -28,7 +28,7 @@ integration is imported explicitly.
 
 **Python 3.10.** Both extras require Python 3.11 or later. On Python 3.10,
 selecting either extra installs only the base SDK. See the
-[dependency alerts](../../docs/RELEASE.md#dependency-alerts).
+[dependency alerts](https://github.com/lsaldanach/NoinxTrace/blob/main/docs/RELEASE.md#dependency-alerts).
 
 ```python
 from noinxtrace.integrations.langchain import LangChainCallback
@@ -73,7 +73,7 @@ text and supported roles. LangChain tool capture accepts structured inputs
 and successful `ToolMessage` content. Plain tool results can contain handled
 exceptions, so the callback omits them. Error callbacks record only the
 exception class. Use stable operation names and model identifiers. Enable
-chain capture only for approved state, since the [sanitizer](noinxtrace/README.md#capture-policy)
+chain capture only for approved state, since the [sanitizer](https://github.com/lsaldanach/NoinxTrace/blob/main/packages/sdk/noinxtrace/README.md#capture-policy)
 recognizes specific keys and credential patterns in application data.
 
 ### Compatibility matrix
@@ -90,7 +90,7 @@ graphs and LiteLLM mock completions.
 
 The SDK development group selects both extras through `integrations`. On
 Python 3.10, that group installs the base SDK and the callback tests are skipped.
-The separate [lowest environment](compat/lowest/pyproject.toml) pins all three
+The separate [lowest environment](https://github.com/lsaldanach/NoinxTrace/blob/main/packages/sdk/compat/lowest/pyproject.toml) pins all three
 frameworks and uses the local SDK. From `packages/sdk`, with both environments
 already synced on Python 3.11 or later, run the checks offline:
 
@@ -119,15 +119,14 @@ Keep its settings fixed while in use.
 
 Plain HTTP is accepted only for `localhost`, `127.0.0.1` and `::1`, unless
 `allow_insecure=True` is set (that emits a `RuntimeWarning`). See the
-[instrumentation guide](noinxtrace/README.md#export-spans) for exporter limits
+[instrumentation guide](https://github.com/lsaldanach/NoinxTrace/blob/main/packages/sdk/noinxtrace/README.md#export-spans) for exporter limits
 and retry behavior.
 
 ## Diagnostics
 
 `noinxtrace.diagnostics()` reads an immutable `ExporterDiagnostics` snapshot
-without draining the queue. `flush(timeout)` and `shutdown(timeout)` now
-return that same type even with the default sink, where they previously
-returned `None`. Sinks without an SDK exporter report zero delivery counters.
+without draining the queue. `flush(timeout)` and `shutdown(timeout)` return
+that same type, including with the default sink. Sinks without an SDK exporter report zero delivery counters.
 
 - Delivery counts belong to the current exporter. `dropped_queue_items` and
   `dropped_queue_bytes` count spans rejected by each limit. One span can hit
@@ -157,9 +156,10 @@ functions, and `log_event()` to record named events on the current span.
 Async tasks and `asyncio.to_thread` inherit context. Use `submit_with_context()`
 for explicit thread-pool submissions or `bind_context()` for a synchronous
 callable handed to another thread. A raw thread without native inheritance
-starts a new trace. New processes need a separate handoff. Generator and async
+starts a new trace. New processes need a separate handoff. A disabled or failing
+exporter leaves application results, exceptions and cancellation unchanged. Generator and async
 generator decoration raises `TypeError` immediately. See the
-[instrumentation guide](noinxtrace/README.md) for the sink API and examples.
+[instrumentation guide](https://github.com/lsaldanach/NoinxTrace/blob/main/packages/sdk/noinxtrace/README.md) for the sink API and examples.
 
 ## Bootstrap
 
@@ -195,8 +195,4 @@ Run the development sync again to restore them.
 
 ## Releases
 
-No release exists yet. See [release and support](../../docs/RELEASE.md).
-
-## Review checkpoint
-
-Test against an in-memory sink first. A disabled or failing exporter must preserve application results, exceptions and cancellation.
+No release exists yet. See [release and support](https://github.com/lsaldanach/NoinxTrace/blob/main/docs/RELEASE.md).
