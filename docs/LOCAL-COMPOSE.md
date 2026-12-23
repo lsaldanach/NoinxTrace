@@ -78,6 +78,27 @@ creating its data directory, it will skip its init script on restart. Inspect th
 failure before recreating a disposable, empty volume. For a volume containing data,
 use the [recovery guide](OPERATIONS.md#lifecycle-and-recovery).
 
+If Docker reports `all predefined address pools have been fully subnetted`,
+save a local override outside the repository with two distinct subnets that do
+not overlap existing Docker networks or host and VPN routes. For example:
+
+```yaml
+networks:
+  database:
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24
+  web:
+    ipam:
+      config:
+        - subnet: 10.250.1.0/24
+```
+
+Use `-f docker-compose.yml -f "$override"` before the subcommand, with
+`override` set to the local file. Keep the same file list and project name for
+later commands. When using the replica file or the failure override below,
+include those files after the base file as well.
+
 To rehearse a failed migration on a disposable local stack, run `make down` and
 save this override as `compose.fail.yml` outside the tracked files:
 
@@ -97,3 +118,31 @@ docker compose -f docker-compose.yml -f compose.fail.yml ps -a
 Expect a nonzero `up` exit, `migrate` exited with code 1, and neither `api` nor
 `dashboard` running. Both loopback HTTP ports should refuse connections. To
 recover, run `make down` and then `make up` with the regular configuration.
+
+## Verified walkthrough
+
+On 2026-12-23 at `4aa2446`, the checkout was on the Linux filesystem of Ubuntu
+under WSL 2, with Docker Engine 29.9.1 (Docker Desktop) and Compose v5.6.0.
+GNU Make was unavailable, so the recipe commands ran directly. The first start
+hit address pool exhaustion. A local subnet override resolved it.
+
+- `scripts/compose_secrets.py` created `.compose-secrets/` with mode `0700` and
+  four files with mode `0600`. Building the two images took about 86 seconds
+  with unknown base-image cache state. Startup with the built images took about
+  23 seconds to healthy. Clean setup time remains unmeasured.
+- Bootstrap created the administrator through two hidden password prompts in a
+  pseudo-terminal. The password stayed out of the output. The demo created two
+  traces and ten spans. The seed created two projects with six traces and 30
+  spans each. A second seed added nothing.
+- The dashboard covered sign-in, selection among all three projects, the trace
+  list and the failed trace's waterfall, span inspector, dependency graph and
+  cost breakdown. Replay, model judge, evaluations and other browsers were
+  outside the walkthrough.
+- `docker compose down` followed by startup preserved traces, spans and the
+  schema revision. In the failure rehearsal above, `up` failed, `migrate`
+  exited with code 1, the API and dashboard stayed stopped, and both ports
+  stayed closed. Removing the failure override restored service with the data
+  intact.
+
+The replica startup is recorded in [Operations](OPERATIONS.md#test-stack).
+`make test` and the image test targets were outside this walkthrough.

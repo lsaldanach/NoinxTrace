@@ -77,10 +77,12 @@ Set `NOINXTRACE_EVALUATION_AUTOSTART=false` on every API when a separate
 queued runs stay queued. `make test-replicas` checks races, limits, revocation
 and the runner with two API processes and one PostgreSQL, without Docker.
 
-**Status: the Compose profile is proposed.** It was checked only for syntax with
-`docker compose config` and has never been started, so its images, health checks,
-entry point and runner are unverified. The connection counts below come from the
-process tests, not from Compose.
+The replica profile started on 2026-12-23 at `4aa2446` in the
+[verified Compose environment](LOCAL-COMPOSE.md#verified-walkthrough). `api`,
+`api-replica`, `runner`, `entry` and `dashboard` were running, with healthy
+status where a health check was defined. `/readyz` returned HTTP 200 on four
+requests through `127.0.0.1:8002`. Runner evaluations and Compose connection
+measurements were outside this check. The counts below come from the process tests.
 
 **Gap: the runner has no role of its own.** It connects as
 `noinxtrace_runtime`, like the API, and so can also write sessions, ingest keys
