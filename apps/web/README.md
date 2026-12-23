@@ -1,6 +1,6 @@
 # Dashboard
 
-The dashboard runs on Node.js 24 LTS and uses npm. Use the version in `.nvmrc`. The web workspace has its own `package-lock.json`.
+The dashboard runs on Node.js 26 LTS and uses npm. Use the version in `.nvmrc`. The web workspace has its own `package-lock.json`.
 
 ```sh
 cd apps/web
