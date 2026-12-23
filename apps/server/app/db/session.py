@@ -1,3 +1,4 @@
+import logging
 import os
 
 from sqlalchemy.engine import URL, make_url
@@ -42,13 +43,19 @@ def admission_pool(ingest_slots: int) -> dict[str, int]:
     return {"pool_size": idle, "max_overflow": total - idle, "pool_timeout": 1}
 
 
+logger = logging.getLogger("noinxtrace")
+
+
 class DatabasePool(MetricsPool):
     """Name a failure to obtain a connection as a database outage."""
 
     def connect(self):
         try:
             return super().connect()
-        except OSError:
+        except OSError as error:
+            # The type tells a TLS certificate failure from a refused connection.
+            # The text can name hosts, so it is never logged.
+            logger.warning("database connection failed type=%s", type(error).__name__)
             raise DatabaseUnavailable("no database connection") from None
         except Exception as error:
             # A database closed to connections says 55000, which after connecting

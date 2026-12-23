@@ -287,7 +287,7 @@ async def raised_by(engine, statement, *, before=(), **values):
             for prior in before:
                 await connection.execute(sa.text(prior))
             await connection.execute(statement, values)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - the caller classifies it
         return error
     raise AssertionError("the statement did not fail")
 

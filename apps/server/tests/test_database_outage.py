@@ -7,6 +7,7 @@ listed here. No PostgreSQL is needed: the connections fail on loopback sockets.
 import logging
 import re
 import socket
+import ssl
 import threading
 from contextlib import asynccontextmanager, contextmanager
 from functools import partial
@@ -162,22 +163,33 @@ def test_every_route_answers_503_without_a_database(outage_app, caplog):
         assert_silent_logs(caplog, port)
 
 
-@pytest.mark.parametrize("failure", ["refused", "timeout"])
-def test_refused_and_timed_out_connections_are_outages(
-    outage_app, caplog, monkeypatch, failure
+@pytest.mark.parametrize(
+    ("failure", "logged"),
+    [
+        ("refused", "ConnectionRefusedError"),
+        ("timeout", "TimeoutError"),
+        ("certificate", "SSLCertVerificationError"),
+    ],
+)
+def test_a_failed_connection_is_an_outage_logged_by_type_only(
+    outage_app, caplog, monkeypatch, failure, logged
 ):
-    with silent_listener() as silent:
+    async def rejected(*args, **kwargs):
+        raise ssl.SSLCertVerificationError(f"certificate of {HOST_MARKER} rejected")
+
+    caplog.set_level(logging.INFO, logger="noinxtrace")
+    with silent_listener() as port:
         if failure == "refused":
             with socket.create_server(("127.0.0.1", 0)) as free:
                 port = free.getsockname()[1]
-            app = outage_app(port)
-        else:
-            port = silent
+        elif failure == "timeout":
             connect = partial(asyncpg.connect, timeout=0.2)
             monkeypatch.setattr(asyncpg, "connect", connect)
-            app = outage_app(port)
-        with caller(app) as client:
+        else:
+            monkeypatch.setattr(asyncpg, "connect", rejected)
+        with caller(outage_app(port)) as client:
             assert_outage(client.get("/v1/session"))
+        assert f"database connection failed type={logged}" in caplog.text
         assert_silent_logs(caplog, port)
 
 
