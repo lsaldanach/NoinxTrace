@@ -8,8 +8,8 @@ from datetime import timedelta
 
 from benchmarks.partitioning import generator
 
-# current: the merged schema. current_no_uq: the same without the duplicate
-# unique index. brin: variant A. range: variant B.
+# current: the schema as of 0014_encryption. current_no_uq: the same without the
+# duplicate unique index, which 0015_drop_span_unique removed. brin: variant A. range: variant B.
 VARIANTS = ("current", "current_no_uq", "brin", "range")
 
 _COLUMNS = """
@@ -81,7 +81,7 @@ def ddl(variant: str, days: int) -> str:
             f"CREATE TABLE spans ({_COLUMNS}, PRIMARY KEY (project_id, span_id));"
         )
         if variant == "current":
-            # The baseline migration declares this second unique index too.
+            # The baseline migration declared this second unique index too.
             parts.append(
                 "ALTER TABLE spans ADD CONSTRAINT uq_spans_project_id_span_id "
                 "UNIQUE (project_id, span_id);"

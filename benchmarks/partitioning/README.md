@@ -8,7 +8,7 @@ connects to loopback. It changes no migration.
 
 | Layout | Tables and indexes |
 | --- | --- |
-| `current` | The merged schema: primary key, a second unique index on the same columns and three btree indexes |
+| `current` | The schema measured, as of `0014_encryption`: primary key, a second unique index on the same columns and three btree indexes |
 | `current_no_uq` | `current` without the second unique index, so that `brin` differs from it in the time index alone |
 | `brin` (A) | `current_no_uq` with a BRIN on `started_at` instead of the time btree |
 | `range` (B) | One partition per day by `started_at`, the three btree indexes, and an unpartitioned `span_keys` table that owns `(project_id, span_id)` |

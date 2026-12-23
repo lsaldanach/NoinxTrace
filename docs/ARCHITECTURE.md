@@ -166,7 +166,7 @@ A move would be a separate, reviewed migration issue. Its risks: copying a live 
 
 Found on the way, for separate issues:
 
-- The merged `uq_spans_project_id_span_id` index repeats the primary key. Without it the experiment wrote 8.5% less WAL, used 6 MiB less per 100,000 spans and had a higher median ingest rate, with a wide spread in the merged layout.
+- The `uq_spans_project_id_span_id` index repeated the primary key. Without it the experiment wrote 8.5% less WAL, used 6 MiB less per 100,000 spans and had a higher median ingest rate, with a wide spread in the layout that had it. Revision `0015_drop_span_unique` removed it (NT-50).
 - Before the first `ANALYZE` of `spans`, the unpartitioned layouts read about 368 index entries per inserted span. A one-off check of the plan, not part of the committed harness, showed that a connection whose first foreign key check ran on an empty table keeps a plan that filters by project only, until `ANALYZE` or a new connection. The server's pool keeps connections open, so a new installation is probably exposed until autovacuum first analyzes the table. This is inferred, not reproduced with the application.
 
 Limits: one PC running client and server, with light file reads, git and network activity during the measurement; data in memory; 100,000 spans; autovacuum off, with `ANALYZE` and vacuum at fixed points; no traces table, trace aggregates, encrypted values, replicas or long-running growth. Differences smaller than the spread between repetitions are not conclusions.
