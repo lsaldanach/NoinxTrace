@@ -31,6 +31,10 @@ There are no releases yet. Everything below is unreleased.
 
 - Dropped the unique constraint on `spans` that repeated its primary key; deduplication is unchanged (NT-50). Adds schema revision `0015_drop_span_unique`; upgrading locks `spans`, so stop writers first.
 
+### Fixed
+
+- Evaluation runs interrupted by a process or database stop now finish: the runner inside the API scans stored jobs at start and every 5 seconds (NT-49).
+
 ### Security
 
 - Documented the security policy and threat model before any runnable stack exists. See [SECURITY.md](SECURITY.md) and [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
