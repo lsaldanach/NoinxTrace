@@ -85,3 +85,20 @@ updates:
       - "dependencies"
     commit-message:
       prefix: "deps"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    ignore:
+      # A new PostgreSQL major cannot open the existing data volume.
+      - dependency-name: "postgres"
+        update-types:
+          - "version-update:semver-major"
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "deps"
