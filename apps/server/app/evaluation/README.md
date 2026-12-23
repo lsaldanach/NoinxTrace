@@ -19,8 +19,8 @@ nothing. The separate, opt-in [model judge](#model-judge) is the only paid step.
    verdict in the settlement transaction. The API coalesces wakes on submission
    and rate limits, keeps pending projects when all four drainers are busy,
    and makes another pass after a full batch. A drain stops when no evaluation
-   job is claimable. Recovery of an expired lease needs a later wake or
-   `python -m app.cli regress`.
+   job is claimable. A wake lives in memory, so the API also scans stored jobs
+   when it starts and every 5 seconds (see [recovery](#recovery)).
 3. `GET /v1/eval-runs/{id}?project_id=` returns the state, the verdict and a
    page of per-case statuses. `POST /v1/eval-runs/{id}/cancel` cancels a run no
    worker has claimed. A running run cannot be cancelled by the API.
@@ -69,6 +69,24 @@ candidate counts against the candidate's pass rate and contributes zero
 regressions. The API and CLI report `baseline_run_id`, `baseline_thresholds`,
 and `baseline_failed_cases` alongside the candidate's `thresholds`. Baseline
 fields are null when there is no baseline.
+
+## Recovery
+
+A run accepted before a process or database interruption stays `queued` or
+`running` in PostgreSQL. The API, with autostart on, and the separate runner
+both look for queued jobs and expired leases, so no new submission is needed.
+Once the database answers and a runner is up:
+
+- a queued run is claimed within 5 seconds (1 second for the separate runner),
+  after any runs ahead of it;
+- a run whose worker stopped, or lost the database, is claimed again when its
+  two-minute lease expires, then has the 30-second scoring allowance.
+
+A live lease is never taken over. Several replicas may scan at once: the claim
+locks the job and raises its lease version, so one of them runs it and a late
+worker cannot settle it. A run whose lease is lost three times ends as `error`
+on the next claim. The scan reads evaluation jobs only. It calls no provider
+and leaves `uncertain` jobs as they are.
 
 ## Security properties
 
@@ -123,9 +141,9 @@ Scoring shares the API process's interpreter lock, so a heavy run can slow
 requests for up to its allowance. To run evaluations outside the API, set
 `NOINXTRACE_EVALUATION_AUTOSTART=false` on every API and start
 `python -m app.evaluation.worker`, which polls PostgreSQL and uses the same
-runtime role. Without that process, a stalled
-queue resumes on the next submission or the command. A running run cannot be
-cancelled, and a run survives a worker restart only through its lease.
+runtime role. Without that process nothing runs queued work except the
+command. A running run cannot be cancelled, and a run survives a worker restart
+only through its lease.
 
 ## Model judge
 
