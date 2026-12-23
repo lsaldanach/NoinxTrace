@@ -284,7 +284,8 @@ A client address in the proxy log can be personal data. Set its retention to wha
 
 There is no separate "operator key" in the shipped stack. The operator signs in as an administrator with a password and a server-side session, and holds the credentials above. A separate operator-held key exists only if you enable [encryption of captured content](ENCRYPTION.md) for a project.
 
-**Gap.** The replay provider key is read only from `NOINXTRACE_REPLAY_OPENAI_API_KEY` in the process environment. There is no `_FILE` form, so under Compose it would sit in the container environment and in `docker inspect`. The shipped stack never sets it. Leave replay off until a file-backed form exists, or accept that exposure knowingly.
+The optional [provider configuration](PROVIDERS.md#configure-the-api) mounts
+the key as a private file on the API. The base stack has no provider key.
 
 ### 2.2 Handling rules
 
@@ -650,7 +651,13 @@ What the two commands do (**Verified** by run):
 - `quarantine-outbound` moves every `queued`, `leased` or `dispatching` job to `uncertain`, except an offline evaluation with a zero ceiling. That covers every replay and model judge job, whatever its ceiling, and any operation added later. No worker claims it, a lease taken before the backup no longer works, repeating the request returns the same handle without a send, and the reservation stays held. For a job that had not dispatched in the copy, `dispatched_at` is the time of this step. Offline evaluations stay runnable. It also turns replay off (`replay_enabled`) and judging off (`judge_model` set to `NULL`) for every project, and prints how many of each. A held judge job has no verdict, and its case cannot be judged again until the job is settled.
 - `revoke-key` revokes one key and logs the revocation with the first 8 characters of its public ID. It exits `2`, changing nothing, unless the public ID is exactly 32 lowercase hexadecimal digits, so a damaged record line is not taken for an unknown key. A key issued after the backup is not in the copy, which the command reports with exit `0`: its client needs a new key.
 
-Spend made after the backup is missing from the restored budgets. Before replay or judging is enabled again (`projects.replay_enabled` and `projects.judge_model`, owner SQL; take the approved model from your own record, since the copy no longer holds it), settle each `uncertain` job from the provider's own evidence ([Durable jobs](../apps/server/app/jobs/README.md#uncertain-outcomes-and-recovery)) and lower the ceiling in `project_job_budgets` by whatever else the provider billed in the gap. Jobs submitted after the backup are not in the copy, so a client may submit them again.
+Spend made after the backup is missing from the restored budgets. Before
+reenabling replay or judging, settle each [uncertain job](PROVIDERS.md#uncertain-jobs)
+from provider evidence. Use [`set-budget`](PROVIDERS.md#approve-a-project-and-set-its-budget)
+to lower the ceiling by any other spend billed in the gap. If the command
+refuses the lower limit, keep outbound work off. Recover the approved judge
+model from your own record before using `set-judge`. Jobs submitted after
+the backup are missing from the copy, so a client may submit them again.
 
 Stop on any failure and keep maintenance enabled. For a retry, select another fresh project and volume. Loading schema and data together into an empty database avoids the dataset publication checks that apply to a data-only import into a migrated schema. [Schema recovery notes](../apps/server/app/db/migrations/README.md#rollback-and-recovery).
 
@@ -1019,7 +1026,6 @@ Controls this guide would like to rely on and cannot. Each should become an issu
 | Gap | Effect now |
 | --- | --- |
 | No job-queue series (such as the age of the oldest queued job) in the operator exposition, although the job service (NT-21) exists. | Use V20 for job state. See [Operations](OPERATIONS.md#observe-the-service). |
-| The replay provider key has no file-backed form. | Leave replay off, or accept the key in the container environment (2.1). |
 | No real client address for login throttling behind the dashboard hop. | Anonymous traffic can exhaust the shared address budget even with the proposed edge limit (1.4). |
 | The operator listener has no private-interface wiring in Compose. | Scrape by `nt_compose exec` (V11). |
 | Pepper rotation needs a permanent override because the shipped file has no pepper version. | 2.5. |

@@ -53,6 +53,9 @@ it and expire existing sessions, use the same interactive command with
 
 ## Operation and verification
 
+Use the [provider guide](PROVIDERS.md) to configure optional replay and
+judging on the single-API stack.
+
 - `make logs` follows database, migration and application logs.
 - `make test` runs the offline Compose checks and builds the server and dashboard
   test targets. The server test image does not attach a database. Run the

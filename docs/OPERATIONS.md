@@ -18,6 +18,9 @@ Compute peak database demand as the sum of each process count times its maximum 
 
 Estimate daily storage from accepted spans per day times measured bytes per span including indexes, plus jobs and derived results. Multiply by each class's retention, then budget for WAL, maintenance headroom and backups separately. Track provider costs separately from hosting. An unknown price cannot authorize an unbounded request.
 
+Use the [provider guide](PROVIDERS.md) to set project budgets and enable or
+disable replay and judging through schema-owner commands.
+
 ## Run more than one API instance
 
 API replicas share state only through PostgreSQL. Ingest keys and sessions are
@@ -98,7 +101,7 @@ stays held. This predates replica support.
 
 The opt-in [model judge](../apps/server/app/evaluation/README.md#model-judge)
 behaves the same way. Its unresolved marker also blocks another send for that
-case of that run.
+case of that run. Follow [uncertain job recovery](PROVIDERS.md#uncertain-jobs).
 
 ### Connection arithmetic
 
