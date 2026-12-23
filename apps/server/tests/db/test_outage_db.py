@@ -527,3 +527,27 @@ def test_a_database_that_refuses_the_application_is_an_outage(
         await admin.dispose()
 
     asyncio.run(scenario())
+
+
+def test_a_statement_made_stale_by_a_schema_change_is_retryable(migrated_database):
+    async def scenario():
+        engine = create_database_engine(
+            pool_options={"pool_size": 1, "max_overflow": 0}
+        )
+        other = create_database_engine()
+        statement = sa.text("select * from stale")
+        try:
+            async with other.begin() as connection:
+                await connection.execute(sa.text("create table stale (a int)"))
+            async with engine.connect() as connection:
+                await connection.execute(statement)
+            async with other.begin() as connection:
+                await connection.execute(sa.text("alter table stale add b int"))
+            assert is_database_unavailable(await raised_by(engine, statement))
+            async with engine.connect() as connection:
+                await connection.execute(statement)
+        finally:
+            await engine.dispose()
+            await other.dispose()
+
+    asyncio.run(scenario())

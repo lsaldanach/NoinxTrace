@@ -3,6 +3,7 @@
 Driver messages can name hosts, SQL and values. Nothing here keeps or returns them.
 """
 
+from asyncpg.exceptions import InvalidCachedStatementError
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
@@ -66,6 +67,9 @@ def is_database_unavailable(error: BaseException) -> bool:
         return True
     if not isinstance(error, DBAPIError):
         return False
+    # A schema change made a prepared statement stale. The next attempt passes.
+    if isinstance(getattr(error.orig, "__cause__", None), InvalidCachedStatementError):
+        return True
     state = getattr(error.orig, "sqlstate", None)
     if state:
         return state in _UNAVAILABLE_STATES

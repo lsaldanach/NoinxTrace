@@ -91,6 +91,12 @@ whole request with 409. There are no partial successes.
 | 429 | `rate_limited` | Ingestion quota exhausted. |
 | 503 | `temporarily_unavailable` | A slot, body deadline, or database failure prevented acknowledgement. |
 
+Standard exporters retry 503 but not 500
+([OTLP specification](https://opentelemetry.io/docs/specs/otlp/#retryable-response-codes)),
+so a database failure that a later identical batch could pass answers 503. 500
+is left for defects that the same batch would hit again, such as a constraint,
+data or program limit error.
+
 Errors use the [v1 error envelope](contracts/v1/error.schema.json) with a
 server-generated request ID and, where available, a pointer into the mapped
 v1 batch. Errors and server logs omit submitted payloads.
