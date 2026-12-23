@@ -58,9 +58,11 @@ judging on the single-API stack.
 
 - `make logs` follows database, migration and application logs.
 - `make test` runs the offline Compose checks and builds the server and dashboard
-  test targets. The server test image does not attach a database. Run the
-  [server integration tests](../apps/server/app/db/migrations/README.md) separately
-  against a disposable PostgreSQL 16 instance.
+  test targets. It needs BuildKit: the server test target reads `docs/` through a
+  named build context. That image has no database, so database tests are skipped.
+  Run the [server integration tests](../apps/server/app/db/migrations/README.md)
+  separately against a disposable PostgreSQL 16 instance. The dashboard image has
+  no browser, so browser tests are skipped there.
 - `make down` stops the stack and keeps the `postgres_data` named volume. Start
   it again with `make up` and sign in with the existing administrator to check
   persistence. The same secrets and Compose project name are required.
@@ -148,4 +150,5 @@ hit address pool exhaustion. A local subnet override resolved it.
   intact.
 
 The replica startup is recorded in [Operations](OPERATIONS.md#test-stack).
-`make test` and the image test targets were outside this walkthrough.
+`make test` and the image test targets were outside this walkthrough. CI runs
+`make test` in its Compose job.

@@ -10,9 +10,15 @@ ENV VIRTUAL_ENV=/app/.venv PATH="/app/.venv/bin:$PATH" UV_PYTHON_DOWNLOADS=never
 COPY pyproject.toml uv.lock README.md ./
 
 FROM locked AS test
+# Tests read the contracts and docs relative to the repository root, so this
+# stage mirrors that layout. `make test` passes the `docs` build context.
+WORKDIR /repo/apps/server
+ENV VIRTUAL_ENV=/repo/apps/server/.venv PATH="/repo/apps/server/.venv/bin:$PATH"
+COPY pyproject.toml uv.lock README.md ./
 COPY app ./app
 COPY alembic.ini ./
 COPY tests ./tests
+COPY --from=docs . /repo/docs
 RUN uv sync --locked --no-editable
 USER 10001:10001
 RUN python -m pytest -p no:cacheprovider
