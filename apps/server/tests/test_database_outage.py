@@ -139,6 +139,10 @@ def assert_silent_logs(caplog, port):
 
 
 def test_every_route_answers_503_without_a_database(outage_app, caplog):
+    """No route passes authentication or readiness without a database.
+
+    Outages after authentication need a real database: see tests/db.
+    """
     caplog.set_level(logging.INFO, logger="noinxtrace")
     with closing_listener() as port:
         app = outage_app(port)

@@ -16,14 +16,18 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.api.v1 import judge, playground, traces
 from app.db.errors import is_database_unavailable
 from app.db.session import create_database_engine
+from app.ingest import storage
 from app.main import create_app
 from tests.db.test_trust_boundaries_db import (
     CASES,
     INGEST,
+    KEY_PATH,
     callers,
     edits,
+    envelope,
     judgement,
     query,
+    span,
     url,
     world,
 )
@@ -125,9 +129,13 @@ async def recovered(send):
     raise AssertionError("the application did not recover")
 
 
-def test_a_stopped_database_answers_503_and_recovers_without_a_restart(
+def test_requests_are_refused_while_the_database_is_down_and_work_again_after(
     migrated_database, auth_settings, peppers, monkeypatch, caplog
 ):
+    """The database is gone before each request, so these fail at authentication.
+
+    The tests below cut it off after the caller is authenticated.
+    """
     caplog.set_level(logging.INFO, logger="noinxtrace")
 
     async def exercise():
@@ -217,6 +225,120 @@ def test_a_connection_that_dies_and_an_exhausted_pool_are_outages(
             async with engine.connect():
                 assert_outage(await read())
             assert (await read()).status_code == 200
+
+    asyncio.run(exercise())
+
+
+def cut_at_next_commit(cut, monkeypatch, owner, name):
+    """Cut the database at the first commit after ``owner.name`` has run."""
+    engine = cut.app.state.context.session_factory.kw["bind"].sync_engine
+    original = getattr(owner, name)
+    armed = []
+
+    async def run_then_arm(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        armed.append(True)
+        return result
+
+    def commit(connection):
+        if armed:
+            armed.clear()
+            cut.relay.cut()
+
+    monkeypatch.setattr(owner, name, run_then_arm)
+    sa.event.listen(engine, "commit", commit)
+
+
+async def count_of(env, statement, **values):
+    async with env.owner() as db:
+        return await db.scalar(sa.text(statement), values)
+
+
+def test_an_ingest_commit_that_fails_writes_nothing_and_can_be_repeated(
+    migrated_database, auth_settings, peppers, monkeypatch
+):
+    async def exercise():
+        async with (
+            world(migrated_database, auth_settings(), peppers) as env,
+            relayed(env, migrated_database, peppers, monkeypatch) as cut,
+            callers(cut) as who,
+        ):
+            sent = span()
+            batch = envelope(sent)
+            spans = "SELECT count(*) FROM spans WHERE span_id = :id"
+            traces_ = "SELECT count(*) FROM traces WHERE trace_id = :id"
+
+            async def send():
+                return await who["ingest"].post("/v1/ingest", json=batch)
+
+            with monkeypatch.context() as patched:
+                cut_at_next_commit(cut, patched, storage, "_update_traces")
+                assert_outage(await send())
+            assert cut.relay.down
+            assert await count_of(env, spans, id=sent["span_id"]) == 0
+            assert await count_of(env, traces_, id=sent["trace_id"]) == 0
+
+            cut.relay.restore()
+            first = await recovered(send)
+            assert first.status_code == 200, first.text
+            assert (first.json()["accepted"], first.json()["duplicates"]) == (1, 0)
+            second = await send()
+            assert (second.json()["accepted"], second.json()["duplicates"]) == (0, 1)
+            assert await count_of(env, spans, id=sent["span_id"]) == 1
+            counted = "SELECT span_count FROM traces WHERE trace_id = :id"
+            assert await count_of(env, counted, id=sent["trace_id"]) == 1
+
+    asyncio.run(exercise())
+
+
+def test_losing_the_database_after_authentication_fails_reads_and_writes(
+    migrated_database, auth_settings, peppers, monkeypatch
+):
+    async def exercise():
+        async with (
+            world(migrated_database, auth_settings(), peppers) as env,
+            relayed(env, migrated_database, peppers, monkeypatch) as cut,
+            callers(cut) as who,
+        ):
+            admin = who["admin"]
+            assert (await admin.get("/v1/session")).status_code == 200
+            original = traces.repository.list_traces
+
+            async def cut_then_list(*args, **kwargs):
+                cut.relay.cut()
+                return await original(*args, **kwargs)
+
+            async def read():
+                return await admin.get("/v1/traces", **query(cut.home))
+
+            with monkeypatch.context() as patched:
+                patched.setattr(traces.repository, "list_traces", cut_then_list)
+                assert_outage(await read())
+            assert cut.relay.down
+            cut.relay.restore()
+            assert (await recovered(read)).status_code == 200
+
+            # A repeat of a revocation changes nothing, so it may be invited.
+            path = url(KEY_PATH + "/{public_id}/revoke", cut.home)
+            public_id = cut.home["public_id"]
+            revoked = (
+                "SELECT count(*) FROM ingest_keys "
+                "WHERE public_id = :id AND revoked_at IS NOT NULL"
+            )
+
+            async def revoke():
+                return await admin.post(path)
+
+            with monkeypatch.context() as patched:
+                cut_at_next_commit(
+                    cut, patched, cut.app.state.context.ingest_keys, "revoke"
+                )
+                assert_outage(await revoke())
+            assert cut.relay.down
+            assert await count_of(env, revoked, id=public_id) == 0
+            cut.relay.restore()
+            assert (await recovered(revoke)).status_code == 200
+            assert await count_of(env, revoked, id=public_id) == 1
 
     asyncio.run(exercise())
 
