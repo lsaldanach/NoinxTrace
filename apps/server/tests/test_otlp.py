@@ -2,6 +2,7 @@ import asyncio
 import builtins
 import importlib.util
 import json
+import os
 from base64 import b64encode
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -52,10 +53,12 @@ def spans(payload):
 
 
 def protobuf_module():
+    name = "opentelemetry.proto.collector.trace.v1.trace_service_pb2"
+    # CI installs the otlp extra: a skip there would pass unnoticed.
+    if os.environ.get("CI"):
+        return importlib.import_module(name)
     pytest.importorskip("opentelemetry.proto")
-    return pytest.importorskip(
-        "opentelemetry.proto.collector.trace.v1.trace_service_pb2"
-    )
+    return pytest.importorskip(name)
 
 
 def protobuf_bytes(payload):
