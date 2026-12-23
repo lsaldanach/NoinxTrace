@@ -207,39 +207,28 @@ The [load harness](../benchmarks/README.md) covers part of this list. The [capac
 
 ### Planner statistics after installing
 
-A new installation reads far more rows than it needs until `spans` is first analyzed. The two foreign key checks toward `spans` (usage estimates and search text) and the query behind the usage estimates can keep a plan, made while the table was empty, that filters by project only. Each then reads every span of the project. Only model spans and projects with text search run these statements. Default autovacuum ends it without restarting anything.
+A new installation can keep a plan that scans a whole project's spans during ingestion. Keep autovacuum enabled and check both `spans` and `traces` if startup ingestion stays slow. Running `ANALYZE` or `VACUUM (ANALYZE)` on empty tables made scans worse in this test. If automatic analysis is disabled or delayed, consider refreshing statistics on both populated tables and check whether the reads fall. The tests establish no row threshold for manual analysis.
 
-- **Keep autovacuum on.** With PostgreSQL defaults the exposure lasted from the first request until the first automatic analyze.
-- **Do not run `ANALYZE` right after installing.** On an empty table it changes the plan to a sequential scan, which the connection also keeps.
-- **If autovacuum is off**, nothing refreshes the statistics. Run `ANALYZE spans` once the table holds a few thousand rows. An automatic analyze at about 1,000 rows still left one query scanning the table.
+The [harness](../benchmarks/README.md#foreign-key-plans) sent batches of 20 model spans through the application pools to one project with text search, on PostgreSQL 16 with schema revision `0015_drop_span_unique`. Each figure is a counter increase divided by the spans inserted in that interval. The index total sums `idx_tup_read` for `ix_spans_*` and `pk_spans`. Sequential reads use `seq_tup_read`, reported separately for each table.
 
-Measured with `python -m benchmarks.fk_plan` ([harness](../benchmarks/README.md#foreign-key-plans)): batches of 20 model spans through the application and its pools, all to one project with text search, on PostgreSQL 16.2 on one Windows machine. Figures are rows of `spans` read per inserted span, from the statistics counters. With autovacuum off:
+With autovacuum off, the cells show `spans` index reads per inserted span, with sequential `spans` reads shown separately where present. The serial baseline and forced custom plans ran twice. Every other case, including each restore size and treatment, ran once.
 
-| Case | First 1,000 spans | Spans 1,000 to 5,000 |
+| Case | First 1,000 spans | Next 4,000 spans |
 | --- | --- | --- |
-| New installation, one request at a time | 761 to 831 | 4,617 to 5,072 |
-| Without the duplicate unique index on `spans` | 868 | 4,791 |
-| Eight concurrent requests | 822 | 481 |
-| `ANALYZE` or `VACUUM (ANALYZE)` on the empty tables | 1,527, sequential | 9,152, sequential |
-| Every connection replaced at 1,000 spans | 847 | 4,690 |
-| `plan_cache_mode = force_custom_plan` for the runtime role | 675 to 809 | 471 to 504 |
-| An added unique index on `(span_id, project_id)` | 26 | 151 |
+| Serial baseline | 751.80–862.20 | 4,389.50–4,409.60 |
+| Eight concurrent requests | 891.32 | 591.05 |
+| `ANALYZE` or `VACUUM (ANALYZE)` on empty tables | 24.40 index, 1,481.92–1,483.17 sequential | 150.50 index, 8,977.70–8,985.17 sequential |
+| Connections recycled at 1,000 spans | 841.80 | 2,622.05 |
+| Forced custom plans | 742.20–850.20 | 455.36–464.06 |
+| Added unique index on `(span_id, project_id)` | 25.50 | 150.50 |
 
-One new installation read 19,907 rows per span between 5,000 and 20,000 spans, so the total grows with the square of the table. Healthy runs read about 4 rows per span.
+One baseline continued to 20,000 spans and read 19,875.88 index entries per span in the final 15,000-span interval, consistent with quadratic total work. The added index read 3 more entries per span in each interval, outside the index total shown above. Existing index reads still grew with table size.
 
-With default autovacuum and 100 spans per second offered (the affected runs did not always reach it), three runs sampled every 15 s first showed an automatic analyze at 30 s, at 60 s (without the duplicate index) and at 90 s (`autovacuum_analyze_threshold` of 1,000, scale factor 0). From then on the same connections read about 4 rows per span. The highest figure of a 15 s interval before that was 3,934. The delay follows `autovacuum_naptime` (one minute by default), so a higher ingest rate would put more rows inside the window. That was not measured.
+**With autovacuum.** At a target of 100 spans/s for 180 s, both the default run and the run with a 1,000-row `spans` analyze threshold and zero scale factor first showed a `spans` autoanalyze in the 30 s sample. The next full interval showed 4 `spans` index reads per span. Meanwhile, `seq_scan:traces` rose from about 190–197 to 345–355 reads per span across the intervals ending at 45–75 s. Those reads persisted in the 90 s interval, which first showed the second `spans` autoanalyze. From the 105 s sample onward, `traces` used about 1.05 primary-key index reads per span and recorded no sequential reads. In both runs the application kept running throughout.
 
-A restored copy:
+**After restore.** A 20,000-span backup yielded 4 `spans` index reads per span in the first 1,000 new spans, with or without manual `ANALYZE`. With a 1,000-span backup and 1,000 then 3,000 new spans, index reads were 78.50 then 178.50 before any analysis. After waiting for autoanalyze (observed within 20 s), they were 3.00 then 3.28, plus 75.50 then 116.98 sequential `spans` reads. Both small-restore runs also had about 79 then 183 sequential `traces` reads per span.
 
-| Spans in the backup | Rows read per span after restoring |
-| --- | --- |
-| 20,000 | 4, with or without `ANALYZE` |
-| 1,000, not analyzed | 76, then 176 up to 4,000 spans (one project-wide read per batch) |
-| 1,000, after autovacuum analyzed it (seen within 20 s) | 76, then 46 (sequential) |
-
-No change was made to the server. Reconnecting and custom plans help only once the table is large enough for the planner to choose the unique index. The added index leaves the estimate query affected, needs a migration and adds write and storage cost that was not measured; which index wins on an empty table is a planner choice that nothing guarantees.
-
-Not measured: elapsed time, higher ingest rates, several projects at once, Linux, the Compose stack, encrypted projects and retention. Whether this contributed to the latency in the [capacity report](CAPACITY.md) is unknown.
+NT-51 documents the startup behavior. The elevated reads cleared with default autovacuum, and the tests give no basis to adopt a server or schema change. These are read counts from one Windows machine with up to four clusters and other work running. Latency impact, faster ingestion, multiple projects, Linux, Compose, encrypted projects and retention remain unmeasured.
 
 ## Lifecycle and recovery
 
