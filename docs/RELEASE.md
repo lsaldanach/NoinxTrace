@@ -49,7 +49,7 @@ Copy this into the release issue.
 - [ ] `version` in `packages/sdk/pyproject.toml` is the new `X.Y.Z`, and `uv lock` was run in `packages/sdk` and `packages/sdk/compat/lowest`. A version already uploaded to PyPI cannot be reused.
 - [ ] `CHANGELOG.md` has a `## [X.Y.Z]` section with the date, incompatible changes and the tested API commit.
 - [ ] `LICENSE` and `packages/sdk/LICENSE` match (tested), and new third-party code or files have compatible terms.
-- [ ] The package description renders acceptably on PyPI. [The SDK guide](../packages/sdk/README.md) is used as is, and its repository-relative links will not work there.
+- [ ] The package description renders acceptably on PyPI. [The SDK guide](../packages/sdk/README.md) is used as is; its links to the repository are absolute.
 - [ ] An SBOM for the release exists and is published with it. **Not produced yet**: no workflow generates one.
 - [ ] CI is green on the release commit on `main`, including the SDK to API test in [Compatibility](#compatibility) with no skips.
 - [ ] A dry run on that commit passed.
