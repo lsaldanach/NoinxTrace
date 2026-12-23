@@ -1,8 +1,10 @@
 from itertools import repeat
+from time import process_time
 
 import pytest
 
 from noinxtrace.capture import (
+    _SECRET_TEXT,
     MAX_CAPTURE_DEPTH,
     MAX_CAPTURE_WORK,
     MAX_SPAN_TEXT_BYTES,
@@ -147,6 +149,14 @@ def test_invalid_json_values_are_skipped():
         "AKIA" + "A1" * 8,
         "ghp_" + "a1" * 18,
         "xoxb-" + "1234567890",
+        "postgres://app:" + "synthetic-pass@db.internal:5432/main",
+        "redis://:" + "synthetic-pass@cache.internal:6379/0",
+        "see HTTPS://user:" + "synthetic@example.test/x",
+        "Authorization: Basic " + "c3ludGhldGljOnZhbHVl",
+        "basic\t" + "SyntheticValue",
+        "sk_live_" + "a1" * 8,
+        "rk_live_" + "a1" * 8,
+        "rk_test_" + "a1" * 8,
     ],
 )
 def test_value_patterns_mask_the_whole_string(value):
@@ -156,10 +166,70 @@ def test_value_patterns_mask_the_whole_string(value):
 
 @pytest.mark.parametrize(
     "value",
-    ["reset the password today", '{"total_tokens": 5}', "a secretary: here"],
+    [
+        "reset the password today",
+        '{"total_tokens": 5}',
+        "a secretary: here",
+        "a basic understanding of search",
+        "Basic JavaScript",
+        "http://host:8080/a@b",
+        "https://example.com/path",
+        "https://example.test/path?next=a@b",
+        "ssh://git@example.test/repo",
+        "mailto:someone@example.test",
+        "note: someone@example.test",
+        "rk_live is not a key",
+    ],
 )
 def test_ordinary_text_is_kept(value):
     assert sanitize(value) == {"state": "captured", "value": value}
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "passwd",
+        "DB_Passwd",
+        "credential",
+        "credentials",
+        "private_key",
+        "Private-Key",
+        "session_id",
+        "sessionId",
+    ],
+)
+def test_values_under_secret_keys_are_masked(key):
+    nested = {"outer": [{key: {"user": "synthetic"}}], "author": "kept"}
+    assert sanitize(nested) == {
+        "state": "captured",
+        "value": {"outer": [{key: "[masked]"}], "author": "kept"},
+    }
+    assert sanitize({key: "x"}) == {"state": "captured", "value": {key: "[masked]"}}
+
+
+@pytest.mark.parametrize(
+    ("prefix", "repeated"),
+    [
+        ("", "a"),
+        ("", "a+"),
+        ("", "a."),
+        ("", "eyJ-"),
+        ("basic ", "A"),
+        ("", "basic "),
+        ("", "://"),
+        ("", "x:"),
+        ("", "x://:pass/"),
+        ("a://", "a:"),
+    ],
+)
+def test_secret_scan_is_fast_on_near_misses(prefix, repeated):
+    # Longer than any captured string, so superlinear backtracking would show.
+    text = (prefix + repeated * 65_536)[:65_536]
+    started = process_time()
+    matched = _SECRET_TEXT.search(text)
+    elapsed = process_time() - started
+    assert matched is None
+    assert elapsed < 0.5, f"took {elapsed:.3f} CPU seconds"
 
 
 @pytest.mark.parametrize(

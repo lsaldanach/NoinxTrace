@@ -62,14 +62,18 @@ and decoded text limits separately. Oversized strings, unsupported objects,
 cycles, invalid values and reserved keys are dropped. The sanitizer only
 copies exact built-in types and drops common header and environment fields.
 
-Key matching folds case and ignores underscores and hyphens. Values under
-credential-like keys and strings matching obvious bearer, key, token or
-private-key patterns are masked. A fully masked value gets a `masked`
+Key matching folds case and ignores underscores and hyphens. A value is masked
+when its key contains `authorization`, `apikey`, `token`, `secret`,
+`password`, `passwd`, `cookie`, `credential`, `privatekey` or `sessionid`.
+Strings matching obvious bearer, Basic, key, token or private-key patterns, or
+a URL with a password in its user information, are masked whole. A fully masked
+value gets a `masked`
 envelope. Partial capture can include `[masked]` placeholders and gets a
 `truncated` envelope if values hit limits or are dropped. An unusable top-level
-value gets `omitted`. Attributes contain only the surviving fields. Free text
-and arbitrary keys can still carry secrets that these patterns miss. Enable
-capture only for content approved for telemetry.
+value gets `omitted`. Attributes contain only the surviving fields. Masking
+lowers risk and is not a guarantee: free text and arbitrary keys can still
+carry secrets that these patterns miss. Enable capture only for content
+approved for telemetry.
 
 Keep one `noinxtrace.capture.CaptureDiagnostics` per SDK instance and pass it
 to `build_span`. On an unexpected sanitizer exception, the builder discards
