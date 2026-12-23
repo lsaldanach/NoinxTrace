@@ -39,7 +39,7 @@ The maintainer owns these items before the first release.
 
 - Sign off the [security review](SECURITY-REVIEW.md#sign-off) for the release revision.
 - Complete the [owner setup](RELEASE.md#owner-setup-pending) and the pre-release steps in the [release checklist](RELEASE.md#release-checklist), including the dry run. Check the effective [GitHub repository settings](REPO-SETTINGS.md) and release protections in GitHub.
-- Review Dependabot PRs #37–#40 and record the decisions. Recheck the [dependency alerts](RELEASE.md#dependency-alerts).
+- Recheck the [dependency alerts](RELEASE.md#dependency-alerts) before the release.
 
 ## Running agents
 
