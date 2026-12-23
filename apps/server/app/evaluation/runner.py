@@ -15,7 +15,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import timedelta
-from functools import partial
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -55,6 +54,7 @@ CPU_SECONDS = 30.0
 MAX_ATTEMPTS = 3
 DRAIN_LIMIT = 8
 MAX_DRAINERS = 4
+SCORING_THREADS = 2
 PROJECT_PAGE = 32
 RECOVERY_SECONDS = 5.0
 
@@ -228,10 +228,10 @@ class EvalRunner:
             self._executor.shutdown(wait=False, cancel_futures=True)
 
     def _pool(self) -> ThreadPoolExecutor:
-        # Two threads bound the aggregate CPU that regression runs can take.
+        # A few threads bound the aggregate CPU that regression runs can take.
         if self._executor is None:
             self._executor = ThreadPoolExecutor(
-                max_workers=2, thread_name_prefix="noinxtrace-eval"
+                max_workers=SCORING_THREADS, thread_name_prefix="noinxtrace-eval"
             )
         return self._executor
 
@@ -358,16 +358,17 @@ class EvalRunner:
     async def _execute(self, lease: Lease, actor_id: UUID, run_id: UUID) -> None:
         plan = await self._load(lease.project_id, actor_id, run_id)
         loop = asyncio.get_running_loop()
-        rows: list[Row] = await loop.run_in_executor(
-            self._pool(),
-            partial(
-                evaluate_cases,
+
+        def score() -> list[Row]:
+            # The allowance starts here: a run may first wait for a thread.
+            return evaluate_cases(
                 plan.run.evaluators,
                 plan.cases,
                 plan.outputs,
                 deadline=time.monotonic() + self._cpu_seconds,
-            ),
-        )
+            )
+
+        rows = await loop.run_in_executor(self._pool(), score)
         run = plan.run
         summary = summarize(
             run.case_count,
