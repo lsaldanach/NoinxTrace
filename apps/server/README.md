@@ -85,7 +85,8 @@ uvicorn app.main:create_app --factory --proxy-headers --forwarded-allow-ips=<pro
 
 - The per-account lock (5 failures in 15 minutes by default) means anyone who
   knows a username can keep that account locked by failing on purpose. The
-  per-address limit slows one source but not a distributed one. To recover, an
+  per-address limit stops one source, which adds no more failures to any account
+  while it is blocked, but not a distributed one. To recover, an
   operator on the host runs `set-password` for the account: it replaces the
   password, ends its sessions and clears that account's lockout. Without it,
   a lockout ends on its own after `NOINXTRACE_LOGIN_LOCKOUT_SECONDS`.

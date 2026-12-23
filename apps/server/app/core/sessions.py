@@ -376,20 +376,19 @@ class SessionService:
     async def _reserve(
         self, db: AsyncSession, user_key: bytes, address_key: bytes
     ) -> int | None:
-        """Count one attempt on both keys. Return seconds to wait, or None if allowed."""
+        """Count one attempt per key until one is blocked. Return seconds to wait, or None if allowed."""
         now = self._clock()
-        limits = {
-            user_key: self._settings.login_max_failures,
-            address_key: self._settings.login_max_failures_per_address,
-        }
-        waits: list[int] = []
         await self._prune_throttles(db, now)
-        # A stable lock order keeps concurrent logins from deadlocking.
-        for key in sorted(limits):
-            wait = await self._count_attempt(db, key, limits[key], now)
+        # Address first, then account: a blocked address must not add failures to
+        # accounts, and one order keeps concurrent logins from deadlocking.
+        for key, limit in (
+            (address_key, self._settings.login_max_failures_per_address),
+            (user_key, self._settings.login_max_failures),
+        ):
+            wait = await self._count_attempt(db, key, limit, now)
             if wait is not None:
-                waits.append(wait)
-        return max(waits) if waits else None
+                return wait
+        return None
 
     async def _prune_throttles(self, db: AsyncSession, now: datetime) -> None:
         """Drop a bounded batch of rows past their use, skipping rows others hold.
