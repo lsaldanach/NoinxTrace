@@ -1,5 +1,10 @@
 # NoinxTrace
 
+[![CI](https://github.com/lsaldanach/NoinxTrace/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lsaldanach/NoinxTrace/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/lsaldanach/NoinxTrace/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/lsaldanach/NoinxTrace/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/lsaldanach/NoinxTrace/badge)](https://scorecard.dev/viewer/?uri=github.com/lsaldanach/NoinxTrace)
+[![Apache 2.0 license](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 NoinxTrace is a self-hosted tool for tracing Python agents and testing their
 behavior across changes. It gives developers a dashboard for following model and
 tool calls, investigating failures and turning selected cases into regression tests.
@@ -95,8 +100,10 @@ to load fixed traces into two projects and check their isolation.
 
 ## Documentation
 
+Browse the [documentation index](docs/README.md) for all guides and references.
+
 | Goal | Guides |
 | --- | --- |
-| Use | [Getting started](docs/GETTING-STARTED.md), [Python SDK](packages/sdk/README.md), [offline demo](examples/README.md#run-the-offline-trace-demo), [v1 contracts](docs/CONTRACTS.md), [provider setup](docs/PROVIDERS.md) |
-| Operate | [Local Compose](docs/LOCAL-COMPOSE.md), [operations and recovery](docs/OPERATIONS.md), [scaling](docs/SCALING.md), [hardening](docs/HARDENING.md), [threat model](docs/THREAT-MODEL.md), [security reporting](SECURITY.md) |
-| Contribute | [Contributing](CONTRIBUTING.md), [roadmap](docs/ROADMAP.md), [repository map](docs/STRUCTURE.md), [architecture](docs/ARCHITECTURE.md), [workflow](docs/AGENT-WORKFLOW.md), [governance](GOVERNANCE.md), [conduct](CODE_OF_CONDUCT.md), [release and support](docs/RELEASE.md), [Apache 2.0](LICENSE) |
+| Use | [Getting started](docs/GETTING-STARTED.md), [Python SDK](packages/sdk/README.md) |
+| Operate | [Local Compose](docs/LOCAL-COMPOSE.md), [operations and recovery](docs/OPERATIONS.md) |
+| Contribute | [Contributing](CONTRIBUTING.md), [repository map](docs/STRUCTURE.md) |
