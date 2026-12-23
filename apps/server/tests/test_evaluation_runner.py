@@ -1,8 +1,14 @@
 """Scheduling checks that use events and never contact a provider."""
 
 import asyncio
+import math
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
+from app.evaluation import compare
 from app.evaluation import runner as runner_module
 from app.evaluation.runner import EvalRunner
 
@@ -68,3 +74,59 @@ def test_full_batch_schedules_another_pass_until_idle(monkeypatch):
             await runner.aclose()
 
     asyncio.run(exercise())
+
+
+def test_scoring_allowance_starts_when_a_thread_takes_the_run(monkeypatch):
+    """A run that queued behind others for longer than its allowance is scored."""
+    clock = SimpleNamespace(now=1000.0)
+    fake_time = SimpleNamespace(monotonic=lambda: clock.now)
+    monkeypatch.setattr(runner_module, "time", fake_time)
+    monkeypatch.setattr(compare, "time", fake_time)
+
+    async def exercise():
+        release, submitted = threading.Event(), asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        class BusyPool(ThreadPoolExecutor):
+            def submit(self, *args, **kwargs):
+                future = super().submit(*args, **kwargs)
+                loop.call_soon_threadsafe(submitted.set)
+                return future
+
+        pool = BusyPool(max_workers=1)
+        pool.submit(release.wait)
+        await submitted.wait()
+        submitted.clear()
+        runner = EvalRunner(None, executor=pool)
+        run = SimpleNamespace(
+            evaluators=[{"version": 1, "kind": "exact_match"}],
+            case_count=1,
+            min_pass_bp=10000,
+            max_regressions=0,
+        )
+        plan = runner_module.Plan(
+            run, [compare.Case(1, None, "a")], {1: "a"}, None, frozenset()
+        )
+        complete = AsyncMock(return_value=True)
+        monkeypatch.setattr(runner, "_load", AsyncMock(return_value=plan))
+        monkeypatch.setattr(runner.jobs, "complete", complete)
+        try:
+            lease = SimpleNamespace(project_id=uuid4())
+            scoring = asyncio.create_task(runner._execute(lease, uuid4(), uuid4()))
+            await asyncio.wait_for(submitted.wait(), 5)
+            clock.now += runner_module.CPU_SECONDS + 1
+            release.set()
+            await asyncio.wait_for(scoring, 5)
+            assert complete.await_count == 1
+        finally:
+            release.set()
+            await runner.aclose()
+            pool.shutdown()
+
+    asyncio.run(exercise())
+
+
+def test_waiting_for_a_thread_and_scoring_fit_in_one_lease():
+    # Each drainer holds one run, so at most this many wait for a thread.
+    rounds = math.ceil(runner_module.MAX_DRAINERS / runner_module.SCORING_THREADS)
+    assert rounds * runner_module.CPU_SECONDS < runner_module.LEASE_SECONDS
