@@ -17,10 +17,9 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.http import ApiError, read_json_bytes
+from app.api.http import ApiError, outcome_unknown, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
 from app.api.v1.paid import cents, price_active, session_live
 from app.api.v1.read_access import not_found, read_transaction, summary_access
@@ -296,10 +295,6 @@ async def preview(request: Request, access: ReplayAccess) -> JSONResponse:
             return await _preview(request, access)
     except AdmissionBusy:
         raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
-    except PoolTimeoutError:
-        raise ApiError(
-            503, "temporarily_unavailable", headers={"Retry-After": "5"}
-        ) from None
 
 
 async def _preview(request: Request, access: ProjectAccess) -> JSONResponse:
@@ -499,34 +494,35 @@ async def confirm(request: Request, access: ReplayAccess) -> JSONResponse:
             await _status(request, access, existing_id, content=False),
             status_code=202,
         )
-    try:
-        jobs = JobService(
-            context.session_factory,
-            authorize=authorize,
-            lease_duration=timedelta(seconds=LEASE_SECONDS),
+    with outcome_unknown(request):
+        try:
+            jobs = JobService(
+                context.session_factory,
+                authorize=authorize,
+                lease_duration=timedelta(seconds=LEASE_SECONDS),
+            )
+            send_deadline = asyncio.get_running_loop().time() + LEASE_SECONDS
+            job_id, lease = await jobs.dispatch_once(
+                intent, key, dispatch_guard=dispatch_guard
+            )
+            if lease is not None:
+                assert plan is not None
+                await _dispatch(jobs, lease, gateway, plan, edits, send_deadline)
+        except JobForbidden:
+            raise not_found() from None
+        except (IdempotencyConflict, BudgetExceeded):
+            raise _conflict() from None
+        except DBAPIError as error:
+            if getattr(error.orig, "sqlstate", None) != "57014":
+                raise
+            raise ApiError(503, "temporarily_unavailable") from None
+        except AdmissionBusy:
+            raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
+        # Everything after the dispatch commit is unrecoverable by a retry. Return only
+        # the handle, without a policy recheck: a 404 here would hide a sent request.
+        return JSONResponse(
+            await _status(request, access, job_id, content=False), status_code=202
         )
-        send_deadline = asyncio.get_running_loop().time() + LEASE_SECONDS
-        job_id, lease = await jobs.dispatch_once(
-            intent, key, dispatch_guard=dispatch_guard
-        )
-        if lease is not None:
-            assert plan is not None
-            await _dispatch(jobs, lease, gateway, plan, edits, send_deadline)
-    except JobForbidden:
-        raise not_found() from None
-    except (IdempotencyConflict, BudgetExceeded):
-        raise _conflict() from None
-    except DBAPIError as error:
-        if getattr(error.orig, "sqlstate", None) != "57014":
-            raise
-        raise ApiError(503, "temporarily_unavailable") from None
-    except AdmissionBusy:
-        raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
-    # Everything after the dispatch commit is unrecoverable by a retry. Return only
-    # the handle, without a policy recheck: a 404 here would hide a sent request.
-    return JSONResponse(
-        await _status(request, access, job_id, content=False), status_code=202
-    )
 
 
 async def _dispatch(

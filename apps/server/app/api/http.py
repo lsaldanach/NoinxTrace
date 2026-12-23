@@ -1,6 +1,8 @@
 """Shared HTTP plumbing: error bodies, request IDs, response headers, JSON bodies."""
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -53,6 +55,26 @@ def error_response(request: Request, error: ApiError) -> JSONResponse:
         status_code=error.status,
         headers={"Cache-Control": "no-store", **error.headers},
     )
+
+
+@contextmanager
+def outcome_unknown(request: Request) -> Iterator[None]:
+    """Report an outage from a paid dispatch onward without ``Retry-After``.
+
+    The provider may already have been called and billed, so the answer must not
+    invite a repeat.
+    """
+    try:
+        yield
+    except Exception as error:
+        if not is_database_unavailable(error):
+            raise
+        logger.error(
+            "database unavailable after dispatch request_id=%s type=%s",
+            request_id_of(request),
+            type(error).__name__,
+        )
+        raise ApiError(503, "temporarily_unavailable") from None
 
 
 class RequestContextMiddleware:
