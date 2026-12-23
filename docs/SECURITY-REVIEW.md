@@ -4,7 +4,7 @@
 
 Review of the trust boundaries in the integrated release candidate (NT-32). This report holds no exploit details. Report a suspected vulnerability privately, as [SECURITY.md](../SECURITY.md) describes.
 
-**Status: draft.** An automated review asked for changes. They are made and were run again locally. CI has not run this change yet and no human has reviewed it.
+**Status: draft.** An automated review asked for changes. They are made and were run again locally, and CI passed on the change before merge. No human has reviewed it.
 
 ## Revision
 
@@ -56,7 +56,7 @@ Server, lint, script and workflow results are from the run after the review chan
 | Script and contract unit tests | 85 passed |
 | Workflow policy check and its tests | no findings; 7 passed |
 | Migration heads | one |
-| CI on this change | pending |
+| CI on this change | [passed](https://github.com/lsaldanach/NoinxTrace/pull/101/checks) on `ce3c01d` |
 
 The failure is `db/test_schema.py::test_ranges_and_optional_payloads`: the PostgreSQL build used here rejects a time zone name. This change touches neither that test nor the code it covers. The run had `NOINXTRACE_PG_BIN` set for the backup tests and the `otlp` extra installed.
 
@@ -111,4 +111,4 @@ The marker check is meaningful only when server-only settings are set, for the b
 | Reviewed revision | `d4a236b` plus this change before the review changes |
 | Findings reported privately | yes; changes requested |
 | Fixes retested at revision | `0c2be64` plus this change, locally |
-| Decision and date | pending CI and a human decision; 2026-12-22 |
+| Decision and date | pending a human decision |
