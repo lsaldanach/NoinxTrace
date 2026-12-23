@@ -1,10 +1,10 @@
 # Routes
 
-The root redirects to `/traces`. The traces segment owns the dashboard layout, loading fallback, and error boundary. `/traces/states` renders stable previews from local data.
+The root redirects to `/traces`. The traces segment owns the dashboard layout, loading fallback, and error boundary.
 
 Authenticated routes use same-origin requests and server-enforced project scope. Clear protected state on logout or scope changes and keep captured content out of URLs.
 
-`/traces` signs in through the same-origin `/v1/session` API and reads traces through the scoped `/v1/traces` API. The CSRF token and API pages stay in memory only. Logout, expiry, project changes and page hide abort requests and clear private state. Browser history stores only the status and time-range choices, never prompts, keys, cursors or tokens.
+`/traces` requires sign-in through the same-origin `/v1/session` API. It reads traces through the scoped `/v1/traces` API and trace totals through `/v1/metrics`. The list filters by span status and time range (24 hours, 7 days or 31 days) and pages by cursor. Opening a trace shows its span waterfall, inspector, graph and cost breakdown. The CSRF token and API pages stay in memory only. Logout, expiry, project changes and page hide abort requests and clear private state. Browser history stores only the status and time-range choices, never prompts, keys, cursors or tokens.
 
 Sign-out marks the session as unusable across tabs in local storage. If storage is blocked, the marker stays in memory in that tab. A confirmed sign-out clears its marker. After an interrupted sign-out, retry it from the original tab or choose **Check current session** in the trace explorer to recheck the cookie.
 

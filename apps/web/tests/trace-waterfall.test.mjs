@@ -51,7 +51,7 @@ function installDouble(hostile) {
     trace_count: 1, leaf_model_calls: 5, elapsed_trace_ns_sum: 2_000_000_000, span_duration_ns_sum: 2_015_000_000,
     known_input_tokens: 2007, known_output_tokens: 1001, missing_input_calls: 1, missing_output_calls: 1,
     unknown_cost_calls: 2, unknown_cost_by_reason: { missing_price: 1, missing_usage: 1 },
-    // Same USD estimates as the NT-18 server fixture, plus a sub-cent EUR bucket.
+    // Same USD estimates as the server fixture, plus a sub-cent EUR bucket.
     estimated_spend: [
       { currency: "EUR", price_version: "v1", provider: "fixture", model: "tiny", estimated_calls: 1, amount: "0.000000000000000001" },
       { currency: "USD", price_version: "v1", provider: "fixture", model: "standard", estimated_calls: 1, amount: "0.005000000000000000" },
@@ -65,7 +65,7 @@ function installDouble(hostile) {
   document.addEventListener("securitypolicyviolation", (event) => api.violations.push(event.violatedDirective));
   window.fetch = async (path, options) => {
     const url = new URL(path, location.origin);
-    if (url.origin === location.origin && (url.pathname.startsWith("/_next/") || url.pathname === "/traces/states")) {
+    if (url.origin === location.origin && url.pathname.startsWith("/_next/")) {
       return nativeFetch(path, options);
     }
     if (url.pathname === "/v1/session") return Response.json({

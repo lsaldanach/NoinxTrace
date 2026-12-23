@@ -79,7 +79,7 @@ test("dashboard security headers on a production build", async (t) => {
     assert.notEqual(response.headers.get("cache-control"), "private, no-store");
   });
 
-  for (const [path, heading] of [["/traces", "Trace explorer"], ["/traces/states?state=ready", "State preview"]]) {
+  for (const [path, heading] of [["/traces", "Trace explorer"], ["/traces/evaluations", "Evaluation review"]]) {
     await t.test(`${path} renders HTML and sends the trace policy`, async () => {
       const response = await request(path);
       const html = await response.text();
@@ -133,18 +133,33 @@ test("dashboard security headers on a production build", async (t) => {
     assertSecurityHeaders(response);
   });
 
-  await t.test("missing trace route retains no-store and permits the built-in 404 stylesheet", async () => {
-    const response = await request("/traces/missing");
-    const html = await response.text();
-    assert.equal(response.status, 404);
+  for (const path of ["/traces/missing", "/traces/states"]) {
+    await t.test(`${path} is not found, retains no-store and permits the built-in 404 stylesheet`, async () => {
+      const response = await request(path);
+      const html = await response.text();
+      assert.equal(response.status, 404);
+      assertSecurityHeaders(response);
+      assertScriptNonces(html, assertNoncePolicy(response));
+      const fallbackStyle = html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
+      assert.ok(fallbackStyle, "The built-in 404 stylesheet is present");
+      const digest = createHash("sha256").update(fallbackStyle).digest("base64");
+      assert.ok(response.headers.get("content-security-policy").includes(`'sha256-${digest}'`));
+      const directives = response.headers.get("cache-control")?.split(",").map((value) => value.trim()) ?? [];
+      assert.ok(directives.includes("private"));
+      assert.ok(directives.includes("no-store"));
+    });
+  }
+
+  await t.test("the icon is linked, served from the app origin and self-contained", async () => {
+    const page = await request("/traces");
+    const href = (await page.text()).match(/<link rel="icon" href="(\/icon\.svg[^"]*)"/)?.[1];
+    assert.ok(href, "The page links the icon");
+    const response = await request(href);
+    const svg = await response.text();
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /^image\/svg\+xml/);
     assertSecurityHeaders(response);
-    assertScriptNonces(html, assertNoncePolicy(response));
-    const fallbackStyle = html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
-    assert.ok(fallbackStyle, "The built-in 404 stylesheet is present");
-    const digest = createHash("sha256").update(fallbackStyle).digest("base64");
-    assert.ok(response.headers.get("content-security-policy").includes(`'sha256-${digest}'`));
-    const directives = response.headers.get("cache-control")?.split(",").map((value) => value.trim()) ?? [];
-    assert.ok(directives.includes("private"));
-    assert.ok(directives.includes("no-store"));
+    assertNoncePolicy(response);
+    assert.doesNotMatch(svg, /<script|<style|<foreignObject|\son\w+=|href=|url\(/i);
   });
 });

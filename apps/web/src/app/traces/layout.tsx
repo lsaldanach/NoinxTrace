@@ -1,12 +1,11 @@
 "use client";
 
-import { Activity, ArrowUpRight, ChevronRight, FlaskConical, ListChecks, ScanLine } from "lucide-react";
+import { Activity, ArrowUpRight, ChevronRight, ListChecks, ScanLine } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const destinations = [
   { href: "/traces", label: "Trace explorer", icon: Activity },
-  { href: "/traces/states", label: "State preview", icon: FlaskConical },
   { href: "/traces/evaluations", label: "Evaluations", icon: ListChecks, prefetch: false },
 ];
 
@@ -34,7 +33,7 @@ export default function TraceLayout({ children }: Readonly<{ children: React.Rea
         </nav>
         <div className="sidebar-footer">
           <span className="local-dot" aria-hidden="true" />
-          {pathname === "/traces/states" ? "Local preview" : "Trace dashboard"}
+          Trace dashboard
         </div>
       </aside>
       <div className="workspace">
@@ -42,17 +41,16 @@ export default function TraceLayout({ children }: Readonly<{ children: React.Rea
           <div className="breadcrumb">
             <span>Workspace</span><ChevronRight size={14} aria-hidden="true" /><strong>{replaying ? "Replay" : current.label}</strong>
           </div>
-          {pathname === "/traces/states" && (
-            <span className="fixture-tag"><FlaskConical size={14} aria-hidden="true" /> Synthetic data</span>
-          )}
         </header>
         <main className="workspace-main" id="main-content" tabIndex={-1}>{children}</main>
         <footer className="workspace-footer">
           <span>NoinxTrace</span>
-          <Link href={current.href === "/traces" ? "/traces/states" : "/traces"}>
-            {current.href === "/traces" ? "Preview states" : "Back to traces"}
-            <ArrowUpRight size={14} aria-hidden="true" />
-          </Link>
+          {current.href !== "/traces" && (
+            <Link href="/traces">
+              Back to traces
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </Link>
+          )}
         </footer>
       </div>
     </div>

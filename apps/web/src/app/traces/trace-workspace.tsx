@@ -78,7 +78,7 @@ function loginMessage(error: unknown): string {
 }
 
 function idleDeadline(session: Session, startedAt: number, freshLogin = false) {
-  // NT-06 may coalesce last-seen updates for 30 seconds. Use the earliest
+  // The server may coalesce last-seen updates for 30 seconds. Use the earliest
   // possible idle deadline for a read so an idle page hides conservatively.
   return startedAt + Math.max(1, session.idle_timeout_seconds - (freshLogin ? 0 : 30)) * 1000;
 }
