@@ -19,6 +19,7 @@ There are no releases yet. Everything below is unreleased.
 - Recovery rehearsal: a tested backup, isolated restore and failed-upgrade path, the owner commands `quarantine-outbound` and `revoke-key` for a restored copy, and candidate backup rotation and recovery objectives (NT-30). Quarantine holds replay and judge work and turns both off. Also keeps the function revocations of the migrations in place after a restore.
 - Optional per-project encryption of captured input and output with an operator-held key: activation of existing data, rotation of both keys, and keyed ingest fingerprints (NT-42). Encrypted projects have no text search, replay or captured dataset cases, and activation deletes those copies. Adds schema revision `0014_encryption` and the `cryptography` dependency.
 - Load harness in `benchmarks/` and a first single-machine capacity report for SDK overhead, mixed server load and database recovery (NT-31).
+- Partitioning experiment in `benchmarks/partitioning/` and decision D9: `spans` stays one table with its btree time index (NT-41). No schema change.
 - Contributor guides: `README.md`, `CONTRIBUTING.md`, `AGENTS.md` and `SECURITY.md`.
 - Issue templates for bugs and feature proposals, and a pull request template.
 - Apache 2.0 license.

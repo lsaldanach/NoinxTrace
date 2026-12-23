@@ -202,7 +202,7 @@ The [load harness](../benchmarks/README.md) covers part of this list. The [capac
 | --- | --- | --- |
 | Slow filtered reads | Inspect representative query plans, bound ranges and compare targeted indexes | Sustained contention after tuning warrants a read model review |
 | Job lag harms API latency | Cap concurrency, split budgets and isolate CPU-heavy work | Separate the runner process if interference persists |
-| Expiry creates long locks | Short batched deletes, index review and vacuum monitoring | Consider time partitions after testing pruning and uniqueness |
+| Expiry creates long locks | Short batched deletes, index review and vacuum monitoring | Keep one table ([D9](ARCHITECTURE.md#d9--time-partitioning-for-spans)). Past its thresholds, re-run the [partitioning experiment](../benchmarks/partitioning/README.md) at that volume. Partitions still need batched deletion of markers, keys and derived rows |
 | Provider outage | Pause new dispatch, surface unknown results and protect reservations | Evaluate alternatives only with matching authorization and cost limits |
 
 ## Lifecycle and recovery

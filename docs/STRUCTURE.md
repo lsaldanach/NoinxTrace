@@ -99,6 +99,7 @@ NoinxTrace/
 - [Inspection views](../apps/web/src/components/README.md) in `apps/web/src/components/`
 - [Examples](../examples/README.md) in `examples/`
 - [Load harness](../benchmarks/README.md) in `benchmarks/`
+- [Partitioning experiment](../benchmarks/partitioning/README.md) in `benchmarks/partitioning/`
 
 ## Ownership rules
 
