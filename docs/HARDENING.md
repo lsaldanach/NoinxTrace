@@ -44,7 +44,7 @@ Evidence from the original rehearsal, carried forward where the behavior still a
 | Loopback-only settings | `NOINXTRACE_COOKIE_SECURE=false`, `NOINXTRACE_ALLOWED_ORIGINS=http://127.0.0.1:3000`, `NOINXTRACE_ALLOWED_HOSTS=127.0.0.1,api` | `docker-compose.yml` |
 | Operator listener | Off. Only `NOINXTRACE_METRICS_PORT` enables it. | `apps/server/app/core/settings.py` |
 | Replay to a provider | Unreachable. The model allowlist is empty and Compose passes no provider variable. | `apps/server/app/provider_gateway.py` |
-| Image pins | `postgres` is pinned by digest. The Python, uv and Node base images are not. | `apps/server/Dockerfile`, `apps/web/Dockerfile` |
+| Image pins | `postgres` and the Python, uv and Node base images are pinned by digest. | `apps/server/Dockerfile`, `apps/web/Dockerfile` |
 
 The two published ports and the plain-HTTP cookie setting are for loopback only. The server refuses a non-loopback `http` origin and refuses `NOINXTRACE_COOKIE_SECURE=false` unless every allowed origin is loopback.
 
@@ -1023,7 +1023,6 @@ Controls this guide would like to rely on and cannot. Each should become an issu
 | No real client address for login throttling behind the dashboard hop. | Anonymous traffic can exhaust the shared address budget even with the proposed edge limit (1.4). |
 | The operator listener has no private-interface wiring in Compose. | Scrape by `nt_compose exec` (V11). |
 | Pepper rotation needs a permanent override because the shipped file has no pepper version. | 2.5. |
-| The Python, uv and Node base images are not pinned by digest. | Review them at each rebuild. The Dockerfiles carry a `TODO(NT-14)`. |
 | Retention has no shipped scheduler. | Nothing expires until you schedule the [retention command](OPERATIONS.md#retention-and-deletion). Backups keep deleted data until they expire. |
 | Encryption of captured content is opt-in per project, does not cover metadata and has no Compose wiring shipped. | Follow [encryption](ENCRYPTION.md). Without it, captured content is not encrypted in the database, and backups are encrypted as files only. |
 | The recovery rehearsal covers the database only, not Compose, encryption, a second host or a large volume. | Sections 3 and 4.2 still need their first real run on the target host. |

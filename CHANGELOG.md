@@ -41,4 +41,5 @@ There are no releases yet. Everything below is unreleased.
 
 ### Security
 
+- Pinned the Python, uv and Node base images by digest, with weekly Dependabot updates.
 - Documented the security policy and threat model before any runnable stack exists. See [SECURITY.md](SECURITY.md) and [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).

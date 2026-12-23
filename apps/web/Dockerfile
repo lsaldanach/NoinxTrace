@@ -1,5 +1,5 @@
-# TODO(NT-14): verify and pin the image digest when registry access is available.
-FROM node:24.19.0-bookworm-slim AS node-base
+# Multi-architecture index digest. Dependabot proposes updates.
+FROM node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df AS node-base
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 
