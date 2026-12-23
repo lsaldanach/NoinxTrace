@@ -24,7 +24,7 @@ otlp = [
 ]
 
 [dependency-groups]
-dev = ["httpx2>=2.0,<3", "pytest>=9.2,<10", "ruff>=0.15,<0.17"]
+dev = ["httpx2>=2.0,<3", "pytest>=9.2,<10", "ruff>=0.15,<0.18"]
 
 [tool.uv.build-backend]
 module-name = "app"
