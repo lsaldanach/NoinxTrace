@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from asyncpg import ConnectionDoesNotExistError
 from fastapi import Request
 from fastapi.testclient import TestClient
 from httpx2 import ASGITransport, AsyncClient, ReadError
@@ -68,7 +69,12 @@ class MemoryTransaction:
         self.staged_traces = set(self.traces)
         yield
         if self.fail_commit:
-            raise OperationalError(MARKER, {"submitted": MARKER}, OSError(MARKER))
+            raise OperationalError(
+                None,
+                None,
+                ConnectionDoesNotExistError(MARKER),
+                connection_invalidated=True,
+            )
         self.rows = self.staged
         self.traces = self.staged_traces
 
