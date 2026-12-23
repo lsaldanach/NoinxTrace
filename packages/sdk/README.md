@@ -2,39 +2,16 @@
 
 [Repository map](../../docs/STRUCTURE.md)
 
-Capture spans without waiting for a server response. The package must run independently of FastAPI and the dashboard.
+Capture spans from Python functions and model calls without waiting for a
+server response. The SDK runs in your application process.
 
-## Bootstrap
+## Start tracing
 
-The base `noinxtrace` package has no required runtime dependencies. The
-supported development baseline is CPython 3.12. The package declares Python
-3.10 or later. CPython 3.10 is a compatibility target and has reached
-[upstream end of life](https://devguide.python.org/versions/). Use a maintained
-Python version for deployments.
-
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.14.0.
-From the repository root, run the following commands. The SDK has its own
-`uv.lock` and `.venv`.
-
-```sh
-cd packages/sdk
-uv sync --locked --no-editable --python 3.12
-uv run --no-sync ruff check .
-uv run --no-sync ruff format --check .
-uv run --no-sync pytest
-```
-
-Repeat the checks with `--python 3.10` on the sync command to verify the
-compatibility floor. For a runtime-only check, go to a directory outside the
-checkout and replace `/path/to/checkout` with the absolute repository path:
-
-```sh
-uv sync --project "/path/to/checkout/packages/sdk" --locked --no-dev --no-editable --python 3.10
-uv run --project "/path/to/checkout/packages/sdk" --no-sync python -I -c "from importlib.metadata import requires; import noinxtrace; assert all('; extra ==' in requirement for requirement in requires('noinxtrace') or ()); print(noinxtrace.__file__)"
-```
-
-This sync uses the SDK's project environment and removes its development tools.
-Run the development sync again to restore them.
+With your Python environment active, run `python -m pip install ./packages/sdk`
+from the checkout root. Follow [getting started](../../docs/GETTING-STARTED.md)
+to create a project ingest key, instrument an agent and inspect its first trace.
+Use the [offline examples](../../examples/README.md) to try instrumentation
+without running the stack.
 
 ## Capture policy
 
@@ -45,8 +22,9 @@ diagnostics before enqueue.
 
 ## Framework callbacks
 
-Install `noinxtrace[langchain]` for LangChain Core and LangGraph, or
-`noinxtrace[litellm]` for LiteLLM. Each integration is imported explicitly.
+From the checkout root, install `"./packages/sdk[langchain]"` with pip for
+LangChain Core and LangGraph, or `"./packages/sdk[litellm]"` for LiteLLM. Each
+integration is imported explicitly.
 
 **Python 3.10.** Both extras require Python 3.11 or later. On Python 3.10,
 selecting either extra installs only the base SDK. See the
@@ -182,6 +160,38 @@ callable handed to another thread. A raw thread without native inheritance
 starts a new trace. New processes need a separate handoff. Generator and async
 generator decoration raises `TypeError` immediately. See the
 [instrumentation guide](noinxtrace/README.md) for the sink API and examples.
+
+## Bootstrap
+
+The base `noinxtrace` package has no required runtime dependencies. The
+supported development baseline is CPython 3.12. The package declares Python
+3.10 or later. CPython 3.10 is a compatibility target and has reached
+[upstream end of life](https://devguide.python.org/versions/). Use a maintained
+Python version for deployments.
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.14.0.
+From the repository root, run the following commands. The SDK has its own
+`uv.lock` and `.venv`.
+
+```sh
+cd packages/sdk
+uv sync --locked --no-editable --python 3.12
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync pytest
+```
+
+Repeat the checks with `--python 3.10` on the sync command to verify the
+compatibility floor. For a runtime-only check, go to a directory outside the
+checkout and replace `/path/to/checkout` with the absolute repository path:
+
+```sh
+uv sync --project "/path/to/checkout/packages/sdk" --locked --no-dev --no-editable --python 3.10
+uv run --project "/path/to/checkout/packages/sdk" --no-sync python -I -c "from importlib.metadata import requires; import noinxtrace; assert all('; extra ==' in requirement for requirement in requires('noinxtrace') or ()); print(noinxtrace.__file__)"
+```
+
+This sync uses the SDK's project environment and removes its development tools.
+Run the development sync again to restore them.
 
 ## Releases
 

@@ -2,7 +2,7 @@
 
 [Architecture](ARCHITECTURE.md) / [Threat model](THREAT-MODEL.md) / [Roadmap](ROADMAP.md)
 
-The v1 ingestion contract is shared by the SDK, API and dashboard. The executable artifacts under [docs/contracts/v1](contracts/v1/) are independent of package versions and the HTTP route version. The Python integration and read surfaces below are design baselines for later issues.
+The SDK and API implement the v1 ingestion contract. The executable artifacts under [docs/contracts/v1](contracts/v1/) are versioned separately from the package and the HTTP routes. The sections below also summarize the SDK and the implemented read, replay and evaluation routes. See the [API module guide](../apps/server/app/api/v1/README.md) for route and authentication details.
 
 | Artifact | Purpose |
 | --- | --- |
@@ -18,7 +18,7 @@ From the repository root, run `python -B -m unittest discover -s docs/contracts 
 
 | Operation | Expected behavior |
 | --- | --- |
-| `init()` | Configure endpoint, scoped key reference, capture policy and bounded exporter. Repeated initialization cannot duplicate exporters. |
+| `init(sink)` | Select the sink for new traces. Configure the endpoint and scoped key on the transport, and capture policy at instrumentation. Shut down an existing batch exporter before replacing it. |
 | `@observe()` | Open or inherit scope, record a completed span for sync or async calls and restore the caller's context. |
 | `log_event()` | Add a bounded, named event to the current scope. A missing scope drops the event with a diagnostic counter. |
 | `flush()` and `shutdown()` | Return delivery diagnostics under a caller-supplied deadline. Never run a blocking drain on an ordinary observed call. |
