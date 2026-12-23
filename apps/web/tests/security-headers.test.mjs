@@ -113,13 +113,24 @@ test("dashboard security headers on a production build", async (t) => {
       .find((src) => src?.startsWith("/_next/static/"));
     assert.ok(chunk, "A built script asset is present");
 
-    for (const path of [chunk, "/_next/image", "/favicon.ico"]) {
+    for (const path of [chunk, "/favicon.ico"]) {
       const response = await request(path);
       await response.body?.cancel();
       if (path === chunk) assert.equal(response.status, 200);
       assert.equal(response.headers.get("content-security-policy"), null, path);
       assertSecurityHeaders(response);
     }
+  });
+
+  await t.test("the image optimizer route is disabled", async () => {
+    // An existing same-origin URL with valid optimizer parameters distinguishes
+    // the disabled route from the active optimizer rejecting a non-image response.
+    const response = await request("/_next/image?url=%2Ftraces&w=64&q=75", { accept: "image/webp" });
+    await response.body?.cancel();
+    assert.equal(response.status, 404);
+    assert.doesNotMatch(response.headers.get("content-type") ?? "", /^image\//);
+    assert.equal(response.headers.get("content-security-policy"), null);
+    assertSecurityHeaders(response);
   });
 
   await t.test("missing trace route retains no-store and permits the built-in 404 stylesheet", async () => {

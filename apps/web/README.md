@@ -23,7 +23,7 @@ same-origin rewrites for the session, trace, replay, dataset revision and evalua
 
 The dashboard serves a same-origin Content Security Policy (CSP) and sends `Cache-Control: private, no-store` on trace pages. Next.js may add cache directives on error responses. Configure HSTS at the HTTPS-terminating proxy.
 
-The dashboard renders HTML on demand. The proxy creates a fresh cryptographic nonce per request, forwards it as `x-nonce`, and sends the CSP to both the renderer and the client. Next.js reads the request CSP to apply the nonce to its scripts. The `script-src` directive uses `'self'`, the request nonce and `'strict-dynamic'`. Static chunks, the image optimizer and the favicon skip the CSP proxy.
+The dashboard renders HTML on demand. The proxy creates a fresh cryptographic nonce per request, forwards it as `x-nonce`, and sends the CSP to both the renderer and the client. Next.js reads the request CSP to apply the nonce to its scripts. The `script-src` directive uses `'self'`, the request nonce and `'strict-dynamic'`. Static chunks and the favicon skip the CSP proxy. The Next.js image optimizer is disabled and its route returns 404.
 
 The synthetic charts set data-dependent heights and segment sizes through style attributes in the traces page. `style-src-attr 'unsafe-inline'` allows those attributes. Stylesheets use the same origin, and inline style blocks require the nonce or the exact hash of the built-in Next.js 404 stylesheet. The production test verifies that hash against the rendered 404 so changes to the framework stylesheet are caught on upgrade.
 

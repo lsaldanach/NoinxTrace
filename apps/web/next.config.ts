@@ -9,6 +9,7 @@ const config: NextConfig = {
   turbopack: { root: process.cwd() },
   poweredByHeader: false,
   devIndicators: false,
+  images: { unoptimized: true },
   async rewrites() {
     if (!apiOrigin) return [];
     const existing = [
