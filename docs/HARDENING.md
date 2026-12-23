@@ -59,11 +59,14 @@ The stack has no TLS of its own. A reverse proxy on the same host terminates TLS
 | Endpoint | Public? | Why |
 | --- | --- | --- |
 | `/` and the dashboard pages such as `/traces` | Yes, to `127.0.0.1:3000` | The browser UI. It sets its own CSP and `no-store` on trace pages. |
-| `/v1/session`, `/v1/traces`, `/v1/traces/{trace_id}`, `/v1/metrics` | Yes, through the dashboard | The dashboard rewrites exactly these routes to the API (`apps/web/next.config.ts`). `/v1/metrics` here is the trace-metrics read route, not the operator listener. |
+| `/v1/session`, `/v1/traces`, `/v1/traces/{trace_id}`, `/v1/metrics` | Yes, through the dashboard | The dashboard rewrites these and the routes marked below to the API, and no others (`apps/web/next.config.ts`). A rewrite is not method-specific. `/v1/metrics` here is the trace-metrics read route, not the operator listener. |
 | `POST /v1/traces/search` | Yes, through the dashboard (inferred) | Opt-in search (NT-20). The single-segment rewrite `/v1/traces/:traceId` also matches this path, and the rewrite is not method-specific. Not run. The terms travel in the body and the access log in 1.3 omits bodies and queries. It needs a session cookie and a project that opted in with `set-search --enable`. |
 | `POST /v1/ingest` | Yes, to `127.0.0.1:8000` | SDK traffic with a bearer ingest key. The dashboard does not rewrite it. |
 | `POST /otlp/v1/traces` | Only with `NOINXTRACE_OTLP_ENABLED=true` | Off by default. Same ingest key and quotas. |
-| `/v1/projects/{project_id}/ingest-keys`, `/v1/datasets`, `/v1/replay` | **Never** through the proxy | Administrator and operator routes the dashboard does not proxy. Use them on the loopback API port from the host (section 2). |
+| `/v1/datasets/{dataset_id}/revisions/{revision_id}`, `/v1/eval-runs/{run_id}` | Yes, through the dashboard | Reads for evaluation review, forwarded only for UUID identifiers. They need a session cookie. |
+| `/v1/replay/preview`, `/v1/replay`, `/v1/replay/{replay_id}` | Yes, through the dashboard | Model replay. It needs an operator or administrator session, a project that opted in to search and replay, and a configured provider. The stack ships with no provider, so it answers `404`. The proxy example limits its `POST` requests. |
+| `/v1/projects/{project_id}` and its ingest-key and trace-deletion routes | **Never** through the proxy | Administrator routes the dashboard does not forward. Use them on the loopback API port from the host (section 2). |
+| `POST /v1/datasets`, `/v1/datasets/{dataset_id}/revisions`, `POST /v1/eval-runs`, `/v1/eval-runs/{run_id}/cancel`, `/v1/eval-runs/{run_id}/judgements` | **Never** through the proxy | Dataset writes, run submission, cancellation and the model judge. The dashboard does not forward them. Use the loopback API port. |
 | `/healthz`, `/readyz` | **Never** | Probes for the host. They answer anonymously. |
 | The operator `GET /metrics` listener | **Never** | Plain HTTP, no authentication, bound to loopback or a private address. |
 | PostgreSQL on `5432` | **Never** | No port is published. Do not add one. |
@@ -137,6 +140,8 @@ log_format noinxtrace_minimal '$time_iso8601 $remote_addr $request_method $uri $
 map $request_method $noinxtrace_login_key { POST $binary_remote_addr; default ""; }
 limit_req_zone $noinxtrace_login_key zone=noinxtrace_login:10m rate=1r/m;
 limit_req_zone $binary_remote_addr zone=noinxtrace_ingest:10m rate=300r/m;
+map $request_method $noinxtrace_replay_key { POST $binary_remote_addr; default ""; }
+limit_req_zone $noinxtrace_replay_key zone=noinxtrace_replay:10m rate=30r/m;
 limit_conn_zone $binary_remote_addr zone=noinxtrace_conn:10m;
 limit_req_status 429;
 
@@ -200,7 +205,13 @@ server {
         proxy_pass http://127.0.0.1:3000;
     }
 
-    # Everything else is the dashboard. It rewrites only its four /v1 routes.
+    # Preview and confirmation can lead to a paid call. Status reads are not counted.
+    location /v1/replay {
+        limit_req zone=noinxtrace_replay burst=10 nodelay;
+        proxy_pass http://127.0.0.1:3000;
+    }
+
+    # Everything else is the dashboard. It forwards only the /v1 routes listed in 1.1.
     location / {
         proxy_pass http://127.0.0.1:3000;
     }
@@ -211,8 +222,8 @@ Why these choices:
 
 - **Forwarded headers.** The proxy overwrites `X-Forwarded-For` with `$remote_addr`. It never uses `$proxy_add_x_forwarded_for`, which appends to a value the client sent. The shipped API runs with `--no-proxy-headers` and the application never reads `X-Forwarded-For` ([Behind a reverse proxy](../apps/server/README.md#behind-a-reverse-proxy)), so it trusts no forwarded header. **Verified** by config. Keep it that way; see 1.4.
 - **Host validation.** The proxy answers one name. The API checks `Host` again against `NOINXTRACE_ALLOWED_HOSTS`. In the proxy, `$host` is the validated server name.
-- **Size limits.** The API bounds ingest to 1 MiB while it reads, small JSON bodies to 8,192 bytes and the replay body to 27,000 bytes. The proxy applies its limit first. The dataset and replay routes are not routed through it.
-- **Rate limits.** The login limit counts only `POST` requests. The numbers are starting points, not measurements. Set the ingest rate above the real traffic from one address, because many clients may share it. The per-project and per-key quotas of the application stay in force behind it.
+- **Size limits.** The API bounds ingest to 1 MiB while it reads, small JSON bodies to 8,192 bytes and the replay body to 27,000 bytes. The proxy applies its limit first. The replay routes pass through it to the dashboard, within the `32k` default. Dataset writes are not forwarded.
+- **Rate limits.** The login and replay limits count only `POST` requests, so status polling is not throttled. The numbers are starting points, not measurements. Set the ingest rate above the real traffic from one address, because many clients may share it. The per-project and per-key quotas of the application stay in force behind it.
 - **Caching.** No proxy cache, CDN or shared cache on any path. The API and dashboard send `no-store` or `private, no-store`, and the [data path](THREAT-MODEL.md#data-path) rules exclude shared caches.
 
 ### 1.4 Forwarded-header trust and the login budget
@@ -1017,6 +1028,6 @@ Controls this guide would like to rely on and cannot. Each should become an issu
 | Encryption of captured content is opt-in per project, does not cover metadata and has no Compose wiring shipped. | Follow [encryption](ENCRYPTION.md). Without it, captured content is not encrypted in the database, and backups are encrypted as files only. |
 | The recovery rehearsal covers the database only, not Compose, encryption, a second host or a large volume. | Sections 3 and 4.2 still need their first real run on the target host. |
 | Backups, their rotation and the record of deletions and revocations are not scheduled or monitored by anything shipped. | Schedule and alert from the host (3.1, 3.3). |
-| No dashboard route or screen for ingest-key administration, replay or datasets. | Use the loopback API from the host (2.3). |
+| No dashboard route or screen for ingest-key administration, trace deletion, dataset writes, run submission or the model judge. | Use the loopback API from the host (2.3). |
 | The evaluation runner connects as `noinxtrace_runtime`; there is no narrower role for it. | It can write sessions, ingest keys and `principals.password_hash`. Treat a runner host as sensitive as an API host. |
 | No Compose-level test ran: the Docker daemon was unavailable. | Every `docker compose exec`, `run` and `up` command here still needs its first real run. |

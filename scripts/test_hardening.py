@@ -466,8 +466,18 @@ class GuideMatchesCodeTests(unittest.TestCase):
             "/v1/traces",
             "/v1/traces/:traceId",
             "/v1/metrics",
+            "/v1/replay/preview",
+            "/v1/replay",
+            "/v1/replay/:replayId",
         ):
             self.assertIn(f'"{source}"', config)
+        for prefix in (
+            "/v1/datasets/:datasetId(${uuid})/revisions/:revisionId(${uuid})",
+            "/v1/eval-runs/:runId(${uuid})",
+        ):
+            self.assertIn(f"`{prefix}`", config)
+        # A new rewrite fails here until the guide describes it.
+        self.assertEqual(len(re.findall(r'"/v1/|`/v1/', config)), 9)
         self.assertNotIn("/v1/ingest", config)
         self.assertNotIn("/otlp", config)
 
@@ -714,13 +724,18 @@ class GuideHygieneTests(unittest.TestCase):
         self.assertIn("proxy_pass http://127.0.0.1:8000;", ingest)
         outside = config.replace(ingest, "")
         self.assertIn("client_max_body_size  32k;", outside)
+        # Replay is forwarded by the dashboard, so it is limited there, not hidden.
+        replay = re.search(
+            r"location /v1/replay \{(.*?)\n    \}", config, re.DOTALL
+        ).group(1)
+        self.assertIn("limit_req zone=noinxtrace_replay ", replay)
+        self.assertIn("proxy_pass http://127.0.0.1:3000;", replay)
         for ignored in (
             "metrics",
             "healthz",
             "readyz",
             "ingest-keys",
             "datasets",
-            "replay",
         ):
             for line in config.splitlines():
                 if line.strip().startswith("location"):
