@@ -46,7 +46,6 @@ export async function openBrowser(t) {
   });
 
   let sequence = 0;
-  let sessionId;
   let buffer = "";
   const pending = new Map();
   chrome.stdio[4].setEncoding("utf8").on("data", (chunk) => {
@@ -58,7 +57,7 @@ export async function openBrowser(t) {
       pending.get(reply.id)?.(reply);
     }
   });
-  function send(method, params = {}) {
+  function sendCommand(method, params = {}, sessionId) {
     const id = ++sequence;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`Timed out: ${method} ${String(params.expression ?? "").slice(0, 160)}`)), 45_000);
@@ -72,9 +71,17 @@ export async function openBrowser(t) {
     });
   }
 
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
-  sessionId = (await send("Target.attachToTarget", { targetId, flatten: true })).sessionId;
-  await send("Page.enable");
+  async function openTab() {
+    const { targetId } = await sendCommand("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await sendCommand("Target.attachToTarget", { targetId, flatten: true });
+    const send = (method, params) => sendCommand(method, params, sessionId);
+    await send("Page.enable");
+    return { ...tabCommands(send), openTab };
+  }
+  return openTab();
+}
+
+function tabCommands(send) {
   async function evaluate(expression) {
     const reply = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
     if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? "Page error");
