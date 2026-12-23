@@ -52,6 +52,8 @@ python -B -m unittest discover -s docs/contracts -v
 
 Expect zero findings for the repository workflows and one finding per fixture. The checker reads workflow text. Use block mappings for jobs and permissions, block sequences for steps, and a trailing version tag comment on each pinned `uses` line. The checker accepts block mappings, event names, and lists for `on`. It rejects unsupported syntax in the inspected fields.
 
+Use LF or CRLF line endings. The checker rejects bare CR, U+0085, U+2028 and U+2029 anywhere in a workflow. The `pull_request_target` and `workflow_run` triggers are forbidden. Grant `write` permissions only to jobs that need them.
+
 The workflow policy runs from the PR checkout. Independently review changes to the checker, its workflow, and job permissions. Check any CodeQL alerts separately from the analysis job status.
 
 Once the ruleset is active, record the output of these read-only commands in the PR. Use the ruleset ID from the first response and include the relevant rules, target and enforcement from the second. Review the output before sharing it.
