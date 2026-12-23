@@ -22,9 +22,11 @@ uv run --no-sync ruff format --check .
 uv run --no-sync pytest
 ```
 
+For database tests, follow the [disposable PostgreSQL setup](../../CONTRIBUTING.md#api-and-job-runner).
+
 ## Run and bootstrap
 
-For the container setup, see [Local Compose](../../docs/LOCAL-COMPOSE.md).
+Use [Local Compose](../../docs/LOCAL-COMPOSE.md) to run the API. The container image provides Uvicorn.
 
 `app.main:create_app` is an ASGI factory. It reads and validates every
 server-owned setting before it returns, so an invalid pepper, origin list or
@@ -35,7 +37,6 @@ schema endpoint are off.
 uv run --no-sync python -m app.cli bootstrap --username <name> --project-name <name> --generate-password
 uv run --no-sync python -m app.cli set-password --username <name> --generate-password
 uv run --no-sync python -m app.cli set-search --project-id <uuid> --enable
-uv run --no-sync uvicorn app.main:create_app --factory
 ```
 
 `python -m app.seed` loads deterministic synthetic traces for two projects on a
@@ -93,10 +94,6 @@ uvicorn app.main:create_app --factory --proxy-headers --forwarded-allow-ips=<pro
 - Use `--generate-password` from a private, unrecorded terminal. Pipes and
   redirected output are refused. Store the password in a password manager at
   once, and if it was exposed, replace it with `set-password`.
-
-Dependencies added for this: `fastapi` (HTTP framework named by the
-architecture), `argon2-cffi` (Argon2id, which the standard library lacks) and,
-for tests only, `httpx2` (the client Starlette's test client uses).
 
 ## Review checkpoint
 
