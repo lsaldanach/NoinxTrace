@@ -325,11 +325,13 @@ class GuideMatchesCodeTests(unittest.TestCase):
             "NOINXTRACE_DB_PASSWORD_FILE",
             read(ROOT / "apps" / "server" / "container-entrypoint.sh"),
         )
-        # The guide says the replay provider key has no _FILE form.
+        # The provider key also has a file form, and only the overlay sets it.
         gateway = read(SERVER_APP / "provider_gateway.py")
         self.assertIn("NOINXTRACE_REPLAY_OPENAI_API_KEY", gateway)
-        self.assertNotIn("NOINXTRACE_REPLAY_OPENAI_API_KEY_FILE", self.corpus)
-        self.assertNotIn("REPLAY_OPENAI_API_KEY_FILE", self.corpus)
+        name = "NOINXTRACE_REPLAY_OPENAI_API_KEY_FILE"
+        self.assertIn(name, gateway)
+        self.assertIn(name, read(ROOT / "docker-compose.provider.yml"))
+        self.assertNotIn(name, read(ROOT / "docker-compose.yml"))
 
     def test_compose_services_and_commands(self):
         services = set(self.compose["services"])
