@@ -32,7 +32,7 @@ Repeat with `--python 3.13` to cover both CI versions. See the [SDK guide](packa
 
 ```sh
 cd apps/server
-uv sync --locked --no-editable --python 3.12
+uv sync --locked --no-editable --python 3.12 --extra otlp
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 ```

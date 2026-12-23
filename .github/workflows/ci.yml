@@ -92,7 +92,7 @@ jobs:
       - name: Install locked dependencies
         run: |
           uv --version
-          uv sync --locked --no-editable --python 3.12
+          uv sync --locked --no-editable --python 3.12 --extra otlp
           uv run --no-sync python --version
       - name: Lint
         run: uv run --no-sync ruff check .
@@ -162,6 +162,8 @@ jobs:
         env:
           NOINXTRACE_UID: '1001'
           NOINXTRACE_GID: '1001'
+      - name: Run the image test targets
+        run: make test
       - name: Show logs after a failure
         if: ${{ failure() }}
         run: docker compose logs --no-color --tail 100
