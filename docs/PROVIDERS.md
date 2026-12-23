@@ -173,13 +173,36 @@ projection and derived capture snapshots, use `set-search --disable`.
 
 ## Uncertain jobs
 
-Keep the job ID, project, reservation and available provider billing evidence.
-Use the original replay handle or the run's judgement read endpoint to inspect
-status. An expired dispatch can read as `uncertain` while its database row is
-still `dispatching`. Keep the reservation and avoid submitting the work with a
-new key. The app provides no operator settlement command. A trusted
-reconciliation caller must establish the definitive outcome and billed amount,
-and establish that the old sender cannot dispatch before recording no effect.
+On Compose, use the [`nt_owner` helper](#approve-a-project-and-set-its-budget)
+from the repository root. The migration service reads the owner secret file.
+On a standalone server, run the equivalent `python -m app.cli` commands with
+the schema owner's database configuration.
+
+```sh
+nt_owner uncertain-jobs --project-id "$project_id"
+nt_owner settle-job --project-id "$project_id" --job-id "$job_id" --spent-cents "$spent_cents"
+nt_owner settle-job --project-id "$project_id" --job-id "$job_id" --spent-cents "$spent_cents" --apply
+```
+
+The list shows up to 100 replay and judge jobs for the project, oldest dispatch
+first, with their IDs, operations, stored states, dispatch times, reserved USD
+cents and versions. It includes `uncertain` jobs and `dispatching` jobs whose
+lease expired at least one hour ago, measured by PostgreSQL. The API can show
+an expired dispatch as `uncertain` before the CLI can settle it. A live lease
+or one that expired less than an hour ago must wait. Resolve reviewed jobs to
+see more if the list limit is reached.
+
+Check the provider's billing evidence for the original job. Use whole USD
+cents, up to the reserved amount. Without `--apply`, the command previews the
+budget change. Applying locks the job and marks it `failed`, records the spent
+cents and releases the unused reservation in one transaction. For an expired
+`dispatching` job it advances the lease version so a late completion cannot
+change the result or budget. The original handle remains terminal.
+
+Keep the reservation when the billed amount is unknown or exceeds the ceiling.
+Before recording zero, verify both that the provider did not bill the job and
+that the original sender can no longer send it. Avoid resubmitting with a new
+key while the outcome remains unknown.
 See [durable job recovery](../apps/server/app/jobs/README.md#uncertain-outcomes-and-recovery).
 
 ## Offline evaluations

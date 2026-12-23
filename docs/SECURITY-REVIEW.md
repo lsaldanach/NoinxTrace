@@ -95,9 +95,13 @@ The marker check is meaningful only when server-only settings are set, for the b
 - The host administrator and database operator are trusted. A compromised host can read stored content. See [THREAT-MODEL.md](THREAT-MODEL.md) and [ENCRYPTION.md](ENCRYPTION.md).
 - Credential filtering of search and replay text lowers risk and is not a guarantee.
 - Not every route that reads a request body puts its own time limit on reading it. The recommended reverse proxy settings ([HARDENING.md](HARDENING.md)) cover this; a deployment without them does not have that protection.
-- Creating datasets and dataset revisions has no per-project quota. An authorized operator can grow stored data without that bound; optional retention by age and storage monitoring are the controls.
 - Login limits use the connection address, which the dashboard hop hides ([HARDENING.md](HARDENING.md)).
 - Reliability defects known from recovery testing: while PostgreSQL is down, some reads answer `500` instead of `503`; an evaluation run accepted just before an outage can stay `running` long after recovery ([capacity report](CAPACITY.md#findings)). Update: NT-48 has since corrected the `500` on reads; this note is not part of the reviewed evidence.
+
+## Controls added after the review
+
+- Dataset writes enforce [project quotas](CONTRACTS.md#dataset-revisions) of 100 stored datasets and 1,000 stored revisions under the project lifecycle lock. Retention can free capacity.
+- The schema owner can list and [settle uncertain provider jobs](PROVIDERS.md#uncertain-jobs), including dispatches with leases at least one hour past expiry. Applying a settlement fences the expired lease, records verified spend and releases the unused reservation in one transaction. Provider evidence is still required.
 
 ## Sign-off
 

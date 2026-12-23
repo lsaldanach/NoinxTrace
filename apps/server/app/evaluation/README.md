@@ -2,6 +2,10 @@
 
 [Repository map](../../../../docs/STRUCTURE.md) · [Evaluators](../evaluators/README.md) · [Jobs](../jobs/README.md) · [Datasets contract](../../../../docs/CONTRACTS.md#dataset-revisions)
 
+A project can store up to 100 datasets and 1,000 dataset revisions. The dataset
+API returns `429 rate_limited` when the relevant quota is full. A repeated
+version still returns `409 revision_conflict`.
+
 NT-26 runs a candidate's outputs against an immutable dataset revision with the
 deterministic evaluators and compares the verdict with an explicit baseline. It
 is offline: a run never calls a model or provider, reserves nothing and spends
@@ -200,7 +204,7 @@ prose.
 | --- | --- |
 | `dispatching` | The send was committed and has no settlement yet. |
 | `succeeded` | A valid verdict is stored and the cost is settled. |
-| `failed` | The provider returned a complete text reply that is not the exact verdict. The cost is settled and no verdict is kept. |
+| `failed` | The provider reply did not contain the exact verdict, or the schema owner settled a held job using verified spend. The cost is settled and no verdict is kept. |
 | `uncertain` | The request may have reached the provider, or the gateway rejected its reply (a tool call, an oversized response or usage above the bound). The reservation stays held. |
 
 ### Limits
@@ -220,6 +224,7 @@ Amounts are rounded up to a whole cent, so a cheap call still costs one cent of
 budget. A repeat with the same key and body returns the same judgement and sends
 nothing. While a case of a run is `dispatching` or `uncertain`, any new request
 for it returns `409`, whoever asks and whatever the key.
+The schema owner can [review and settle held jobs](../../../../docs/PROVIDERS.md#uncertain-jobs).
 
 ### Deleted and hidden runs
 
@@ -256,7 +261,7 @@ after that commit does not stop a request in flight.
   error status such as 4xx or 429 also leave the job `uncertain`: the
   reservation stays held and the case stays blocked. A refusal written as
   ordinary text settles as `failed`.
-- No command reconciles an uncertain judgement. A trusted caller of the
-  [job service](../jobs/README.md) does it, as for replay. Scoring the same
-  candidate as a new run creates a new case that can be sent again, so check
-  the provider's billing first.
+- The schema owner can list and settle an [uncertain judge job](../../../../docs/PROVIDERS.md#uncertain-jobs)
+  after verifying the charge. Settlement records a failure without a verdict.
+  Scoring the same candidate as a new run creates a new case that can be sent
+  again, so check the provider's billing first.

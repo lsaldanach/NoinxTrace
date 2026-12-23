@@ -25,6 +25,8 @@ Operation = Literal["replay", "evaluation", "judge"]
 _INLINE = ("replay", "judge")
 REPLAY_GLOBAL_SLOTS = 4
 REPLAY_ACTOR_SLOTS = 2
+# Allow an hour after lease expiry, well beyond the gateway's 10-second deadline.
+SETTLEMENT_LEASE_GRACE = timedelta(hours=1)
 
 
 class IdempotencyConflict(Exception):
@@ -37,6 +39,10 @@ class BudgetExceeded(Exception):
 
 class JobForbidden(Exception):
     """Current project membership or feature authorization does not allow work."""
+
+
+class JobSettlementError(Exception):
+    """A safe, operator-facing refusal."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -566,6 +572,49 @@ class JobService:
             outcome = "succeeded" if succeeded else "failed"
             self._settle(job, budget, outcome, actual_units, result_id)
             return True
+
+    async def settle_provider_job(
+        self, project_id: UUID, job_id: UUID, *, actual_units: int, apply: bool
+    ) -> tuple[str, int, int]:
+        """Preview or record a verified charge as the schema owner."""
+        _validate_units(actual_units)
+        async with self._transaction(project_id) as db:
+            version = await db.scalar(
+                sa.select(Job.lease_version).where(
+                    Job.project_id == project_id,
+                    Job.id == job_id,
+                    Job.operation.in_(_INLINE),
+                    Job.currency == "USD",
+                )
+            )
+            job = (
+                await self._lock_job(db, project_id, job_id, version)
+                if version is not None
+                else None
+            )
+            if job is None or job.state not in ("uncertain", "dispatching"):
+                raise JobSettlementError(
+                    "No matching uncertain or dispatching provider job"
+                )
+            state = job.state
+            if state == "dispatching":
+                now = await db.scalar(sa.select(sa.func.clock_timestamp()))
+                if (
+                    job.lease_until is None
+                    or job.lease_until > now - SETTLEMENT_LEASE_GRACE
+                ):
+                    raise JobSettlementError(
+                        "Dispatch lease must be expired for at least one hour"
+                    )
+            if actual_units > job.ceiling_units:
+                raise JobSettlementError("Spent cents exceed the reservation")
+            if apply:
+                budget = await self._lock_budget(db, project_id)
+                if state == "dispatching":
+                    job.state = "uncertain"
+                    job.lease_version += 1
+                self._settle(job, budget, "failed", actual_units, None)
+            return state, job.ceiling_units, version
 
     @staticmethod
     def _settle(
