@@ -3,12 +3,11 @@
 # Review rules
 # - Every path has an owner. The last matching line wins, so the specific
 #   lines below repeat the owner on purpose.
-# - Paths marked security-sensitive need an independent reviewer. CODEOWNERS
-#   cannot enforce "someone other than the author" with a single owner.
-#   Enforce it with branch protection (required reviews, no self-approval)
-#   and by adding a second owner here when another maintainer joins.
+# - With a single owner, CODEOWNERS cannot require a review by someone other
+#   than the author. GOVERNANCE.md describes how security-sensitive changes are
+#   reviewed. Add a second owner here when another maintainer joins.
 # - Changes to workflows, contracts, migrations and lockfiles must also follow
-#   the shared-file rules in docs/AGENT-WORKFLOW.md.
+#   the shared-file rules in CONTRIBUTING.md.
 
 # Default owner
 *                                       @lsaldanach

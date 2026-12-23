@@ -24,9 +24,7 @@
 - [Contributing](../CONTRIBUTING.md) lists prerequisites, CI commands and the pull request process.
 - [Repository map](STRUCTURE.md) shows where to work and which paths need coordination.
 - [Delivery roadmap](ROADMAP.md) records the original milestones and release gates.
-- [Project status](STATUS.md) records a dated handoff and points to live issue and PR state.
-- [Task handoff](../AGENTS.md) lists the checks and evidence expected for scoped work.
-- [Task coordination](AGENT-WORKFLOW.md) covers ownership, labels and review gates.
+- [Project status](STATUS.md) records a dated snapshot and what remains before the first release.
 - [Governance](../GOVERNANCE.md) defines decision, review and release authority.
 - [Code of conduct](../CODE_OF_CONDUCT.md) sets community expectations.
 - [Release checklist](RELEASE.md) covers SDK compatibility, publishing and support.
