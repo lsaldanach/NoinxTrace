@@ -35,6 +35,7 @@ There are no releases yet. Everything below is unreleased.
 
 - An evaluation run interrupted by a process or database stop now reaches a final state, which is `error` after three lost attempts, as long as a runner is up: the runner inside the API scans stored jobs at start and every 5 seconds (NT-49).
 - The scoring allowance of a run starts when a thread takes it, so waiting behind other runs no longer ends it as `error` (NT-49).
+- An unreachable or restarting database now gets `503 temporarily_unavailable` instead of `500`, without `Retry-After` once a paid send may have happened; ingest routes answer `500` for constraint and programming errors (NT-48).
 
 ### Security
 
