@@ -5,6 +5,7 @@ create and rotate return a key, once. Every route resolves the project from the
 session's membership, never from the body.
 """
 
+import logging
 from datetime import timedelta
 from typing import Annotated
 
@@ -12,7 +13,13 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from app.api.http import ApiError, forbidden, outcome_unknown, read_json
+from app.api.http import (
+    ApiError,
+    forbidden,
+    outcome_unknown,
+    read_json,
+    request_id_of,
+)
 from app.api.v1.deps import ProjectAccess, get_context, project_access
 from app.core.authorization import Action
 from app.core.ingest_keys import (
@@ -20,8 +27,10 @@ from app.core.ingest_keys import (
     IngestKeyNotFound,
     IngestKeyStateError,
     IssuedIngestKey,
+    key_prefix,
 )
 
+logger = logging.getLogger("noinxtrace.ingest_keys")
 router = APIRouter(prefix="/v1/projects/{project_id}/ingest-keys")
 
 KeyAdmin = Annotated[ProjectAccess, Depends(project_access(Action.MANAGE_KEYS))]
@@ -38,6 +47,18 @@ class RotateKeyBody(BaseModel):
 
     overlap_seconds: int | None = Field(default=None, ge=0, le=30 * 86400)
     expires_at: AwareDatetime | None = None
+
+
+def _record(request: Request, access: ProjectAccess, action: str, key: str) -> None:
+    """Log a committed key change with its actor. Never the key itself."""
+    logger.info(
+        "ingest key %s phase=committed key=%s project=%s principal=%s request_id=%s",
+        action,
+        key_prefix(key),
+        access.project_id,
+        access.auth.principal.principal_id,
+        request_id_of(request),
+    )
 
 
 def _metadata(info: IngestKeyInfo) -> dict:
@@ -70,6 +91,7 @@ async def create_key(request: Request, access: KeyAdmin) -> JSONResponse:
                 )
     except ValueError:
         raise ApiError(400, "malformed_json") from None
+    _record(request, access, "created", issued.info.public_id)
     return _issued(issued)
 
 
@@ -111,6 +133,7 @@ async def rotate_key(
         raise ApiError(409, "forbidden") from None
     except ValueError:
         raise ApiError(400, "malformed_json") from None
+    _record(request, access, "rotated", public_id)
     return _issued(issued)
 
 
@@ -124,4 +147,5 @@ async def revoke_key(
             info = await context.ingest_keys.revoke(db, access.project_id, public_id)
     except IngestKeyNotFound:
         raise forbidden() from None
+    _record(request, access, "revoked", public_id)
     return JSONResponse(_metadata(info))

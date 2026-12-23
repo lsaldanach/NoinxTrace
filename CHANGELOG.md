@@ -37,6 +37,8 @@ There are no releases yet. Everything below is unreleased.
 ### Fixed
 
 - An evaluation run retries after its lease expires when the database becomes unavailable during scoring, instead of ending as `error` at the first attempt (NT-49).
+- The API writes its security events (logins, throttling and ingest key changes with their actor) to the container output; no handler printed them before. The Compose files cap the size of container logs.
+- An address blocked for too many logins no longer adds failures to accounts.
 - Credential filters in the SDK and the server also match quoted keys such as `{"password": "..."}`. The SDK filter now covers `DB_PASSWORD=...` and common provider token prefixes too.
 - An evaluation run interrupted by a process or database stop now reaches a final state, which is `error` after three lost attempts, as long as a runner is up: the runner inside the API scans stored jobs at start and every 5 seconds (NT-49).
 - The scoring allowance of a run starts when a thread takes it, so waiting behind other runs no longer ends it as `error` (NT-49).

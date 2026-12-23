@@ -3,6 +3,7 @@
     "db": {
       "image": "postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811",
       "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
+      "logging": {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}},
       "read_only": true,
       "security_opt": ["no-new-privileges:true"],
       "cap_drop": ["ALL"],
@@ -29,6 +30,7 @@
       "image": "${COMPOSE_PROJECT_NAME}-server:local",
       "build": "./apps/server",
       "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
+      "logging": {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}},
       "read_only": true,
       "security_opt": ["no-new-privileges:true"],
       "cap_drop": ["ALL"],
@@ -52,6 +54,7 @@
       "image": "${COMPOSE_PROJECT_NAME}-server:local",
       "build": "./apps/server",
       "user": "${NOINXTRACE_UID:?set NOINXTRACE_UID}:${NOINXTRACE_GID:?set NOINXTRACE_GID}",
+      "logging": {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}},
       "read_only": true,
       "security_opt": ["no-new-privileges:true"],
       "cap_drop": ["ALL"],
@@ -78,6 +81,7 @@
         "context": "./apps/web",
         "args": {"NOINXTRACE_API_ORIGIN": "http://api:8000"}
       },
+      "logging": {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}},
       "read_only": true,
       "security_opt": ["no-new-privileges:true"],
       "cap_drop": ["ALL"],
