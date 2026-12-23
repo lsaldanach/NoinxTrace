@@ -24,18 +24,9 @@ def _temporarily_unavailable() -> ApiError:
     return ApiError(503, "temporarily_unavailable", headers={"Retry-After": "5"})
 
 
-# A demoted server, write conflicts and time limits: an identical batch can pass
-# later, so the SDK must keep it.
-_RETRYABLE_STATES = frozenset({"25006", "40001", "40P01", "55P03", "57014"})
-
-
 def _retryable(error: Exception) -> bool:
-    state = getattr(getattr(error, "orig", None), "sqlstate", None)
-    return (
-        isinstance(error, OSError)
-        or state in _RETRYABLE_STATES
-        or is_database_unavailable(error)
-    )
+    """Whether an identical batch can pass later, so the SDK must keep it."""
+    return isinstance(error, OSError) or is_database_unavailable(error)
 
 
 class IngestRoute(APIRoute):

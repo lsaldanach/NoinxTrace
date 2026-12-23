@@ -37,6 +37,8 @@ _UNAVAILABLE_STATES = frozenset(
         # Storage I/O.
         "58000",
         "58030",
+        # Degraded to read-only, for example after a failover.
+        "25006",
         # Conflicts, locks and statement timeouts that succeed when repeated.
         "40000",
         "40001",
