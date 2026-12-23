@@ -918,6 +918,11 @@ def test_infrastructure_errors_are_distinct_from_regressions(
                         is not None
                     )
                     await asyncio.sleep(0.5)
+            finally:
+                await runner.aclose()
+            # A normal lease, so a slow machine cannot lose this one too.
+            runner = EvalRunner(env.runtime, max_attempts=2)
+            try:
                 assert await runner.run_next(home) == UUID(run)
             finally:
                 await runner.aclose()
