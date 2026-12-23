@@ -14,8 +14,8 @@ make up
 On the first build Docker pulls the base images and installs locked application
 dependencies. Once the images are present and the stack is stopped,
 `docker compose up --no-build --wait` can start it without rebuilding. PostgreSQL
-16 uses the same image digest as CI. The Python, uv and Node images use the tags
-marked in the Dockerfiles pending digest verification. The server image installs pinned Uvicorn tooling
+16 uses the same image digest as CI. The Python, uv and Node images are pinned by
+digest in the Dockerfiles. The server image installs pinned Uvicorn tooling
 separately from the server project and its lockfile.
 
 Open the [dashboard](http://127.0.0.1:3000/traces). The dashboard forwards the
