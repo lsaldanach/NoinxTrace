@@ -70,7 +70,8 @@ finally:
 - The SDK defaults to metadata-only capture. Plaintext prompt and response
   storage requires SDK capture and a project opt-in.
 - The SDK masks common credential patterns before export when text capture is
-  enabled. Enable capture only for approved content.
+  enabled. This lowers risk and is not a guarantee. Enable capture only for
+  approved content.
 - Replay and model judging need explicit server configuration and project
   permissions. The local setup can collect traces without a provider.
 

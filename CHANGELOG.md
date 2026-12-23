@@ -59,6 +59,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Security
 
+- The SDK also masks values under `passwd`, `credential`, private key and session ID keys, URL passwords, `Basic` credentials and `rk_` keys, and search text filtering now drops URL passwords that have no user name. Masking lowers risk and is not a guarantee.
 - An interrupted sign-out now locks every dashboard tab until it is confirmed or the session is checked again.
 - Prompt and evaluation comparisons show bidirectional control characters instead of applying them silently.
 - Disabled the unused Next.js image optimizer, set process limits on the Compose services, and tightened the workflow policy check.
