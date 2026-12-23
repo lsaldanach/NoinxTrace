@@ -35,6 +35,7 @@ from app.api.v1.read_access import read_transaction
 from app.core.ingest_keys import PUBLIC_ID_BYTES, SECRET_BYTES, IngestKeyService
 from app.core.sessions import csrf_token
 from app.db.errors import DatabaseUnavailable, is_database_unavailable
+from app.db.session import DatabasePool
 from app.main import create_app
 from tests.conftest import ORIGIN
 
@@ -199,6 +200,50 @@ def test_a_failed_connection_is_an_outage_logged_by_type_only(
             assert_outage(client.get("/v1/session"))
         assert f"database connection failed type={logged}" in caplog.text
         assert_silent_logs(caplog, port)
+
+
+@pytest.mark.parametrize(
+    "logging_name,echo", [(None, False), ("synthetic", False), ("synthetic", True)]
+)
+def test_pool_diagnostics_keep_event_level_and_type(caplog, logging_name, echo):
+    marker = "synthetic-private-pool-detail"
+
+    class Connection:
+        def rollback(self):
+            raise asyncpg.ConnectionDoesNotExistError(marker)
+
+        def close(self):
+            pass
+
+    pool = DatabasePool(Connection, logging_name=logging_name, echo=echo)
+    logger_name = "app.db.session.DatabasePool"
+    if logging_name:
+        logger_name += f".{logging_name}"
+    with caplog.at_level(logging.INFO, logger=logger_name):
+        pool.connect().invalidate(asyncpg.ConnectionDoesNotExistError(marker))
+        pool.connect().close()
+        pool.dispose()
+
+    records = [record for record in caplog.records if record.name == logger_name]
+    formatter = logging.Formatter("%(levelname)s %(name)s %(message)s")
+    rendered = "\n".join(formatter.format(record) for record in records)
+    assert any(
+        record.levelno == logging.INFO
+        and "Invalidate connection" in record.getMessage()
+        and "ConnectionDoesNotExistError" in record.getMessage()
+        for record in records
+    )
+    assert any(
+        record.levelno == logging.ERROR
+        and "Exception during reset or similar type=ConnectionDoesNotExistError"
+        in record.getMessage()
+        for record in records
+    )
+    assert all(
+        record.exc_info is None and record.exc_text is None for record in records
+    )
+    assert marker not in rendered
+    assert "Traceback" not in rendered
 
 
 class Driver(Exception):

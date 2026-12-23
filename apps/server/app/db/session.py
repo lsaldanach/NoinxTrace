@@ -46,8 +46,35 @@ def admission_pool(ingest_slots: int) -> dict[str, int]:
 logger = logging.getLogger("noinxtrace")
 
 
+class _PoolLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                type(arg).__name__ if isinstance(arg, BaseException) else arg
+                for arg in record.args
+            )
+        if record.exc_info is not None:
+            error_type = record.exc_info[0]
+            if error_type is not None:
+                record.msg = f"{record.getMessage()} type={error_type.__name__}"
+                record.args = ()
+            record.exc_info = None
+            record.exc_text = None
+        return True
+
+
+_pool_log_filter = _PoolLogFilter()
+
+
 class DatabasePool(MetricsPool):
     """Name a failure to obtain a connection as a database outage."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        pool_logger = self.logger
+        if not isinstance(pool_logger, logging.Logger):
+            pool_logger = pool_logger.logger
+        pool_logger.addFilter(_pool_log_filter)
 
     def connect(self):
         try:
