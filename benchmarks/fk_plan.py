@@ -1,4 +1,4 @@
-"""Index entries read per ingested span: ``python -m benchmarks.fk_plan``.
+"""Rows read per ingested span: ``python -m benchmarks.fk_plan``.
 
 Checks whether the server keeps a foreign key plan made while ``spans`` was
 empty (NT-51). Batches go through the in-process ASGI application, its own
@@ -47,32 +47,6 @@ READ_STATS = (
     "SELECT 'seq_scan:' || relname, seq_tup_read FROM pg_stat_user_tables "
     f"WHERE relname IN {_TABLES}"
 )
-# The state NT-50 leaves: the duplicate unique constraint is gone and the foreign
-# keys rest on the primary key. Applied to the disposable database only.
-DROP_DUPLICATE = """
-DO $drop_duplicate$
-DECLARE fk record;
-BEGIN
-    FOR fk IN SELECT conname, conrelid::regclass AS source,
-            pg_get_constraintdef(oid) AS definition
-        FROM pg_constraint
-        WHERE contype = 'f' AND confrelid = 'public.spans'::regclass
-    LOOP
-        EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', fk.source, fk.conname);
-        PERFORM set_config('nt51.' || fk.conname,
-            format('ALTER TABLE %s ADD CONSTRAINT %I %s',
-                fk.source, fk.conname, fk.definition), true);
-    END LOOP;
-    ALTER TABLE public.spans DROP CONSTRAINT uq_spans_project_id_span_id;
-    FOR fk IN SELECT name FROM (VALUES
-        ('fk_usage_estimates_project_id_span_id_spans'),
-        ('fk_span_search_text_project_id_span_id_spans')) AS names(name)
-    LOOP
-        EXECUTE current_setting('nt51.' || fk.name);
-    END LOOP;
-END;
-$drop_duplicate$
-"""
 # A candidate index that offers both columns of the foreign key check first.
 SPAN_FIRST = "CREATE UNIQUE INDEX ux_bench_span_project ON spans (span_id, project_id)"
 LATER_ANALYZE = (
@@ -83,23 +57,14 @@ LATER_ANALYZE = (
 NEW_INSTALL = {
     "new": ((), {}),
     "new_concurrent": ((), {"concurrency": 8}),
-    "new_without_duplicate": ((DROP_DUPLICATE,), {}),
     "analyze_empty": (("ANALYZE",), {}),
     "vacuum_analyze_empty": (("VACUUM (ANALYZE)",), {}),
     "custom_plan": (
         (f"ALTER ROLE {RUNTIME} SET plan_cache_mode = 'force_custom_plan'",),
         {},
     ),
-    "custom_plan_without_duplicate": (
-        (
-            DROP_DUPLICATE,
-            f"ALTER ROLE {RUNTIME} SET plan_cache_mode = 'force_custom_plan'",
-        ),
-        {},
-    ),
     "recycle": ((), {"recycle": True}),
     "span_first_index": ((SPAN_FIRST,), {}),
-    "span_first_without_duplicate": ((DROP_DUPLICATE, SPAN_FIRST), {}),
 }
 # name: what happens to the restored copy before the application starts
 RESTORED = {
@@ -110,7 +75,6 @@ RESTORED = {
 AUTOVACUUM = {
     "autovacuum": (),
     "autovacuum_threshold_1000": (LATER_ANALYZE,),
-    "autovacuum_without_duplicate": (DROP_DUPLICATE,),
 }
 SCENARIOS = (*NEW_INSTALL, *RESTORED, *AUTOVACUUM)
 
