@@ -296,6 +296,7 @@ async def raised_by(engine, statement, *, before=(), **values):
     ("statement", "before", "values", "unavailable"),
     [
         ("select pg_sleep(1)", ("set local statement_timeout = 50",), {}, True),
+        ("create table refused (a int)", ("set transaction read only",), {}, True),
         ("select cast(:v as int)", (), {"v": "x"}, False),
         ("select cast(:v as int)", (), {"v": 2**40}, False),
         ("select cast(:v as text)", (), {"v": "a\x00"}, False),
@@ -312,6 +313,7 @@ async def raised_by(engine, statement, *, before=(), **values):
     ],
     ids=[
         "statement timeout",
+        "read-only server",
         "unencodable type",
         "integer overflow",
         "nul byte",

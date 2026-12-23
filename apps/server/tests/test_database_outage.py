@@ -197,6 +197,7 @@ def driver_error(kind, sqlstate, **options):
         PoolTimeoutError(),
         driver_error(InterfaceError, None, connection_invalidated=True),
         driver_error(OperationalError, "57014"),
+        driver_error(DBAPIError, "25006"),
         driver_error(DBAPIError, "28P01"),
         driver_error(DBAPIError, "40001"),
         driver_error(DBAPIError, "57P01"),
