@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
+
 from app.evaluation import compare
 from app.evaluation import runner as runner_module
 from app.evaluation.runner import EvalRunner
@@ -130,3 +132,62 @@ def test_waiting_for_a_thread_and_scoring_fit_in_one_lease():
     # Each drainer holds one run, so at most this many wait for a thread.
     rounds = math.ceil(runner_module.MAX_DRAINERS / runner_module.SCORING_THREADS)
     assert rounds * runner_module.CPU_SECONDS < runner_module.LEASE_SECONDS
+
+
+def test_a_scan_page_that_never_answers_does_not_stop_recovery(monkeypatch):
+    async def exercise():
+        answered = asyncio.Event()
+        pages = []
+
+        async def page(sessions, after):
+            pages.append(after)
+            if len(pages) == 1:
+                await asyncio.Event().wait()  # a network that stays silent
+            answered.set()
+            return []
+
+        monkeypatch.setattr(runner_module, "runnable_projects", page)
+        runner = EvalRunner(None, recovery_seconds=0.01, scan_seconds=0.01)
+        try:
+            runner.start_recovery()
+            await asyncio.wait_for(answered.wait(), 5)
+        finally:
+            await runner.aclose()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("swallows_cancellation", [False, True])
+def test_closing_during_a_scan_ends_the_loop(monkeypatch, swallows_cancellation):
+    async def exercise():
+        started = asyncio.Event()
+        pages = []
+
+        async def page(sessions, after):
+            pages.append(after)
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                # Some drivers answer a cancellation with their own error.
+                if swallows_cancellation:
+                    raise ConnectionError from None
+                raise
+
+        monkeypatch.setattr(runner_module, "runnable_projects", page)
+        runner = EvalRunner(None, recovery_seconds=0.01)
+        runner.start_recovery()
+        await started.wait()
+        scanner = runner._recovery
+        closing = asyncio.create_task(runner.aclose())
+        done, _ = await asyncio.wait({closing}, timeout=5)
+        stuck = not done
+        if stuck:  # let the loop end so the test can report
+            monkeypatch.setattr(runner, "_recovery_seconds", 3600)
+            while not closing.done():
+                scanner.cancel()
+                await asyncio.sleep(0.05)
+        assert not stuck
+        assert scanner.done() and len(pages) == 1
+
+    asyncio.run(exercise())

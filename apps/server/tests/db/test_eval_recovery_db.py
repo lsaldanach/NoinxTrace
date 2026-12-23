@@ -264,3 +264,30 @@ def test_recovery_stays_in_scope_and_never_touches_paid_work(
             assert await count(env, EvalSummary) == 1
 
     asyncio.run(exercise())
+
+
+def test_a_blocked_scan_is_abandoned_and_the_next_one_recovers(
+    migrated_database, auth_settings, peppers, caplog
+):
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as env:
+            run = await queue_run(env, env.projects["home"], "blocked-0001")
+
+            async def abandoned():
+                return "evaluation scan failed type=TimeoutError" in caplog.messages
+
+            async with env.owner.begin() as db:
+                await db.execute(sa.text("LOCK TABLE jobs IN ACCESS EXCLUSIVE MODE"))
+                runner = EvalRunner(env.runtime, recovery_seconds=0.05, scan_seconds=1)
+                runner.start_recovery()
+                try:
+                    await until(abandoned)
+                except BaseException:
+                    await runner.aclose()
+                    raise
+            try:
+                await in_state(env, run, "succeeded")
+            finally:
+                await runner.aclose()
+
+    asyncio.run(exercise())
