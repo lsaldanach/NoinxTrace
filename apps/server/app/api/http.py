@@ -59,10 +59,10 @@ def error_response(request: Request, error: ApiError) -> JSONResponse:
 
 @contextmanager
 def outcome_unknown(request: Request) -> Iterator[None]:
-    """Report an outage from a paid dispatch onward without ``Retry-After``.
+    """Report an outage without ``Retry-After`` where a repeat is not safe.
 
-    The provider may already have been called and billed, so the answer must not
-    invite a repeat.
+    Either a provider may already have been billed, or a commit may have issued a
+    credential whose secret was never returned.
     """
     try:
         yield
@@ -70,7 +70,7 @@ def outcome_unknown(request: Request) -> Iterator[None]:
         if not is_database_unavailable(error):
             raise
         logger.error(
-            "database unavailable after dispatch request_id=%s type=%s",
+            "database unavailable, outcome unknown request_id=%s type=%s",
             request_id_of(request),
             type(error).__name__,
         )
