@@ -202,6 +202,7 @@
   border-radius: 8px;
   background: var(--muted);
 }
+.trace-graph-canvas .react-flow { color-scheme: light; }
 .trace-graph-canvas .react-flow__node-default { cursor: pointer; padding: 6px 9px; }
 .trace-graph-canvas .react-flow__node-default.selected { border: 2px solid var(--primary); background: #f4f1ff; }
 .trace-graph-canvas .react-flow__handle { pointer-events: none; }
