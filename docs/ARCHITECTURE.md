@@ -2,7 +2,7 @@
 
 [Project](../README.md) / [Map](STRUCTURE.md) / [Contracts](CONTRACTS.md) / [Risks](THREAT-MODEL.md) / [Scaling](SCALING.md)
 
-**Status** — Proposed for the first self-hosted release. These decisions guide implementation and require evidence before release.
+These decisions describe the self-hosted development preview. See the [release decision](ROADMAP.md#release-decision) for the evidence required before the first release.
 
 ## Boundaries
 
@@ -14,7 +14,7 @@
 | PostgreSQL 16+ | Durable trace data, identities, job intent, budgets and results | Provider credentials in captured data |
 | Next.js App Router | Session-aware UI, waterfall, React Flow graph, replay comparison | Direct DB access and provider secrets |
 
-The reference host exposes a loopback web entry point. It forwards same-origin API traffic to FastAPI. The SDK uses the loopback API entry point or private container network. Database access stays private. The default installation has three long-running services, with a single coordinated migration step. It should operate offline after installation for local traces and deterministic tests.
+The reference host exposes a loopback web entry point. It forwards same-origin API traffic to FastAPI. The SDK uses the loopback API entry point or private container network. Database access stays private. The default installation has three long-running services, with a single coordinated migration step. Local traces and deterministic evaluations run offline after installation.
 
 ## From a call to a trace
 
@@ -41,7 +41,7 @@ sequenceDiagram
 
 ### D1 · Preserve application behavior
 
-Target Python 3.10+ compatibility with Pydantic, httpx and the standard library. Keep package support separate from the supported runtime used to deploy the server. Test maintained Python versions and disclose compatibility-only runtimes.
+The base SDK supports Python 3.10+ and has no required runtime dependencies. The server uses Python 3.12. Test maintained Python versions and disclose compatibility-only runtimes.
 
 Use a context token per nested invocation and reset it in a finally block. Measure duration on a monotonic clock and record UTC wall time for ordering. Async tasks inherit their creation context. [Python documents propagation for asyncio.to_thread](https://docs.python.org/3.10/library/asyncio-task.html#running-in-threads). Provide a fresh [context copy](https://docs.python.org/3/library/contextvars.html#contextvars.copy_context) per explicit thread-pool submission. A raw thread or a new process needs a documented handoff.
 
@@ -75,23 +75,21 @@ derived content. See [dataset revisions](CONTRACTS.md#dataset-revisions).
 
 ### D6 · Interoperate with OpenTelemetry
 
-The [v1 ingestion contract](CONTRACTS.md#ingestion) is the primary SDK wire format. It carries stable IDs, a capture policy version and optional usage. The server derives cost and records price provenance. An optional [OTLP/HTTP](https://opentelemetry.io/docs/specs/otlp/) adapter could map protobuf and JSON payloads into v1 batches.
+The [v1 ingestion contract](CONTRACTS.md#ingestion) is the primary SDK wire format. It carries stable IDs, a capture policy version and optional usage. The server derives cost and records price provenance. The optional [OTLP/HTTP adapter](INTEGRATIONS-OTLP.md) maps JSON and, with the server's `otlp` extra, protobuf payloads into v1 batches.
 
 The adapter follows the same trust rules as native ingestion.
 
 - Pin a [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) version per adapter release. Ignore unknown attributes. Record the pinned version only in allowlisted telemetry.
 - Authenticate and bound the adapter request before decoding. Pass mapped batches through the shared v1 validation and write path. Apply the v1 size, nesting and field limits, project scope and capture policy. The native endpoint still accepts only its documented JSON representation.
 - Derive the project from the ingest key. Derive costs from accepted usage and the server price table. Ignore client-supplied identity and price claims.
-- Map trace, span and non-null parent IDs to stable lowercase, hyphenated UUIDs. Preserve parent links and deduplicate by `(project, span_id)`. Document the mapping in the contract before implementation.
+- Map trace, span and non-null parent IDs to stable lowercase, hyphenated UUIDs. Preserve parent links and deduplicate by `(project, span_id)`. The [adapter guide](INTEGRATIONS-OTLP.md) documents the mapping.
 - Defer OTLP export to a separate decision.
-
-Keep the adapter optional. It has no required milestone in the [roadmap](ROADMAP.md).
 
 ### D7 · Credentials and secrets at rest
 
 | Secret | Storage rule | Verification |
 | --- | --- | --- |
-| Ingest key | Proposed format `nxt_<public id>_<secret>`, specified in [NT-35](https://github.com/lsaldanach/NoinxTrace/issues/42). Use a random lookup ID and a secret with at least 128 bits from a cryptographic random source. Store the lookup ID and a keyed digest of the secret with a server-side pepper. Compare digests in constant time. Show the full key once at creation. | Database dump and logs contain no usable key. Both an incorrect secret and an unknown ID return `401 unauthenticated`. |
+| Ingest key | `nxt_<public id>_<secret>`, implemented by [the ingest key service](../apps/server/app/core/README.md#ingest-keys). Use a random lookup ID and a secret with at least 128 bits from a cryptographic random source. Store the lookup ID and a keyed digest of the secret with a server-side pepper. Compare digests in constant time. Show the full key once at creation. | Database dump and logs contain no usable key. Both an incorrect secret and an unknown ID return `401 unauthenticated`. |
 | Dashboard password | Argon2id through a maintained library, with parameters set from the [OWASP guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Rehash on login when parameters change. | Parameters are configuration, not code. A test confirms rehash on upgrade. |
 | Session token | Random opaque value. Store only a digest server-side. | Revoked and expired sessions fail on the next request. |
 | Provider API key | Server environment or secret files only. Never in a database row the API query paths can read. Never in captured data, logs, error text or replay records. | Marker-key test across traces, jobs, audit rows and logs. |
