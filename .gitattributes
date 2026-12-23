@@ -1,2 +1,6 @@
+* text=auto eol=lf
 /compose/00-roles.sh text eol=lf
 /apps/server/container-entrypoint.sh text eol=lf
+*.png binary
+uv.lock linguist-generated=true
+package-lock.json linguist-generated=true
