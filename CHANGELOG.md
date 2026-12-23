@@ -25,15 +25,16 @@ There are no releases yet. Everything below is unreleased.
 - Optional per-project encryption of captured input and output with an operator-held key: activation of existing data, rotation of both keys, and keyed ingest fingerprints (NT-42). Encrypted projects have no text search, replay or captured dataset cases, and activation deletes those copies. Adds schema revision `0014_encryption` and the `cryptography` dependency.
 - Load harness in `benchmarks/` and a first single-machine capacity report for SDK overhead, mixed server load and database recovery (NT-31).
 - Partitioning experiment in `benchmarks/partitioning/` and decision D9: `spans` stays one table with its btree time index (NT-41). No schema change.
-- Contributor guides: `README.md`, `CONTRIBUTING.md`, `AGENTS.md` and `SECURITY.md`.
+- Contributor guides: `README.md`, `CONTRIBUTING.md` and `SECURITY.md`.
 - Issue templates for bugs and feature proposals, and a pull request template.
 - Apache 2.0 license.
-- Governance and repository files: `CODE_OF_CONDUCT.md`, `GOVERNANCE.md`, `SUPPORT.md`, this changelog, `.github/CODEOWNERS`, Dependabot configuration, issue template configuration, a development task template and `docs/AGENT-WORKFLOW.md`.
+- Governance and repository files: `CODE_OF_CONDUCT.md`, `GOVERNANCE.md`, `SUPPORT.md`, this changelog, `.github/CODEOWNERS`, Dependabot configuration, issue template configuration and a task template.
 - Integrated trust boundary suite over every API route, two projects and every role, a scan of the built web assets, and a draft [security boundary review](docs/SECURITY-REVIEW.md) (NT-32). The hardening guide now lists the replay and evaluation-review routes the dashboard forwards, and its proxy example limits replay requests.
 - SDK release preparation: a publishing workflow with a manual dry run, a wheel and sdist check with digests, the license file inside the SDK distributions, and a [release checklist and support policy](docs/RELEASE.md) (NT-33). Nothing is published and the registry setup is pending.
 
 ### Changed
 
+- Contribution rules, shared-file rules and issue labels are documented in `CONTRIBUTING.md`. `GOVERNANCE.md` states how changes are reviewed and merged while there is one maintainer.
 - The dashboard builds and runs on Node.js 26 LTS with TypeScript 7. The server image installs uvicorn from the lockfile, with hashes.
 - CI starts the Compose stack and checks the API, the dashboard and the container users. Lint adds the ruff `B` and `S` rules.
 - Contributor setup, repository map, support and security policies describe the working project. Issue forms require a synthetic-data confirmation, and `docs/README.md` indexes every guide.

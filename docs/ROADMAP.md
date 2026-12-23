@@ -8,7 +8,7 @@
 
 The tables record the original prerequisites by stable ID. P0 protected the first safe trace or a security gate, P1 covered core functionality and release work, and P2 was optional. NT-45 aligned the reserved-key rules used in capture and ingestion. NT-15 was the first end-to-end checkpoint.
 
-GitHub issues hold acceptance tests and live state. Coordinate changes to shared contracts, SDK exports, lockfiles and the migration head through the [shared-file rules](AGENT-WORKFLOW.md#shared-file-conflicts). Use the [contribution guide](../CONTRIBUTING.md) for handoff and review.
+GitHub issues hold acceptance tests and live state. Coordinate changes to shared contracts, SDK exports, lockfiles and the migration head through the [shared-file rules](../CONTRIBUTING.md#shared-files). Use the [contribution guide](../CONTRIBUTING.md) for pull requests and review.
 
 ## First end-to-end checkpoint
 

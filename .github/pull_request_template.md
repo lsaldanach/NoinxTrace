@@ -17,4 +17,4 @@ Describe the change, affected contracts and intentionally deferred work.
 - [ ] I documented migration, rollback and compatibility implications where applicable.
 - [ ] All examples, screenshots and logs are synthetic and safe to publish.
 
-List residual risks and the independent review needed before merge.
+List residual risks and any independent review requested.

@@ -6,7 +6,7 @@ Start with the [documentation index](README.md) or the module guide for the area
 NoinxTrace/
 ├── .github/                           GitHub checks and contribution settings
 │   ├── CODEOWNERS                     Default and sensitive-path review ownership
-│   ├── ISSUE_TEMPLATE/                Bug and feature forms, development tasks and contact links
+│   ├── ISSUE_TEMPLATE/                Bug and feature forms, task template and contact links
 │   └── workflows/                     CI, security checks and SDK publishing
 ├── packages/sdk/                      Python SDK workspace and lockfile
 │   ├── noinxtrace/                    Context, capture, schemas and export
@@ -59,5 +59,5 @@ NoinxTrace/
 
 - The SDK and dashboard use the documented HTTP contracts and stay independent of server internals.
 - API handlers resolve permissions and validate requests. Domain services own data operations and their transaction boundaries. Evaluators receive bounded data through a narrow interface.
-- Reserve shared contracts, exports, schema revisions and lockfiles before parallel work. Keep one Alembic head. Follow the [shared-file rules](AGENT-WORKFLOW.md#shared-file-conflicts).
+- Reserve shared contracts, exports, schema revisions and lockfiles before parallel work. Keep one Alembic head. Follow the [shared-file rules](../CONTRIBUTING.md#shared-files).
 - [CODEOWNERS](../.github/CODEOWNERS) assigns review ownership. Follow [governance](../GOVERNANCE.md#merging-and-releasing) for independent review of sensitive changes and maintainer approval of releases.
