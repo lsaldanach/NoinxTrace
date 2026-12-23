@@ -56,6 +56,7 @@ MAX_ATTEMPTS = 3
 DRAIN_LIMIT = 8
 MAX_DRAINERS = 4
 PROJECT_PAGE = 32
+RECOVERY_SECONDS = 5.0
 
 
 class StaleSnapshot(Exception):
@@ -135,12 +136,15 @@ class EvalRunner:
         lease_seconds: float = LEASE_SECONDS,
         cpu_seconds: float = CPU_SECONDS,
         max_attempts: int = MAX_ATTEMPTS,
+        recovery_seconds: float = RECOVERY_SECONDS,
     ) -> None:
         self._sessions = sessions
         self._owns_executor = executor is None
         self._executor = executor
         self._cpu_seconds = cpu_seconds
         self._max_attempts = max_attempts
+        self._recovery_seconds = recovery_seconds
+        self._recovery: asyncio.Task[None] | None = None
         self._jobs = JobService(
             sessions,
             authorize=worker_authorize,
@@ -153,6 +157,31 @@ class EvalRunner:
     @property
     def jobs(self) -> JobService:
         return self._jobs
+
+    def start_recovery(self) -> None:
+        """Keep scanning stored jobs, since a wake is lost with its process.
+
+        A claim or a drain that failed while the database was away also drops
+        its wake. The scan only wakes drainers: claims, leases and fencing
+        decide what runs, so several processes may scan at once.
+        """
+        if not self._closed and self._recovery is None:
+            self._recovery = asyncio.create_task(self._scan_forever())
+
+    async def _scan_forever(self) -> None:
+        while True:
+            try:
+                after = None
+                while True:
+                    projects = await runnable_projects(self._sessions, after)
+                    for project_id in projects:
+                        self.wake(project_id)
+                    if len(projects) < PROJECT_PAGE:
+                        break
+                    after = projects[-1]
+            except Exception as error:  # noqa: BLE001 - the next scan tries again
+                logger.error("evaluation scan failed type=%s", type(error).__name__)
+            await asyncio.sleep(self._recovery_seconds)
 
     def wake(self, project_id: UUID) -> None:
         """Coalesce wakes until a drainer is available for this project."""
@@ -188,6 +217,9 @@ class EvalRunner:
         self._closed = True
         self._pending.clear()
         tasks = list(self._drainers.values())
+        if self._recovery is not None:
+            tasks.append(self._recovery)
+            self._recovery = None
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
