@@ -5,7 +5,7 @@ from ipaddress import ip_address
 from socket import AF_INET6
 from socketserver import TCPServer, ThreadingMixIn
 from threading import BoundedSemaphore, Lock, Thread
-from time import monotonic
+from time import perf_counter
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import AsyncAdaptedQueuePool
@@ -55,11 +55,11 @@ class MetricsPool(AsyncAdaptedQueuePool):
         self.wait = Duration()
 
     def connect(self):
-        started = monotonic()
+        started = perf_counter()
         try:
             return super().connect()
         finally:
-            self.wait.observe(monotonic() - started)
+            self.wait.observe(perf_counter() - started)
 
 
 class Metrics:

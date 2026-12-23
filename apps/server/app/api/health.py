@@ -4,7 +4,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from time import monotonic
+from time import perf_counter
 
 from alembic.script import ScriptDirectory
 from fastapi import APIRouter, FastAPI, Request
@@ -120,11 +120,11 @@ class _OperationalMiddleware:
         if get_route_path(scope).rstrip("/") in _PROBE_PATHS:
             await self._send_probe(scope, receive, send)
             return
-        started = monotonic()
+        started = perf_counter()
         try:
             await self.app(scope, receive, send)
         finally:
-            self.metrics.request_duration.observe(monotonic() - started)
+            self.metrics.request_duration.observe(perf_counter() - started)
 
     async def _send_probe(self, scope: Scope, receive: Receive, send: Send) -> None:
         replaced = False

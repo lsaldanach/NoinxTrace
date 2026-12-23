@@ -47,6 +47,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Fixed
 
+- Request and pool wait metrics use a high-resolution clock, so short durations are no longer recorded as zero on Windows.
 - `make test` builds the server test target again: the tests could not find `docs/` inside the image. CI now runs it.
 - An evaluation run retries after its lease expires when the database becomes unavailable during scoring, instead of ending as `error` at the first attempt (NT-49).
 - The API writes its security events (logins, throttling and ingest key changes with their actor) to the container output; no handler printed them before. The Compose files cap the size of container logs.
