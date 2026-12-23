@@ -7,15 +7,19 @@ from uuid import UUID
 import sqlalchemy as sa
 
 from app.core.crypto import KeyRing
-from app.db.models import Job
+from app.db.models import EvalResult, EvalSummary, Job, ProjectJobBudget
 from app.encryption import encrypt_project
 from app.evaluation import runner as runner_module
 from app.evaluation.runner import EvalRunner
+from app.jobs.service import JobIntent, JobService
 from app.main import create_app
+from app.recovery import quarantine_outbound
 from tests.db.test_eval_runs_db import (
     body,
+    count,
     dashboard,
     make_revision,
+    set_role,
     status,
     submit,
     synthetic,
@@ -148,5 +152,115 @@ def test_a_run_dropped_by_a_database_cut_is_recovered_in_the_same_process(
             finally:
                 await runner.aclose()
             assert (await job_of(env, run)).lease_version == 2
+
+    asyncio.run(exercise())
+
+
+def test_two_scanners_run_once_and_leave_a_live_worker_alone(
+    migrated_database, auth_settings, peppers, monkeypatch
+):
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as env:
+            home, other = env.projects["home"], env.projects["other"]
+            held = await queue_run(env, home, "replica-0001")
+            release, started = asyncio.Event(), asyncio.Event()
+            executed = []
+            execute = EvalRunner._execute
+
+            async def counted(self, lease, actor_id, run_id):
+                executed.append(run_id)
+                if run_id == UUID(held):
+                    started.set()
+                    await release.wait()
+                await execute(self, lease, actor_id, run_id)
+
+            monkeypatch.setattr(EvalRunner, "_execute", counted)
+            scan = runner_module.runnable_projects
+            scans = []
+
+            async def counted_scan(sessions, after):
+                projects = await scan(sessions, after)
+                scans.append(projects)
+                return projects
+
+            monkeypatch.setattr(runner_module, "runnable_projects", counted_scan)
+
+            async def more_scans(number):
+                wanted = len(scans) + number
+
+                async def check():
+                    return len(scans) >= wanted
+
+                await until(check)
+
+            slow = EvalRunner(env.runtime)
+            try:
+                slow.wake(home)
+                await started.wait()
+                lost = await queue_run(env, other, "replica-0002")
+                await lose_after_claim(env, other)
+                async with recovering(env), recovering(env):
+                    await in_state(env, lost, "succeeded")
+                    await more_scans(6)
+                    # The slow worker's lease is live: nobody else took its run.
+                    assert executed == [UUID(held), UUID(lost)]
+                    assert (await job_of(env, held)).lease_version == 1
+                    release.set()
+                    await in_state(env, held, "succeeded")
+            finally:
+                release.set()
+                await slow.aclose()
+            assert executed == [UUID(held), UUID(lost)]
+            assert await count(env, EvalSummary) == 2
+            assert await count(env, EvalResult) == 2
+
+    asyncio.run(exercise())
+
+
+def test_recovery_stays_in_scope_and_never_touches_paid_work(
+    migrated_database, auth_settings, peppers
+):
+    async def allow(db, intent):
+        return True
+
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as env:
+            home, other = env.projects["home"], env.projects["other"]
+            actor = env.ids["actor"]
+            async with env.owner.begin() as db:
+                await db.execute(sa.update(ProjectJobBudget).values(limit_units=100))
+            kept = await queue_run(env, home, "scope-000001")
+            revoked = await queue_run(env, other, "scope-000002")
+            await set_role(env, "actor", other, "viewer")
+            # A replay sent by a process that died: its outcome is unknown.
+            intent = JobIntent(
+                home, actor, "replay", actor, actor, bytes(32), "USD", 40
+            )
+            paid, _ = await JobService(env.runtime, authorize=allow).dispatch_once(
+                intent, "paid-0000001", dispatch_guard=sa.true
+            )
+
+            async def money():
+                async with env.owner() as db:
+                    budget = await db.scalar(
+                        sa.select(ProjectJobBudget).where(
+                            ProjectJobBudget.project_id == home
+                        )
+                    )
+                    job = await db.get(Job, (home, paid))
+                    return budget.held_units, budget.spent_units, job.lease_version
+
+            # A restored copy is quarantined before any runner connects to it.
+            async with env.owner.begin() as db:
+                assert (await quarantine_outbound(db))[0] == 1
+            before = await money()
+            assert before == (40, 0, 2)
+            async with recovering(env):
+                await in_state(env, kept, "succeeded")
+                await in_state(env, revoked, "cancelled")
+            assert await money() == before
+            async with env.owner() as db:
+                assert (await db.get(Job, (home, paid))).state == "uncertain"
+            assert await count(env, EvalSummary) == 1
 
     asyncio.run(exercise())
