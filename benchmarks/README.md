@@ -41,7 +41,7 @@ reports rows read per span, not time, so it holds on a busy machine. `--scenario
 selects a case: a new installation, a restored copy, default autovacuum or a
 candidate change. Some candidates alter the schema of the disposable database.
 The full run takes long, because the affected cases are quadratic. The result
-and its limits are in [decision D9](../docs/ARCHITECTURE.md#d9--time-partitioning-for-spans).
+and its limits are in [the operations guide](../docs/OPERATIONS.md#planner-statistics-after-installing).
 
 Unit tests are in `scripts/test_benchmarks.py` and `scripts/test_fk_plan.py`, run
 by CI with the other script tests.
