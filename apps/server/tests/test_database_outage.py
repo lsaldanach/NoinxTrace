@@ -11,11 +11,12 @@ import ssl
 import threading
 from contextlib import asynccontextmanager, contextmanager
 from functools import partial
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import asyncpg
 import pytest
+from fastapi import Request
 from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import (
@@ -28,6 +29,9 @@ from sqlalchemy.exc import (
 )
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
+from app.api.http import outcome_unknown
+from app.api.v1.deps import get_context
+from app.api.v1.read_access import read_transaction
 from app.core.ingest_keys import PUBLIC_ID_BYTES, SECRET_BYTES, IngestKeyService
 from app.core.sessions import csrf_token
 from app.db.errors import DatabaseUnavailable, is_database_unavailable
@@ -265,6 +269,31 @@ def test_other_failures_stay_500(auth_settings, peppers, error):
     with TestClient(app, base_url=ORIGIN) as client:
         response = client.get("/v1/_probe/fail")
     assert response.status_code == 500
+    assert "retry-after" not in response.headers
+
+
+def test_read_timeout_after_paid_send_does_not_invite_retry(auth_settings, peppers):
+    @asynccontextmanager
+    async def session():
+        db = MagicMock()
+        db.execute = AsyncMock(side_effect=driver_error(DBAPIError, "57014"))
+        yield db
+
+    app = create_app(settings=auth_settings(), peppers=peppers, session_factory=session)
+
+    @app.get("/v1/_probe/paid-result")
+    async def paid_result(request: Request):
+        with outcome_unknown(request):
+            async with read_transaction(get_context(request)):
+                pytest.fail("the read should have timed out")
+
+    with TestClient(app, base_url=ORIGIN) as client:
+        response = client.get("/v1/_probe/paid-result")
+    assert response.status_code == 503
+    assert response.json() == {
+        "code": "temporarily_unavailable",
+        "request_id": response.headers["x-request-id"],
+    }
     assert "retry-after" not in response.headers
 
 

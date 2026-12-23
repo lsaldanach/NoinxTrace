@@ -7,7 +7,6 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import Depends, Request
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.http import ApiError
@@ -76,16 +75,9 @@ async def content_access(
 
 @asynccontextmanager
 async def read_transaction(context: AppContext) -> AsyncIterator[AsyncSession]:
-    try:
-        async with context.session_factory() as db, db.begin():
-            await db.execute(
-                sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            )
-            await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
-            yield db
-    except DBAPIError as error:
-        if getattr(error.orig, "sqlstate", None) != "57014":
-            raise
-        raise ApiError(
-            503, "temporarily_unavailable", headers={"Retry-After": "5"}
-        ) from None
+    async with context.session_factory() as db, db.begin():
+        await db.execute(
+            sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        )
+        await db.execute(sa.text("SET LOCAL statement_timeout = '2s'"))
+        yield db
