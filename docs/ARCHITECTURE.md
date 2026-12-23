@@ -117,6 +117,60 @@ Any ready API replica must be able to serve any request. Store session digests, 
 - **Health and readiness** are separate endpoints. Liveness answers from the process alone and never touches the database. Readiness checks the database, the schema revision and migration state, and returns only a minimal status to anonymous callers. A replica that fails readiness leaves the proxy pool but is not restarted for it.
 - **Graceful shutdown** stops accepting new batches and drains in-flight requests. SDK retries of unacknowledged batches follow the [v1 retry rules](CONTRACTS.md#atomic-batch-outcomes), including the age and attempt budget.
 
+### D9 · Time partitioning for spans
+
+Status: decided on measured evidence, awaiting human review. Reviewer: no human reviewer yet.
+
+Decision: keep `spans` in one table with the merged btree on `(project_id, started_at, span_id)`. No BRIN index and no partitions for now. No migration follows from this decision.
+
+Evidence: [results](../benchmarks/partitioning/RESULTS.md) of the [experiment](../benchmarks/partitioning/README.md), with 100,000 synthetic spans, 16 days, 8 skewed projects and four balanced repetitions. Times are p50. "One unique" is the merged layout without its duplicate unique index, the fair baseline for the alternatives.
+
+| Measure | Merged | One unique | BRIN | Range partitions |
+| --- | --- | --- | --- | --- |
+| Read one project hour, ms | 0.97 | 1.03 | 3.02 | 1.24 |
+| Read a trace, ms | 0.37 | 0.41 | 0.34 | 0.92 |
+| Ingest, spans/s without `ANALYZE` | 15,220 | 17,856 | 18,801 | 13,297 |
+| Spans and key tables with indexes, MiB | 72.2 | 66.2 | 56.6 | 85.5 |
+| Ingest WAL, MiB | 131.9 | 120.6 | 106.8 | 146.5 |
+| Exact duplicate, batch of 100, ms | 5.7 | 5.7 | 6.2 | 3.9 |
+| New spans, batch of 100, ms | 12.9 | 11.7 | 11.5 | 13.8 |
+| Expire one day, s | 0.41 | 0.41 | 0.48 | 0.50 to 0.52 |
+| Retention WAL, bytes per span | 1,201 | 1,204 | 1,216 | 955 to 976 |
+
+Why:
+
+- Partitions improved none of the measured reads. A trace read with no time bound probed all 16 partitions. With a bound it pruned to 2 and was still slower (1.02 ms against 0.39 ms).
+- BRIN made both time-range reads about three times slower, with a longer tail, to save about 10 MiB of indexes per 100,000 spans. It wrote 11% less WAL.
+- Without `ANALYZE` time, partitioned ingest was 26% slower than the one-unique layout. Counting it, the order reverses (about 8,600 against 7,400 spans/s), because the unpartitioned layouts spent 8.0 s in 69 runs and the partitioned one 4.2 s in 129. That cost is not expected to carry to larger tables: `ANALYZE` samples a bounded number of rows, the 10% threshold makes runs rarer per row as a table grows, and autovacuum runs beside the writers instead of pausing them. This was not measured.
+- Partitions were not faster at retention. Markers, keys and derived rows still go in batches, and the per-day times overlap. They wrote about 20% less WAL per span. `DROP` and `DETACH` waited up to 186 ms behind the probe's 200 ms read transaction, and the slowest read and write during retention rose to 170 and 176 ms. The p95 did not change.
+- Partitions were faster on duplicates and conflicts (3.8 to 3.9 ms against 5.7 to 6.0 ms) and slower on new spans.
+
+Costs that hold whatever the figures say, if partitioning is reconsidered:
+
+- A unique constraint on a partitioned table must include the partition key. `(project_id, span_id, started_at)` stores a retry with a changed start time as a second span, so an unpartitioned key table must own `(project_id, span_id)` and the fingerprint. The experiment asserts both, and the key table added 16.9 MiB per 100,000 spans.
+- Retention is per project and expires whole traces. A partition spans every project and cuts traces at its boundary.
+- A read by trace needs a time bound in the application to prune.
+- Partitions must exist before data arrives, so creation needs an owner and an alert.
+
+Alternatives set aside without measurement: a default partition (blocks concurrent detach and hides a missing partition), partitions by project (does not help expiry by age) and an external partitioning or analytical service (new dependency without measured need).
+
+Revisit, rerunning the experiment at the new volume first. All thresholds are judgement, not measurements:
+
+- Retained spans pass 10 million, a hundred times the measured volume.
+- The `spans` indexes exceed half of the memory of the database host. A linear extrapolation gives about 3 GiB at 10 million spans.
+- A retention run takes more than half of the interval between its scheduled starts.
+- Ingest or read p95 during retention stays above twice its p95 without it.
+- Dead rows in `spans` stay above 20% of live rows for a day despite tuned autovacuum.
+
+A move would be a separate, reviewed migration issue. Its risks: copying a live table and building the key table from it, rewriting foreign keys, the lock needed to swap tables, duplicate IDs accepted if ingestion runs during an incomplete backfill, a rollback path after new writes, and restored backups that predate the change.
+
+Found on the way, for separate issues:
+
+- The merged `uq_spans_project_id_span_id` index repeats the primary key. Without it the experiment wrote 8.5% less WAL, used 6 MiB less per 100,000 spans and had a higher median ingest rate, with a wide spread in the merged layout.
+- Before the first `ANALYZE` of `spans`, the unpartitioned layouts read about 368 index entries per inserted span. A one-off check of the plan, not part of the committed harness, showed that a connection whose first foreign key check ran on an empty table keeps a plan that filters by project only, until `ANALYZE` or a new connection. The server's pool keeps connections open, so a new installation is probably exposed until autovacuum first analyzes the table. This is inferred, not reproduced with the application.
+
+Limits: one PC running client and server, with light file reads, git and network activity during the measurement; data in memory; 100,000 spans; autovacuum off, with `ANALYZE` and vacuum at fixed points; no traces table, trace aggregates, encrypted values, replicas or long-running growth. Differences smaller than the spread between repetitions are not conclusions.
+
 ## Design review
 
 | Scenario | Desired behavior | Evidence needed |
@@ -129,5 +183,6 @@ Any ready API replica must be able to serve any request. Store session digests, 
 | Two API replicas serve one project | Quotas and dedup hold across replicas | Two-replica load test with a shared project quota |
 | OTLP payload carries forged identity or price attributes | Ignored. Project and cost come from the server | Fixture with spoofed `gen_ai.*` and vendor attributes |
 | Database dump leaks | No usable ingest key or provider key in the dump | Dump inspection with marker keys |
+| Span expiry competes with ingestion and reads | Duplicate and conflict decisions unchanged, delay within agreed limits | [Partitioning experiment](#d9--time-partitioning-for-spans) |
 
 Open decisions include the tested deployment profile, supported provider versions, numeric resource limits and recovery objectives. Record material changes with alternatives, risks, reviewer and validation evidence in the relevant issue and this document.
