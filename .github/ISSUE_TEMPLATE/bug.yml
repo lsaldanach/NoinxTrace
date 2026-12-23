@@ -1,0 +1,40 @@
+name: Bug report
+description: Report a reproducible, non-sensitive defect.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Use [private security reporting](https://github.com/lsaldanach/NoinxTrace/security/advisories/new) for suspected vulnerabilities.
+        Use synthetic data only. Do not include secrets, real traces, prompts, responses, customer data, account names, local paths or private URLs.
+  - type: input
+    id: environment
+    attributes:
+      label: Revision and environment
+      description: Include the revision, affected module and relevant runtime versions.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal synthetic reproduction
+      description: List the steps and include only the synthetic inputs needed to reproduce the defect.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and checks already performed
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy confirmation
+      options:
+        - label: All data in this report is synthetic and contains no secrets or private information.
+          required: true
