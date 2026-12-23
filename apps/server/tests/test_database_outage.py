@@ -8,8 +8,9 @@ import logging
 import re
 import socket
 import threading
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from functools import partial
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import asyncpg
@@ -26,7 +27,7 @@ from sqlalchemy.exc import (
 )
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from app.core.ingest_keys import PUBLIC_ID_BYTES, SECRET_BYTES
+from app.core.ingest_keys import PUBLIC_ID_BYTES, SECRET_BYTES, IngestKeyService
 from app.core.sessions import csrf_token
 from app.db.errors import DatabaseUnavailable, is_database_unavailable
 from app.main import create_app
@@ -242,3 +243,33 @@ def test_other_failures_stay_500(auth_settings, peppers, error):
         response = client.get("/v1/_probe/fail")
     assert response.status_code == 500
     assert "retry-after" not in response.headers
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (driver_error(DBAPIError, "40P01"), 503),
+        (driver_error(OperationalError, "55P03"), 503),
+        (driver_error(IntegrityError, "23505"), 500),
+        (driver_error(ProgrammingError, "42P01"), 500),
+    ],
+)
+def test_ingest_retries_conflicts_but_not_defects(
+    auth_settings, peppers, monkeypatch, error, status
+):
+    async def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(IngestKeyService, "verify", fail)
+    app = create_app(
+        settings=auth_settings(), peppers=peppers, session_factory=no_database
+    )
+    with caller(app) as client:
+        response = client.post("/v1/ingest")
+    assert response.status_code == status
+    assert response.headers.get("retry-after") == ("5" if status == 503 else None)
+
+
+@asynccontextmanager
+async def no_database():
+    yield MagicMock()
