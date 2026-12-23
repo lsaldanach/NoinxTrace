@@ -98,6 +98,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if eval_runner is not None:
+            eval_runner.start_recovery()
         try:
             yield
         finally:
