@@ -16,7 +16,6 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.http import ApiError, outcome_unknown, read_json_bytes
@@ -490,10 +489,11 @@ async def confirm(request: Request, access: ReplayAccess) -> JSONResponse:
             )
         )
     if existing_id is not None:
-        return JSONResponse(
-            await _status(request, access, existing_id, content=False),
-            status_code=202,
-        )
+        with outcome_unknown(request):
+            return JSONResponse(
+                await _status(request, access, existing_id, content=False),
+                status_code=202,
+            )
     with outcome_unknown(request):
         try:
             jobs = JobService(
@@ -512,10 +512,6 @@ async def confirm(request: Request, access: ReplayAccess) -> JSONResponse:
             raise not_found() from None
         except (IdempotencyConflict, BudgetExceeded):
             raise _conflict() from None
-        except DBAPIError as error:
-            if getattr(error.orig, "sqlstate", None) != "57014":
-                raise
-            raise ApiError(503, "temporarily_unavailable") from None
         except AdmissionBusy:
             raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
         # Everything after the dispatch commit is unrecoverable by a retry. Return only

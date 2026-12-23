@@ -19,7 +19,6 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import datasets
@@ -459,10 +458,6 @@ async def create_judgement(
         raise not_found() from None
     except (IdempotencyConflict, BudgetExceeded):
         raise _conflict() from None
-    except DBAPIError as error:
-        if getattr(error.orig, "sqlstate", None) != "57014":
-            raise
-        raise ApiError(503, "temporarily_unavailable") from None
     except AdmissionBusy:
         raise ApiError(429, "rate_limited", headers={"Retry-After": "1"}) from None
 
@@ -506,8 +501,9 @@ async def _judge(
     if existing is not None:
         if existing.request_digest != request_digest:
             raise _conflict()
-        await _require_run(request, project_id, existing.source_id)
-        return await _handle(request, project_id, existing.source_id, existing.id)
+        with outcome_unknown(request):
+            await _require_run(request, project_id, existing.source_id)
+            return await _handle(request, project_id, existing.source_id, existing.id)
     async with read_transaction(context) as db:
         first = await _plan(db, request, access, run_id, body)
         budget = await db.get(ProjectJobBudget, project_id)
