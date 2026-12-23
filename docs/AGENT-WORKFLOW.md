@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Task handoff](../AGENTS.md) · [Contributing](../CONTRIBUTING.md) · [Governance](../GOVERNANCE.md)
 
-NoinxTrace is built by a coordinator and several coding agents or human contributors working in parallel. Agents can be automated tools or people. The same rules apply to both. A human maintainer is accountable for every merge.
+Use this workflow to coordinate parallel contributions. A maintainer is accountable for every merge.
 
 ## Coordinator role
 
@@ -30,9 +30,9 @@ A brief is the issue itself. It has an outcome, allowed and forbidden paths, blo
 
 Run these in order. A later gate does not replace an earlier one.
 
-1. **Local checks.** The commands in the module README pass on the branch.
+1. **Local checks.** Run the applicable [CI and module commands](../CONTRIBUTING.md#run-the-ci-checks-locally) on the branch.
 2. **Static security review.** For `review:security` issues, a separate reviewer reads the diff for authorization, project scoping, inputs, secrets and outbound calls.
-3. **Tests.** Include negative cases and cross-project cases with two synthetic projects.
+3. **Tests.** Include negative cases and, for changes to project boundaries, cross-project cases with two synthetic projects.
 4. **Maintainer review and merge.** A maintainer decides. Security-sensitive changes need an independent approval.
 
 ## Label lifecycle
@@ -71,16 +71,3 @@ Agents do not change labels. They report blockers on the issue. If a dependency 
 ## Attribution
 
 Commits are authored by the human maintainer or contributor who submits them. No AI tool is listed as author or co-author. See [Governance](../GOVERNANCE.md#ai-assisted-contributions).
-
-## Parallelism table
-
-These issues can proceed in parallel once their roadmap prerequisites are merged and verified. Confirm live status on each issue before assigning it.
-
-| Issue | Area | Main paths | Shared-file notes |
-| --- | --- | --- | --- |
-| NT-04 CI | ops | `.github/workflows/` | Workflow permissions need maintainer review. |
-| NT-05 Schema | data | `apps/server/app/db/` | Reserves the first migration head and server lockfile. |
-| NT-07 Context | sdk | `packages/sdk/noinxtrace/context.py` | Reserves `context.py` and its tests. |
-| NT-08 Capture | sdk | `packages/sdk/noinxtrace/schemas.py` and the capture policy | Reserves `schemas.py` and capture policy files. |
-
-NT-07 and NT-08 both touch `packages/sdk`. They must reserve distinct files and coordinate `__init__.py` exports and the SDK lockfile before editing. If either needs the other's file, it reports a blocker. NT-04 should start after NT-02 and NT-03 are merged, as the [roadmap](ROADMAP.md) lists. NT-05 also needs NT-01 and NT-02.

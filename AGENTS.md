@@ -1,6 +1,6 @@
 # Task handoff
 
-Use this guide for work on NoinxTrace. Read [CONTRIBUTING.md](CONTRIBUTING.md), the assigned issue, its module guide and the relevant [design decisions](docs/ARCHITECTURE.md). The [roadmap](docs/ROADMAP.md) lists initial dependencies. GitHub tracks current work.
+Use this guide for work on NoinxTrace. Read [CONTRIBUTING.md](CONTRIBUTING.md), the assigned issue, its module guide and the relevant [design decisions](docs/ARCHITECTURE.md). The [roadmap](docs/ROADMAP.md) records the original dependencies. GitHub tracks current work.
 
 See the [agent workflow](docs/AGENT-WORKFLOW.md) for coordination and [governance](GOVERNANCE.md) for review and merge authority.
 
@@ -25,7 +25,7 @@ Resolve conflicts in shared contracts before downstream work. Report blockers ag
 
 ## Verification
 
-- Use checks documented for the checked-out revision. For planning changes, check Markdown links, issue references and scope.
-- For later implementations, map each acceptance criterion to a reproducible check. Include a negative case, a failure path and scope isolation where applicable. Follow the [security design](docs/THREAT-MODEL.md).
+- Use the [CI commands](CONTRIBUTING.md#run-the-ci-checks-locally) and module checks for the checked-out revision. For documentation changes, check Markdown links, issue references and scope.
+- Map each acceptance criterion to a reproducible check. Include a negative case, a failure path and scope isolation where applicable. Follow the [security design](docs/THREAT-MODEL.md).
 - Use local doubles and synthetic data. Avoid live credentials, third-party calls, deployment and paid inference without separate authorization.
 - Return the issue ID, changed paths, checks and results, untested assumptions, compatibility or recovery notes and any newly unblocked work. Route sensitive changes to a separate reviewer. A maintainer decides whether to merge and release.
