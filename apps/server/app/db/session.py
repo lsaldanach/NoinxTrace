@@ -43,12 +43,18 @@ def admission_pool(ingest_slots: int) -> dict[str, int]:
 
 
 class DatabasePool(MetricsPool):
-    """Name a socket failure or timeout while connecting as a database outage."""
+    """Name a failure to obtain a connection as a database outage."""
 
     def connect(self):
         try:
             return super().connect()
         except OSError:
+            raise DatabaseUnavailable("no database connection") from None
+        except Exception as error:
+            # A database closed to connections says 55000, which after connecting
+            # would be a defect.
+            if getattr(error, "sqlstate", None) != "55000":
+                raise
             raise DatabaseUnavailable("no database connection") from None
 
 

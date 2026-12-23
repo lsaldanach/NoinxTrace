@@ -11,8 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.api.v1 import judge, playground, traces
+from app.db.errors import is_database_unavailable
 from app.db.session import create_database_engine
 from app.main import create_app
 from tests.db.test_trust_boundaries_db import (
@@ -277,3 +279,102 @@ def test_losing_the_database_after_a_paid_send_does_not_invite_a_repeat(
             assert len(sent) == 1
 
     asyncio.run(exercise())
+
+
+async def raised_by(engine, statement, *, before=(), **values):
+    try:
+        async with engine.connect() as connection:
+            for prior in before:
+                await connection.execute(sa.text(prior))
+            await connection.execute(statement, values)
+    except Exception as error:
+        return error
+    raise AssertionError("the statement did not fail")
+
+
+@pytest.mark.parametrize(
+    ("statement", "before", "values", "unavailable"),
+    [
+        ("select pg_sleep(1)", ("set local statement_timeout = 50",), {}, True),
+        ("select cast(:v as int)", (), {"v": "x"}, False),
+        ("select cast(:v as int)", (), {"v": 2**40}, False),
+        ("select cast(:v as text)", (), {"v": "a\x00"}, False),
+        ("select cast(:v as text)", (), {"v": "\ud800"}, False),
+        ("select " + ",".join(["1"] * 2000), (), {}, False),
+        ("select lastval()", (), {}, False),
+        ("select * from missing", (), {}, False),
+        (
+            "select 1 where 1 in (" + ",".join(f":p{n}" for n in range(40000)) + ")",
+            (),
+            {f"p{n}": 1 for n in range(40000)},
+            False,
+        ),
+    ],
+    ids=[
+        "statement timeout",
+        "unencodable type",
+        "integer overflow",
+        "nul byte",
+        "lone surrogate",
+        "program limit",
+        "object not in state",
+        "missing table",
+        "too many arguments",
+    ],
+)
+def test_the_driver_errors_are_told_apart(
+    migrated_database, statement, before, values, unavailable
+):
+    async def scenario():
+        engine = create_database_engine()
+        try:
+            error = await raised_by(engine, sa.text(statement), before=before, **values)
+        finally:
+            await engine.dispose()
+        assert is_database_unavailable(error) is unavailable, type(error).__name__
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("refusal", ["no such role", "connections closed", "limit"])
+def test_a_database_that_refuses_the_application_is_an_outage(
+    migrated_database, monkeypatch, refusal
+):
+    database = migrated_database.database
+    role = f"limited_{database}"[:63]
+
+    async def scenario():
+        admin = create_async_engine(
+            migrated_database.set(database="postgres"), isolation_level="AUTOCOMMIT"
+        )
+        async with admin.connect() as owner:
+            target = migrated_database
+            if refusal == "connections closed":
+                await owner.execute(
+                    sa.text(f'alter database "{database}" allow_connections false')
+                )
+            else:
+                target = target.set(username=role)
+            if refusal == "limit":
+                await owner.execute(
+                    sa.text(f'create role "{role}" login connection limit 0')
+                )
+            monkeypatch.setenv(
+                "NOINXTRACE_DATABASE_URL",
+                target.render_as_string(hide_password=False),
+            )
+            engine = create_database_engine()
+            try:
+                error = await raised_by(engine, sa.text("select 1"))
+                assert is_database_unavailable(error), type(error).__name__
+            finally:
+                await engine.dispose()
+                if refusal == "limit":
+                    await owner.execute(sa.text(f'drop role "{role}"'))
+                if refusal == "connections closed":
+                    await owner.execute(
+                        sa.text(f'alter database "{database}" allow_connections true')
+                    )
+        await admin.dispose()
+
+    asyncio.run(scenario())

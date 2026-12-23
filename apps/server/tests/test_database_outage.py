@@ -195,8 +195,10 @@ def driver_error(kind, sqlstate, **options):
     [
         DatabaseUnavailable(),
         PoolTimeoutError(),
-        driver_error(InterfaceError, None),
+        driver_error(InterfaceError, None, connection_invalidated=True),
         driver_error(OperationalError, "57014"),
+        driver_error(DBAPIError, "28P01"),
+        driver_error(DBAPIError, "40001"),
         driver_error(DBAPIError, "57P01"),
         driver_error(DBAPIError, "57P03"),
         driver_error(DBAPIError, "08006"),
@@ -214,7 +216,11 @@ def test_unavailable_errors(error):
         driver_error(IntegrityError, "23505"),
         driver_error(ProgrammingError, "42P01"),
         driver_error(DataError, "22012"),
-        driver_error(DBAPIError, "40001"),
+        driver_error(OperationalError, "54000"),
+        driver_error(OperationalError, "55000"),
+        driver_error(DBAPIError, "08P01"),
+        driver_error(DBAPIError, "40002"),
+        driver_error(InterfaceError, None),
         driver_error(DBAPIError, None),
         OSError(),
         ConnectionRefusedError(),
@@ -252,6 +258,7 @@ def test_other_failures_stay_500(auth_settings, peppers, error):
         (driver_error(OperationalError, "55P03"), 503),
         (driver_error(IntegrityError, "23505"), 500),
         (driver_error(ProgrammingError, "42P01"), 500),
+        (driver_error(OperationalError, "54000"), 500),
     ],
 )
 def test_ingest_retries_conflicts_but_not_defects(
