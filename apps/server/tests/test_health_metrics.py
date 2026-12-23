@@ -79,10 +79,14 @@ def assert_probe(response, status, word):
     assert "x-request-id" not in response.headers
 
 
-def test_liveness_and_readiness_follow_database_and_exact_head(probe_app, caplog):
+def test_liveness_and_readiness_follow_database_and_exact_head(
+    probe_app, auth_settings, caplog
+):
     db = Database()
     assert db.revisions[0]
-    app = probe_app(session_factory=db.session)
+    # The runner scans the database at startup; this test counts probes alone.
+    settings = auth_settings(evaluation_autostart=False)
+    app = probe_app(settings=settings, session_factory=db.session)
     with (
         TestClient(app, base_url=ORIGIN) as client,
         caplog.at_level(logging.WARNING, logger="noinxtrace.health"),
@@ -378,7 +382,9 @@ def test_pg_readiness_follows_alembic_downgrade_and_upgrade(
     migrated_database, alembic_config, auth_settings, peppers
 ):
     engine = create_database_engine()
-    app = create_app(settings=auth_settings(), peppers=peppers, engine=engine)
+    # The runner's scans would add to the pool checkouts counted below.
+    settings = auth_settings(evaluation_autostart=False)
+    app = create_app(settings=settings, peppers=peppers, engine=engine)
     with TestClient(app, base_url=ORIGIN) as client:
         assert_probe(client.get("/readyz"), 200, "ready")
         command.downgrade(alembic_config, "-1")
