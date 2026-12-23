@@ -289,7 +289,7 @@ export function ReplayPanel({ access, span }: { access: ReplayAccess; span: Span
                 onChange={(event) => setModel(event.currentTarget.value)} />
             </label>
             <label>Replacement prompt
-              <textarea ref={textarea} className="replay-textarea" rows={8} value={draft} maxLength={replayPromptByteLimit}
+              <textarea ref={textarea} className="replay-textarea" dir="auto" rows={8} value={draft} maxLength={replayPromptByteLimit}
                 aria-describedby={`${id}-count`} spellCheck={false}
                 onChange={(event) => setDraft(event.currentTarget.value)} onKeyDown={shortcut} />
             </label>

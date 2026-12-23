@@ -199,7 +199,7 @@ export function EvaluationReview({ access, projectId, projects, selectProject }:
               }
             }}>
               {projects.map(({ project_id, name }) => (
-                <option key={project_id} value={project_id}>{name.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")}</option>
+                <option key={project_id} value={project_id} dir="auto">{name}</option>
               ))}
             </select>
           </label>

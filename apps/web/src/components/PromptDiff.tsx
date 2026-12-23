@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 
+import { VisibleBidi } from "@/components/VisibleBidi";
 import { diffText } from "@/lib/prompt-diff";
 
 /**
@@ -14,13 +15,13 @@ export function PromptDiff({ before, after, id }: { before: string; after: strin
     <figure className="prompt-diff" aria-labelledby={`${id}-title`}>
       <figcaption id={`${id}-title`}>Prompt changes</figcaption>
       {changed ? (
-        <pre className="prompt-diff-body" tabIndex={0} aria-label="Prompt changes, text with removed and added words marked">
+        <pre className="prompt-diff-body" dir="auto" tabIndex={0} aria-label="Prompt changes, text with removed and added words marked">
           {segments.map((segment, index) => segment.kind === "same" ? (
-            <span key={index}>{segment.text}</span>
+            <span key={index}><VisibleBidi text={segment.text} /></span>
           ) : segment.kind === "removed" ? (
-            <del key={index}><span className="sr-only">[removed: </span>{segment.text}<span className="sr-only">]</span></del>
+            <del key={index}><span className="sr-only">[removed: </span><VisibleBidi text={segment.text} /><span className="sr-only">]</span></del>
           ) : (
-            <ins key={index}><span className="sr-only">[added: </span>{segment.text}<span className="sr-only">]</span></ins>
+            <ins key={index}><span className="sr-only">[added: </span><VisibleBidi text={segment.text} /><span className="sr-only">]</span></ins>
           ))}
         </pre>
       ) : <p className="waterfall-caption">No changes from the original text.</p>}
@@ -29,11 +30,11 @@ export function PromptDiff({ before, after, id }: { before: string; after: strin
         <div className="prompt-diff-columns">
           <section aria-labelledby={`${id}-before`}>
             <h5 id={`${id}-before`}>Original (sanitized)</h5>
-            <pre tabIndex={0}>{before}</pre>
+            <pre dir="auto" tabIndex={0}><VisibleBidi text={before} /></pre>
           </section>
           <section aria-labelledby={`${id}-after`}>
             <h5 id={`${id}-after`}>Replacement (sanitized)</h5>
-            <pre tabIndex={0}>{after}</pre>
+            <pre dir="auto" tabIndex={0}><VisibleBidi text={after} /></pre>
           </section>
         </div>
       </details>
