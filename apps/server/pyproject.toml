@@ -34,6 +34,8 @@ Changelog = "https://github.com/lsaldanach/NoinxTrace/blob/main/CHANGELOG.md"
 # Installed only in the container image, from the lockfile.
 serve = ["uvicorn>=0.38,<1"]
 dev = ["httpx2>=2.0,<3", "pytest>=9.2,<10", "ruff>=0.15,<0.18"]
+# Coverage-guided fuzzing. Atheris publishes Linux wheels for CPython 3.12 to 3.14.
+fuzz = ["atheris>=3.1,<4; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version >= '3.12'"]
 
 [tool.uv.build-backend]
 module-name = "app"
