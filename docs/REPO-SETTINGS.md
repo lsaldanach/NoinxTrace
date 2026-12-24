@@ -6,8 +6,8 @@
 
 A repository administrator configures an **Active** branch ruleset under **Settings → Rules → Rulesets → New branch ruleset**. Target `main` only.
 
-- Enable **Require a pull request before merging**. Set **Required approvals** to `1`, enable **Require review from Code Owners**, and dismiss stale approvals when new commits are pushed. Keep the sensitive paths in [CODEOWNERS](../.github/CODEOWNERS) assigned to maintainers with write access.
-- Enable **Require status checks to pass**. Select checks from GitHub Actions after they have reported on a PR.
+- Enable **Require a pull request before merging**. Set **Required approvals** to `1`, enable **Require review from Code Owners**, dismiss stale approvals when new commits are pushed, and enable **Require approval of the most recent reviewable push**. Keep the sensitive paths in [CODEOWNERS](../.github/CODEOWNERS) assigned to maintainers with write access.
+- Enable **Require status checks to pass**. Select checks from GitHub Actions after they have reported on a PR. Enable **Require branches to be up to date before merging**, so checks run against the current `main`.
 - Enable **Block force pushes** and **Restrict deletions**.
 
 | Required check | Purpose |
@@ -18,7 +18,7 @@ A repository administrator configures an **Active** branch ruleset under **Setti
 | `CodeQL (python)` | Completes Python code scanning analysis. |
 | `CodeQL (javascript-typescript)` | Completes JavaScript and TypeScript code scanning analysis. |
 
-The NT-04 jobs inherit `contents: read` from their workflow. New workflows declare permissions at both levels. Scorecard runs after pushes to `main` and on a weekly schedule, so leave it out of the required PR checks.
+The NT-04 jobs inherit `contents: read` from their workflow. New workflows declare permissions at both levels. Scorecard runs after pushes to `main` and on a weekly schedule, so leave it out of the required PR checks. The fuzzing workflow runs only for some paths and on a schedule; it is not a required check.
 
 GitHub prevents authors from approving their own PRs. While the repository owner is the sole administrator, add **Repository admin** as the sole bypass actor and select **For pull requests only** (`bypass_mode: pull_request`). Keep PRs mandatory for the owner. If additional accounts receive that role, remove the role bypass to keep it from expanding to those accounts. A bypass actor can skip every rule in the ruleset, including required checks. [Governance](../GOVERNANCE.md#merging-and-releasing) limits its use to the review rule and describes the review of security-sensitive changes.
 
