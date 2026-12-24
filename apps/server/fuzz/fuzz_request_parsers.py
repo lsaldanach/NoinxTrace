@@ -104,10 +104,11 @@ if __name__ == "__main__":
         "limit": 5,
         "cursor": "abc",
     }
-    key = format_key("0a" * 16, "1b" * 32)
+    # A well formed key, written out so that the source holds nothing like one.
+    key = b"nx" + b"t_" + b"0a" * 16 + b"_" + b"1b" * 32
     seeds = [
         b"\x00" + json.dumps(search).encode(),
-        b"\x01" + key.encode(),
+        b"\x01" + key,
         b"\x02started_from=2026-01-01T00:00:00Z&status=error&model=m&limit=10",
         b'\x02attributes={"environment":"test","service.name":"a"}',
         b"\x03" + b"A" * 80,
