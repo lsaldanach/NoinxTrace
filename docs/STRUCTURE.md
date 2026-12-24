@@ -7,11 +7,12 @@ NoinxTrace/
 ├── .github/                           GitHub checks and contribution settings
 │   ├── CODEOWNERS                     Default and sensitive-path review ownership
 │   ├── ISSUE_TEMPLATE/                Bug and feature forms, task template and contact links
-│   └── workflows/                     CI, security checks and SDK publishing
+│   └── workflows/                     CI, security, fuzzing and SDK publishing
 ├── packages/sdk/                      Python SDK workspace and lockfile
 │   ├── noinxtrace/                    Context, capture, schemas and export
 │   │   ├── wrappers/                  OpenAI, Anthropic and Ollama adapters
 │   │   └── integrations/              LangChain and LiteLLM callbacks
+│   ├── fuzz/                          Fuzzing harness for capture filtering
 │   └── tests/                         SDK unit tests and provider doubles
 ├── apps/                              Server and dashboard workspaces
 │   ├── server/                        FastAPI, PostgreSQL and job execution
@@ -26,6 +27,7 @@ NoinxTrace/
 │   │   │   ├── jobs/                  Durable claims, budgets and settlement
 │   │   │   ├── evaluation/            Regression runs and workers
 │   │   │   └── evaluators/            Deterministic checks and optional model judge
+│   │   ├── fuzz/                      Fuzzing harnesses for untrusted input
 │   │   └── tests/                     Server tests, with PostgreSQL tests under db/
 │   └── web/                           Next.js dashboard workspace
 │       ├── src/                       Dashboard implementation
@@ -50,6 +52,7 @@ NoinxTrace/
 ## Where to work
 
 - [Python SDK](../packages/sdk/README.md), [instrumentation](../packages/sdk/noinxtrace/README.md), [provider adapters](../packages/sdk/noinxtrace/wrappers/README.md) and [SDK tests](../packages/sdk/tests/README.md).
+- [Fuzzing harnesses](../apps/server/fuzz/README.md) for the server and the SDK.
 - [API and job runner](../apps/server/README.md), [runtime boundaries](../apps/server/app/core/README.md), [persistence](../apps/server/app/db/README.md) and [schema history](../apps/server/app/db/migrations/README.md).
 - [HTTP boundary](../apps/server/app/api/v1/README.md), [read paths](../apps/server/app/read/README.md), [durable jobs](../apps/server/app/jobs/README.md), [evaluation engines](../apps/server/app/evaluators/README.md) and [evaluation runs](../apps/server/app/evaluation/README.md).
 - [Dashboard](../apps/web/README.md), [routes](../apps/web/src/app/README.md) and [components](../apps/web/src/components/README.md).

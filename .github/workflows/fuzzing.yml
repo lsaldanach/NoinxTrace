@@ -1,0 +1,87 @@
+name: Fuzzing
+
+# Coverage-guided fuzzing with Atheris: a short run on pull requests that touch
+# the fuzzed code and a longer weekly one. It is not a required check.
+# How to run and reproduce: apps/server/fuzz/README.md.
+on:
+  pull_request:
+    paths:
+      - apps/server/app/**
+      - apps/server/fuzz/**
+      - apps/server/pyproject.toml
+      - apps/server/uv.lock
+      - packages/sdk/noinxtrace/**
+      - packages/sdk/fuzz/**
+      - packages/sdk/pyproject.toml
+      - packages/sdk/uv.lock
+      - .github/workflows/fuzzing.yml
+  schedule:
+    - cron: '41 3 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzzing-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    # Six server targets of ten minutes each in the long run.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: server
+            directory: apps/server
+            sync-arguments: --extra otlp
+          - name: sdk
+            directory: packages/sdk
+            sync-arguments: ''
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.14.0'
+          enable-cache: false
+      - name: Install locked dependencies
+        env:
+          SYNC_ARGUMENTS: ${{ matrix.sync-arguments }}
+        run: |
+          uv --version
+          # Unquoted on purpose: the value is a list of options from this file.
+          uv sync --locked --python 3.12 --no-default-groups --group fuzz $SYNC_ARGUMENTS
+          uv run --no-sync python --version
+      - name: Fuzz every target
+        env:
+          FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '60' || '600' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/crashes"
+          status=0
+          for target in fuzz/fuzz_*.py; do
+            name="$(basename "$target" .py)"
+            echo "::group::$name"
+            uv run --no-sync python "$target" \
+              -max_total_time="$FUZZ_SECONDS" \
+              -print_final_stats=1 \
+              -artifact_prefix="$RUNNER_TEMP/crashes/$name-" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+      # The inputs are generated from synthetic seeds.
+      - name: Keep the failing inputs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashes-${{ matrix.name }}
+          path: ${{ runner.temp }}/crashes/
+          if-no-files-found: ignore
+          retention-days: 7
