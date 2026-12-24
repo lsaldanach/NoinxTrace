@@ -28,6 +28,7 @@ concurrency:
 
 jobs:
   fuzz:
+    name: fuzz (${{ matrix.name }})
     runs-on: ubuntu-24.04
     # Six server targets of ten minutes each in the long run.
     timeout-minutes: 90
