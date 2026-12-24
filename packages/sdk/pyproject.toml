@@ -52,6 +52,8 @@ dev = [
 ]
 # Offline fixtures for the optional callbacks. Select it alone with --only-group.
 integrations = ["noinxtrace[langchain,litellm]"]
+# Coverage-guided fuzzing. Atheris publishes Linux wheels for CPython 3.12 to 3.14.
+fuzz = ["atheris>=3.1,<4; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version >= '3.12'"]
 
 [tool.uv.build-backend]
 module-root = ""
@@ -65,6 +67,8 @@ extend-select = ["B", "I", "S", "UP"]
 [tool.ruff.lint.per-file-ignores]
 # Tests use assertions, synthetic credentials and fixed SQL.
 "tests/**" = ["B", "S"]
+# Harnesses state their invariants as assertions.
+"fuzz/**" = ["S101"]
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"
