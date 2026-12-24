@@ -83,6 +83,10 @@ python -B -m unittest discover -s scripts -v
 
 See the [v1 contracts](docs/CONTRACTS.md) and [scripts guide](scripts/README.md) for their scope.
 
+### Fuzzing
+
+Changes to parsing, credential filtering or capture can be fuzzed on Linux or in a Linux container. CI runs the targets on those pull requests without requiring them. See [fuzzing](apps/server/fuzz/README.md).
+
 ## Pull requests
 
 1. Pick one [issue](https://github.com/lsaldanach/NoinxTrace/issues) and confirm its expected outcome, exclusions, acceptance criteria and prerequisites. A closed prerequisite may have been deferred, so check that the interface you need exists on current `main`. Look for an existing claim or PR. State the intended paths, contract changes and verification plan before starting. Use the [bug report](https://github.com/lsaldanach/NoinxTrace/issues/new?template=bug.yml) or [feature proposal](https://github.com/lsaldanach/NoinxTrace/issues/new?template=feature.yml) form if an issue is needed.
@@ -124,6 +128,7 @@ Releasing the SDK follows the [release checklist](docs/RELEASE.md). A contributi
 
 ## Review standard
 
+- Every change that adds major functionality must add automated tests for it to the test suite in the same pull request. A bug fix adds a regression test when the failure can be reproduced.
 - Correctness includes failure, cancellation, concurrency and compatibility behavior where relevant.
 - Check access across two synthetic projects, bounded resource use and safe diagnostics for changed boundaries.
 - Changes to persistent data need fresh-install, upgrade and recovery evidence. UI changes need keyboard and narrow-screen checks.
