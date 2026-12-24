@@ -121,3 +121,11 @@ ipython_config.py
 .ropeproject
 tempCodeRunnerFile.py
 .DS_Store
+
+# Inputs written by a failing fuzz run
+crash-*
+timeout-*
+oom-*
+leak-*
+slow-unit-*
+minimized-from-*
