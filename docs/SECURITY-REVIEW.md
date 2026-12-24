@@ -87,7 +87,7 @@ The marker check is meaningful only when server-only settings are set, for the b
 
 - Server and proxy access logs. The tests call the application directly. [HARDENING.md](HARDENING.md) describes their settings.
 - A deployed stack: TLS, reverse proxy, firewall, containers and host permissions.
-- Active testing (fuzzing, load or penetration testing) and dependency vulnerability scanning.
+- Active testing (fuzzing, load or penetration testing) and dependency vulnerability scanning. Update: [fuzzing harnesses](../apps/server/fuzz/README.md) were added later; this note is not part of the reviewed evidence.
 - A real provider. The network is refused or replaced in every test.
 
 ## Residual risk

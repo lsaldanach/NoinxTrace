@@ -8,6 +8,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Added
 
+- Coverage-guided [fuzzing](apps/server/fuzz/README.md) with Atheris of ingestion, OTLP, the search credential filter, request parsers, the bounded regex and SDK capture filtering, run by a workflow that is not a required check.
 - Project limits of 100 datasets and 1,000 dataset revisions. A write at the limit returns `429 rate_limited`.
 - Owner commands `uncertain-jobs` and `settle-job`, which record the verified charge of a replay or judge request with an unknown outcome and release the rest of its reservation.
 - Schema-owner commands to list projects and configure replay, judging, USD budgets and versioned token prices, with an optional file-backed provider key for Compose.
