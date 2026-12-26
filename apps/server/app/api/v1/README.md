@@ -110,8 +110,10 @@ output tokens. The USD price estimate uses the approved prompt byte count
 plus a framing allowance and the maximum output tokens. The cent-rounded
 reservation is capped at USD 1 per call and checked against the project
 budget. Provider-reported usage settles against the confirmed price and
-bounds. Provider failures and expired dispatches are uncertain and hold
-their reservation. The same request is never retried against the provider.
+bounds. A call that [cannot have been charged](../../../../../docs/PROVIDERS.md#failed-calls)
+ends as `failed` with zero spend. Other provider failures and expired
+dispatches are uncertain and hold their reservation. The same request is never
+retried against the provider.
 
 The final authorization statement rechecks live session, actor membership,
 project flags and price before the durable dispatch commit. A request already
@@ -120,7 +122,7 @@ confirmations across all API instances can hold dispatch slots, and one operator
 project can hold at most two previews and two dispatches at once, and four
 previews can be in flight across all operators; further requests return
 `429 rate_limited` with `Retry-After: 1`. Lone surrogates in a
-request return `400`. Any failure after the provider call leaves the job
+request return `400`. Any failure after the provider answers successfully leaves the job
 `uncertain` with its reservation held. Replay payloads and results are text
 data and must be rendered as text.
 

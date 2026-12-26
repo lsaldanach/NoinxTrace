@@ -171,6 +171,29 @@ the API with the provider overlay. Then revoke the old key with the provider
 and delete the renamed file. If you also want to erase the project's search
 projection and derived capture snapshots, use `set-search --disable`.
 
+## Failed calls
+
+A call that cannot have been charged ends as `failed` with zero spend, and its
+reservation is released at once. This covers:
+
+- the route being disabled or the prompt containing the provider key, checked
+  again just before sending;
+- a failed DNS lookup, a refused destination address, and a TCP or TLS connect
+  error or timeout, all before the request is written;
+- a provider status line of 401, 403, 404 or 429.
+
+Every other failure after writing starts is [uncertain](#uncertain-jobs),
+including other statuses, a lost or truncated answer and a timeout. So is a
+deadline that the server cannot attribute to the connect step. Connecting may
+use up to nine tenths of the time left for the call. If the release itself
+cannot be recorded, the job stays uncertain.
+
+The response does not say which of these happened. Check the provider key,
+model access, rate limits and outbound network. To try again, preview a new
+replay, or send the judge request with a new idempotency key. Repeating the old
+request returns the failed job. Each failed judge attempt still counts toward
+the 100 judgements of its run.
+
 ## Uncertain jobs
 
 On Compose, use the [`nt_owner` helper](#approve-a-project-and-set-its-budget)

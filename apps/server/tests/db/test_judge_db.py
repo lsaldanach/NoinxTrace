@@ -30,7 +30,7 @@ from app.ingest.search_text import set_search_enabled
 from app.jobs import service as jobs_service
 from app.jobs.service import JobService
 from app.main import create_app
-from app.provider_gateway import Completion, GatewayError, Route
+from app.provider_gateway import Completion, GatewayError, RequestNotCharged, Route
 from app.retention import reconcile_trace, sweep
 from tests.db.test_eval_runs_db import (
     ORIGIN,
@@ -56,6 +56,7 @@ class FakeJudge:
         self.calls = []
         self.reply = PASS
         self.lose_response = False
+        self.refuse = False
         self.input_tokens = 20
         self.started = asyncio.Event()
         self.release = asyncio.Event()
@@ -75,6 +76,8 @@ class FakeJudge:
         self.calls.append((instructions, prompt, max_output_tokens))
         self.started.set()
         await self.release.wait()
+        if self.refuse:
+            raise RequestNotCharged("provider refused the request")
         if self.lose_response:
             raise GatewayError("provider unavailable")
         return Completion(self.reply, self.input_tokens, 4)
@@ -342,6 +345,32 @@ def test_exhausted_budget_sends_nothing(migrated_database, auth_settings, pepper
             assert (await ask(env, "budget-key-0003", position=2)).status_code == 409
             assert len(env.fake.calls) == 1
             assert await budget(env) == (ceiling, 0, 1)
+
+    asyncio.run(exercise())
+
+
+def test_uncharged_attempt_releases_budget_and_can_be_judged_again(
+    migrated_database, auth_settings, peppers
+):
+    async def exercise():
+        async with judged(migrated_database, auth_settings(), peppers) as env:
+            env.fake.refuse = True
+            response = await ask(env, "refused-key-0001")
+            assert response.status_code == 202, response.text
+            value = response.json()
+            assert (value["state"], value["result"]) == ("failed", None)
+            assert value["actual_minor_units"] == 0
+            assert "refused the request" not in response.text
+            assert await budget(env) == (1000, 0, 0)
+            assert (await ask(env, "refused-key-0001")).json() == value
+            assert len(env.fake.calls) == 1
+
+            env.fake.refuse = False
+            again = await ask(env, "refused-key-0002")
+            assert again.status_code == 202, again.text
+            assert again.json()["state"] == "succeeded"
+            assert await budget(env) == (1000, 0, 1)
+            assert len(env.fake.calls) == 2
 
     asyncio.run(exercise())
 
