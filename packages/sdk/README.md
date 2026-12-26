@@ -13,6 +13,22 @@ to create a project ingest key, instrument an agent and inspect its first trace.
 Use the [offline examples](https://github.com/lsaldanach/NoinxTrace/blob/main/examples/README.md) to try instrumentation
 without running the stack.
 
+```python
+from noinxtrace import init_from_env
+
+init_from_env()
+```
+
+| Variable | Meaning |
+| --- | --- |
+| `NOINXTRACE_INGEST_KEY_FILE` | Path to a file that holds the project ingest key. |
+| `NOINXTRACE_INGEST_KEY` | The key itself. Set this or the file variable, not both. |
+| `NOINXTRACE_ENDPOINT` | Ingest URL. Defaults to `http://127.0.0.1:8000/v1/ingest`. |
+
+With no key set, `init_from_env()` returns `False` and export stays off, so the
+same code runs in tests and CI. Invalid settings raise `ValueError`. See
+[export spans](https://github.com/lsaldanach/NoinxTrace/blob/main/packages/sdk/noinxtrace/README.md#export-spans) for the exact rules.
+
 ## Capture policy
 
 The span builder defaults to metadata only. Opt in separately to input,

@@ -12,6 +12,9 @@ from .context import (
 )
 from .diagnostics import diagnostics
 
+# Exporter setup from environment variables.
+from .environment import init_from_env
+
 # Bounded background exporter.
 from .exporter import BatchExporter, ExporterConfig, HttpTransport
 
@@ -23,6 +26,7 @@ __all__ = [
     "diagnostics",
     "flush",
     "init",
+    "init_from_env",
     "log_event",
     "observe",
     "shutdown",
