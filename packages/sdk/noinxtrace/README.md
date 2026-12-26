@@ -108,14 +108,37 @@ counter carries only a number. Use it alongside delivery diagnostics.
 
 ## Export spans
 
-```python
-import os
+`init_from_env()` builds the exporter from the environment and selects it:
 
+```python
+from noinxtrace import init_from_env
+
+exporting = init_from_env()
+```
+
+It reads `NOINXTRACE_INGEST_KEY`, or `NOINXTRACE_INGEST_KEY_FILE` for a path to
+the key, and `NOINXTRACE_ENDPOINT`, which defaults to
+`http://127.0.0.1:8000/v1/ingest`. An empty variable counts as unset. Without a
+key it returns `False` and leaves the current sink. With one it returns `True`.
+
+It raises `ValueError`, without repeating the key or file content, when both key
+variables are set, the key or endpoint is invalid, the endpoint uses plain HTTP
+to a non-loopback host, or the key file cannot be used. The file must be a
+regular file of at most 1,024 bytes. Surrounding whitespace is stripped. File
+permissions are not checked, so protect the file yourself. No variable enables
+insecure HTTP.
+
+A repeated call with unchanged settings keeps the exporter while it is selected
+and usable. Otherwise the new exporter replaces the one installed by the previous
+call, which is then shut down. That drain can block for up to 2 seconds, and
+spans from traces still open on the old exporter are dropped. Call it at startup.
+
+For other options, such as limits or a private CA, build the exporter yourself:
+
+```python
 from noinxtrace import BatchExporter, HttpTransport, init
 
-transport = HttpTransport(
-    "https://ingest.example.test/v1/ingest", os.environ["NOINXTRACE_INGEST_KEY"]
-)
+transport = HttpTransport("https://ingest.example.test/v1/ingest", ingest_key)
 exporter = BatchExporter(transport)
 init(exporter)
 # ... run the application ...
