@@ -160,7 +160,7 @@ virtual environment, install the client within the
 [supported range](../packages/sdk/noinxtrace/wrappers/README.md#openai):
 
 ```sh
-python -m pip install "openai>=1,<2"
+python -m pip install "openai>=1,<4"
 ```
 
 Set `OPENAI_API_KEY` and `OPENAI_MODEL` in your environment, keeping the key out

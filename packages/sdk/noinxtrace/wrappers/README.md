@@ -6,13 +6,15 @@
 
 | Client | Instrumented surface |
 | --- | --- |
-| `openai>=1,<2` | `OpenAI.chat.completions.create` and `AsyncOpenAI.chat.completions.create`, including `stream=True` with sync or async iteration, context managers and explicit `close()` or `aclose()` |
+| `openai>=1,<4` | `OpenAI.chat.completions.create` and `AsyncOpenAI.chat.completions.create`, including `stream=True` with sync or async iteration, context managers and explicit `close()` or `aclose()` |
 
-The adapter uses the v1 client interface through duck typing. The SDK has no
-OpenAI dependency. Local tests use doubles for that interface. Instrumentation
-covers Chat Completions `create` only. Responses, `chat.completions.stream`,
-raw-response helpers and clients returned by `with_options()` are outside that
-surface. Wrap each configured client view you want instrumented.
+The adapter uses duck typing and the SDK has no OpenAI dependency. It is
+checked against [real client releases](#tested-client-versions) over a local
+HTTP server. Instrumentation covers Chat Completions `create` only. The
+Responses API (`client.responses.create`) is not instrumented. Neither are
+`chat.completions.parse`, `chat.completions.stream`, raw-response helpers or
+clients returned by `with_options()`. Those calls work as usual and record no
+model span. Wrap each configured client view you want instrumented.
 
 ```python
 from noinxtrace.wrappers.openai import wrap_openai
@@ -41,7 +43,8 @@ Reported `prompt_tokens` and `completion_tokens` map to `input_tokens` and
 `output_tokens`. Missing or invalid counts stay absent. The adapter prefers a
 valid reported model identifier when available and keeps a valid requested
 identifier otherwise. To receive usage chunks, callers can request
-`stream_options={"include_usage": True}` where the provider supports it.
+`stream_options={"include_usage": True}` where the provider supports it. The
+`openai` 1.0.0 client has no `stream_options` argument.
 
 A fully consumed stream completes the span successfully. A close before
 exhaustion records `cancelled`. An SDK task cancellation records `cancelled`
@@ -54,7 +57,7 @@ or `aclose()` and completes the span even when no cleanup method is available.
 A stream abandoned without exhaustion or close has no completed span.
 
 The [example](../../../../examples/01_basic_openai.py) makes a live call only
-when run directly with `OPENAI_MODEL`, the optional OpenAI v1 client and your
+when run directly with `OPENAI_MODEL`, the optional OpenAI client and your
 own OpenAI environment configuration. It reports metadata from an in-memory
 sink.
 
@@ -62,11 +65,10 @@ sink.
 
 | Client | Instrumented calls | Stream fields collected | Unsupported stream fields |
 | --- | --- | --- | --- |
-| Anthropic `Anthropic` and `AsyncAnthropic` | `messages.create(...)`, `messages.create(..., stream=True)`, and `with` or `async with messages.stream(...)` | Model and usage from `message_start`, cumulative usage updates from `message_delta`, text blocks and text deltas, client `tool_use` block names and count | Tool IDs and incremental JSON arguments, server tool calls and results, thinking, signatures, citations, stop reasons, cache usage breakdowns and unknown events |
-| Ollama `Client` and `AsyncClient` | `chat(...)` and `chat(..., stream=True)` yielding dicts or response objects | Model, `message.content` text, `message.tool_calls` names and count, and reported `prompt_eval_count` and `eval_count` | Tool arguments and IDs, thinking, images, timing and load metrics, completion reasons and unknown fields |
+| `anthropic>=0.26,<3`: `Anthropic` and `AsyncAnthropic` | `messages.create(...)`, `messages.create(..., stream=True)`, and `with` or `async with messages.stream(...)` | Model and usage from `message_start`, cumulative usage updates from `message_delta`, text blocks and text deltas, client `tool_use` block names and count | Tool IDs and incremental JSON arguments, server tool calls and results, thinking, signatures, citations, stop reasons, cache usage breakdowns and unknown events |
+| `ollama>=0.4,<0.7`: `Client` and `AsyncClient` | `chat(...)` and `chat(..., stream=True)` yielding dicts or response objects | Model, `message.content` text, `message.tool_calls` names and count, and reported `prompt_eval_count` and `eval_count` | Tool arguments and IDs, thinking, images, timing and load metrics, completion reasons and unknown fields |
 
-Both adapters use duck typing. The compatibility matrix describes interfaces
-replayed by offline doubles. Additional endpoints, raw response helpers and
+Both adapters use duck typing. Additional endpoints, raw response helpers and
 client views created by the provider are outside the instrumented surface.
 
 ```python
@@ -113,3 +115,23 @@ drains the underlying stream, telemetry uses the final message or the client's
 final message snapshot, if exposed. Exit the context to close an unfinished
 Anthropic stream. For Ollama generators, call `close()` or `await aclose()`
 when stopping before exhaustion.
+
+## Tested client versions
+
+The tests in [`tests/real_clients`](../../tests/real_clients) run each adapter
+with the provider's own package against a loopback server that answers in the
+provider's wire format. No request reaches a provider.
+
+| Package | Range | Releases tested |
+| --- | --- | --- |
+| `openai` | `>=1,<4` | 1.0.0, 1.109.1, 2.54.0, 3.74.1, 3.76.1 |
+| `anthropic` | `>=0.26,<3` | 0.26.0, 0.27.0, 0.40.0, 1.17.0, 2.25.0 |
+| `ollama` | `>=0.4,<0.7` | 0.4.0, 0.6.5 |
+
+The SDK test suite runs the releases in `uv.lock`. The other releases were run
+by hand with the same tests, so repeat that run before widening a range. Lower
+releases are outside the ranges for faults in the client itself: `anthropic`
+0.16 to 0.25 fail inside `messages.stream` with current Pydantic, and
+`ollama` 0.3 raises `RuntimeError` instead of `ResponseError` when an async
+stream is refused. Old `openai` and `anthropic` releases, including both lowest
+ones, also need `httpx<0.28`.

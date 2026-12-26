@@ -49,7 +49,10 @@ dev = [
     "pytest>=9.2,<10",
     "ruff>=0.15,<0.18",
     {include-group = "integrations"},
+    {include-group = "clients"},
 ]
+# Provider clients for tests/real_clients. OpenAI arrives with the litellm extra.
+clients = ["anthropic>=0.26,<3", "ollama>=0.4,<0.7"]
 # Offline fixtures for the optional callbacks. Select it alone with --only-group.
 integrations = ["noinxtrace[langchain,litellm]"]
 # Coverage-guided fuzzing. Atheris publishes Linux wheels for CPython 3.12 to 3.14.

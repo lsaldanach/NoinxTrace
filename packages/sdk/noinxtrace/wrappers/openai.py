@@ -1,4 +1,4 @@
-"""Instrument the OpenAI Python v1 Chat Completions client by duck typing."""
+"""Instrument the OpenAI Python Chat Completions client by duck typing."""
 
 import re
 from contextlib import contextmanager, suppress

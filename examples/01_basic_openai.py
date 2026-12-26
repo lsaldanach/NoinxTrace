@@ -4,7 +4,7 @@ Run it as-is for an offline demo that needs no key and no network. It shows
 three capture states, unknown token usage and one retried delivery.
 
 For one real call, pass ``--live``. That path needs ``OPENAI_MODEL``, the
-optional OpenAI v1 package and your own ``OPENAI_API_KEY`` in the environment.
+optional OpenAI package and your own ``OPENAI_API_KEY`` in the environment.
 It spends provider credits, and the example never prints the key.
 """
 
