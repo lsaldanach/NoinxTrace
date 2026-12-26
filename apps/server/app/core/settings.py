@@ -254,6 +254,10 @@ class AuthSettings:
             "__Host-noinxtrace_session" if self.cookie_secure else "noinxtrace_session"
         )
 
+    @property
+    def device_cookie_name(self) -> str:
+        return "__Host-noinxtrace_device" if self.cookie_secure else "noinxtrace_device"
+
 
 def _read_int(environ: Mapping[str, str], name: str, default: int) -> int:
     value = environ.get(name)

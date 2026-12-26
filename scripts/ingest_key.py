@@ -87,7 +87,7 @@ class LocalApi:
                         retryable=bool(response.getheader("Retry-After")),
                     )
                 if method == "POST" and path == SESSION:
-                    cookie = SimpleCookie(response.getheader("Set-Cookie", "")).get(
+                    cookie = SimpleCookie(response.headers.get("Set-Cookie", "")).get(
                         COOKIE
                     )
                     if cookie is None or not HEADER_TOKEN.fullmatch(cookie.value):

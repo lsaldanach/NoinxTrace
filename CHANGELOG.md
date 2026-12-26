@@ -65,6 +65,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Security
 
+- A browser that signed in before has its own login budget through a signed device cookie, so failed attempts by others no longer lock it out. Login responses send two `Set-Cookie` headers, with the session cookie first.
 - The SDK also masks values under `passwd`, `credential`, private key and session ID keys, URL passwords, `Basic` credentials and `rk_` keys, and search text filtering now drops URL passwords that have no user name. Masking lowers risk and is not a guarantee.
 - An interrupted sign-out now locks every dashboard tab until it is confirmed or the session is checked again.
 - Prompt and evaluation comparisons show bidirectional control characters instead of applying them silently.

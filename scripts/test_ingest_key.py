@@ -52,7 +52,8 @@ class KeyCommandsTest(unittest.TestCase):
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(body)))
                 for name, value in (headers or {}).items():
-                    self.send_header(name, value)
+                    for item in value if isinstance(value, list) else [value]:
+                        self.send_header(name, item)
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -69,8 +70,12 @@ class KeyCommandsTest(unittest.TestCase):
                     return self.reply(
                         200,
                         [] if test.invalid_login_body else session,
+                        # Login sets the session cookie, then the device cookie.
                         {
-                            "Set-Cookie": f"noinxtrace_session={COOKIE}; HttpOnly; Path=/"
+                            "Set-Cookie": [
+                                f"noinxtrace_session={COOKIE}; HttpOnly; Path=/",
+                                "noinxtrace_device=synthetic; HttpOnly; Path=/",
+                            ]
                         },
                     )
                 if self.headers.get("Cookie") != f"noinxtrace_session={COOKIE}":

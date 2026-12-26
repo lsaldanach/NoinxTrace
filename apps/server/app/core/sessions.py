@@ -45,6 +45,7 @@ _SESSION_CONTEXT = b"noinxtrace.session.v1\0"
 _CSRF_CONTEXT = b"noinxtrace.csrf.v1"
 THROTTLE_USER_CONTEXT = b"noinxtrace.throttle.login-user.v1\0"
 THROTTLE_ADDRESS_CONTEXT = b"noinxtrace.throttle.login-address.v1\0"
+THROTTLE_DEVICE_CONTEXT = b"noinxtrace.throttle.login-device.v1\0"
 
 
 def utcnow() -> datetime:
@@ -171,18 +172,34 @@ class SessionService:
         address: str | None,
         replacing_token: str | None = None,
         request_id: str | None = None,
+        device_nonce: str | None = None,
     ) -> LoginOutcome:
         """Check credentials under the login limits and open a session.
 
         The attempt is counted and committed before the password is checked, so
         parallel guesses cannot exceed the limit. No database connection is held
         while the password hash is computed.
+
+        ``device_nonce`` comes from a verified device cookie for this username.
+        Such an attempt is held against the device's own budget alone.
         """
         normalized = normalize_username(username)
-        user_key = throttle_key(THROTTLE_USER_CONTEXT, normalized)
-        address_key = throttle_key(THROTTLE_ADDRESS_CONTEXT, address_scope(address))
+        if device_nonce is None:
+            user_key = throttle_key(THROTTLE_USER_CONTEXT, normalized)
+            address_key = throttle_key(THROTTLE_ADDRESS_CONTEXT, address_scope(address))
+            # Address first, then account: a blocked address must not add
+            # failures to accounts, and one order keeps concurrent logins from
+            # deadlocking.
+            budgets = (
+                (address_key, self._settings.login_max_failures_per_address),
+                (user_key, self._settings.login_max_failures),
+            )
+            settled_key = user_key
+        else:
+            settled_key = throttle_key(THROTTLE_DEVICE_CONTEXT, device_nonce)
+            budgets = ((settled_key, self._settings.login_max_failures),)
         async with self._factory() as db, db.begin():
-            retry_after = await self._reserve(db, user_key, address_key)
+            retry_after = await self._reserve(db, budgets)
         if retry_after is not None:
             logger.info(
                 "login throttled retry_after=%d request_id=%s",
@@ -214,7 +231,7 @@ class SessionService:
                 or row.password_hash != account.password_hash
             )
             if not stale:
-                await self._settle_success(db, user_key)
+                await self._settle_success(db, settled_key)
                 if check.rehash is not None:
                     await db.execute(
                         sa.update(Principal)
@@ -374,17 +391,12 @@ class SessionService:
         return IssuedSession(principal_id, expires_at, token)
 
     async def _reserve(
-        self, db: AsyncSession, user_key: bytes, address_key: bytes
+        self, db: AsyncSession, budgets: tuple[tuple[bytes, int], ...]
     ) -> int | None:
         """Count one attempt per key until one is blocked. Return seconds to wait, or None if allowed."""
         now = self._clock()
         await self._prune_throttles(db, now)
-        # Address first, then account: a blocked address must not add failures to
-        # accounts, and one order keeps concurrent logins from deadlocking.
-        for key, limit in (
-            (address_key, self._settings.login_max_failures_per_address),
-            (user_key, self._settings.login_max_failures),
-        ):
+        for key, limit in budgets:
             wait = await self._count_attempt(db, key, limit, now)
             if wait is not None:
                 return wait
@@ -455,15 +467,14 @@ class SessionService:
         )
         return wait
 
-    async def _settle_success(self, db: AsyncSession, user_key: bytes) -> None:
-        """A correct password clears the account counter, and only that counter.
+    async def _settle_success(self, db: AsyncSession, key: bytes) -> None:
+        """A correct password clears the account or device counter it was held on.
 
         The address counter keeps every attempt, so one address cannot make
         unlimited guesses against other accounts by interleaving a login it owns.
+        A device login leaves the account counter as it is.
         """
-        await db.execute(
-            sa.delete(AuthThrottle).where(AuthThrottle.key_digest == user_key)
-        )
+        await db.execute(sa.delete(AuthThrottle).where(AuthThrottle.key_digest == key))
 
 
 def throttle_key(context: bytes, value: str) -> bytes:
