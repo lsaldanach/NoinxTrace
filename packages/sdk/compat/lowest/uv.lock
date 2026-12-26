@@ -1499,18 +1499,25 @@ litellm = [
 
 [package.metadata]
 requires-dist = [
-    { name = "langchain-core", marker = "extra == 'langchain'", specifier = ">=1.4.7" },
-    { name = "langgraph", marker = "extra == 'langchain'", specifier = ">=1.2.14" },
-    { name = "litellm", marker = "extra == 'litellm'", specifier = ">=1.108.3" },
+    { name = "langchain-core", marker = "python_full_version >= '3.11' and extra == 'langchain'", specifier = ">=1.4.7" },
+    { name = "langgraph", marker = "python_full_version >= '3.11' and extra == 'langchain'", specifier = ">=1.2.14" },
+    { name = "litellm", marker = "python_full_version >= '3.11' and extra == 'litellm'", specifier = ">=1.108.3" },
 ]
 provides-extras = ["langchain", "litellm"]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "noinxtrace", extras = ["langchain", "litellm"] },
-    { name = "pytest", specifier = ">=9.2,<10" },
-    { name = "ruff", specifier = ">=0.15,<0.17" },
+clients = [
+    { name = "anthropic", specifier = ">=0.26,<3" },
+    { name = "ollama", specifier = ">=0.4,<0.7" },
 ]
+dev = [
+    { name = "anthropic", specifier = ">=0.26,<3" },
+    { name = "noinxtrace", extras = ["langchain", "litellm"] },
+    { name = "ollama", specifier = ">=0.4,<0.7" },
+    { name = "pytest", specifier = ">=9.2,<10" },
+    { name = "ruff", specifier = ">=0.15,<0.18" },
+]
+fuzz = [{ name = "atheris", marker = "python_full_version >= '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = ">=3.1,<4" }]
 integrations = [{ name = "noinxtrace", extras = ["langchain", "litellm"] }]
 
 [[package]]
