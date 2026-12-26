@@ -27,9 +27,11 @@ from sqlalchemy import pool
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app import cli
 from app.core.authorization import Role
 from app.core.sessions import (
     THROTTLE_ADDRESS_CONTEXT,
+    THROTTLE_DEVICE_CONTEXT,
     THROTTLE_USER_CONTEXT,
     address_scope,
     csrf_token,
@@ -918,6 +920,30 @@ def test_logs_and_error_bodies_never_carry_credentials(make_client, world, caplo
             assert marker not in response.text
     assert "ingest key rejected" in caplog.text
     assert "login throttled" in caplog.text
+
+
+def test_account_commands_need_the_schema_owner(
+    auth_database, world, monkeypatch, capsys
+):
+    monkeypatch.setenv(
+        "NOINXTRACE_DATABASE_URL",
+        auth_database.runtime.render_as_string(hide_password=False),
+    )
+    target = ["--username", world.users["viewer-a"]]
+    member = [*target, "--project-id", str(world.project_a)]
+    for arguments in (
+        ["create-project", "--name", "Denied", "--admin", world.users["admin-a"]],
+        ["set-role", *member, "--role", "admin"],
+        ["remove-member", *member],
+        ["disable-user", *target],
+    ):
+        assert cli.main(arguments) == 1
+        assert "schema owner" in capsys.readouterr().err
+    assert world.query(
+        "SELECT m.role, p.disabled_at FROM memberships m JOIN principals p"
+        " ON p.id = m.principal_id WHERE p.username = :u",
+        u=world.users["viewer-a"],
+    ) == [("viewer", None)]
 
 
 def test_the_runtime_role_has_only_the_documented_privileges(auth_database, world):

@@ -134,6 +134,23 @@ and [LiteLLM](../packages/sdk/README.md#framework-callbacks). For other
 instrumentation, see [OTLP/HTTP](INTEGRATIONS-OTLP.md), which is off by default.
 For replay and model judging, see [provider setup](PROVIDERS.md).
 
+## Add a teammate
+
+Run account commands on the host, with the same UID and GID exports as
+bootstrap. Replace `<project-uuid>` with a project ID shown by `users`. The role
+is `viewer`, `operator` or `admin`.
+
+```sh
+docker compose run --rm -it --no-deps migrate python -m app.cli users
+docker compose run --rm -it --no-deps migrate python -m app.cli add-user \
+  --username teammate --project-id '<project-uuid>' --role viewer
+```
+
+Let the teammate type the password at the two hidden prompts. The same command
+form runs `set-role`, `remove-member`, `disable-user`, `enable-user` and
+`create-project`. See
+[accounts and projects](../apps/server/README.md#accounts-and-projects).
+
 ## Why prompt and response text is hidden
 
 For plaintext display and search in a regular local project, enable both layers

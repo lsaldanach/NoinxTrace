@@ -8,6 +8,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Added
 
+- Host commands to create projects and accounts, set and remove roles, disable and enable accounts, and list them. The last enabled administrator of a project cannot be removed, demoted or disabled.
 - Coverage-guided [fuzzing](apps/server/fuzz/README.md) with Atheris of ingestion, OTLP, the search credential filter, request parsers, the bounded regex and SDK capture filtering, run by a workflow that is not a required check.
 - Project limits of 100 datasets and 1,000 dataset revisions. A write at the limit returns `429 rate_limited`.
 - Owner commands `uncertain-jobs` and `settle-job`, which record the verified charge of a replay or judge request with an unknown outcome and release the rest of its reservation.
