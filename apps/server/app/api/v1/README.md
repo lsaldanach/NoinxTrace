@@ -8,7 +8,7 @@ Validate caller, scope, media type and resource limits before passing data to do
 
 | Route | Credential | Result |
 | --- | --- | --- |
-| `POST /v1/session` | none, allowed `Origin` | Login. Sets the cookie and returns the principal, memberships and CSRF token. |
+| `POST /v1/session` | none, allowed `Origin` | Login. Sets the session and device cookies and returns the principal, memberships and CSRF token. |
 | `GET /v1/session` | cookie | Current principal and a fresh view of its memberships. |
 | `DELETE /v1/session` | cookie, origin, CSRF | Revokes the session and clears the cookie (204). |
 | `GET /v1/projects/{id}` | cookie, viewer or above | Project name and the caller's role. |

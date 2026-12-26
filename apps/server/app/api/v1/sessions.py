@@ -1,6 +1,6 @@
 """Dashboard login, session status and logout."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -16,12 +16,18 @@ from app.api.v1.deps import (
     dashboard_session,
     get_context,
 )
+from app.core.device_cookies import (
+    DEVICE_COOKIE_SECONDS,
+    device_nonce,
+    issue_device_cookie,
+)
 from app.core.sessions import (
     IssuedSession,
     LoginRejected,
     LoginSucceeded,
     LoginThrottled,
     csrf_token,
+    normalize_username,
 )
 
 router = APIRouter(prefix="/v1")
@@ -72,6 +78,18 @@ def _set_cookie(response: Response, context: AppContext, issued: IssuedSession) 
     )
 
 
+def _set_device_cookie(response: Response, context: AppContext, username: str) -> None:
+    response.set_cookie(
+        context.settings.device_cookie_name,
+        issue_device_cookie(context.peppers, username, datetime.now(UTC)),
+        max_age=DEVICE_COOKIE_SECONDS,
+        path="/",
+        secure=context.settings.cookie_secure,
+        httponly=True,
+        samesite="strict",
+    )
+
+
 def _clear_cookie(response: Response, context: AppContext) -> None:
     response.delete_cookie(
         context.settings.session_cookie_name,
@@ -94,6 +112,12 @@ async def login(request: Request) -> Response:
         address=request.client.host if request.client else None,
         replacing_token=request.cookies.get(context.settings.session_cookie_name),
         request_id=request_id_of(request),
+        device_nonce=device_nonce(
+            context.peppers,
+            normalize_username(body.username),
+            request.cookies.get(context.settings.device_cookie_name),
+            datetime.now(UTC),
+        ),
     )
     if isinstance(outcome, LoginThrottled):
         raise ApiError(
@@ -111,7 +135,9 @@ async def login(request: Request) -> Response:
         token=issued.token,
     )
     response = JSONResponse(payload)
+    # The session cookie stays first: the bundled scripts read the first one.
     _set_cookie(response, context, issued)
+    _set_device_cookie(response, context, outcome.username)
     return response
 
 

@@ -70,8 +70,8 @@ def loopback_api(client, ingested):
                     # The commit finished. Close the connection without an ACK.
                     return
             self.send_response(response.status_code)
-            cookie = response.headers.get("set-cookie")
-            if cookie:
+            cookies = response.headers.get_list("set-cookie")
+            for cookie in cookies:
                 self.send_header("Set-Cookie", cookie)
             self.send_header("Content-Length", str(len(response.content)))
             self.end_headers()

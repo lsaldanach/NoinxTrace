@@ -229,9 +229,9 @@ Why these choices:
 
 ### 1.4 Forwarded-header trust and the login budget
 
-**Verified** by config. The login throttle keys on the connection address the API sees. The dashboard rewrites `POST /v1/session` to `http://api:8000`, so the API sees the dashboard container address for every browser login. The shared address budget defaults to 20 attempts in 900 seconds, including successful logins. The per-account budget defaults to 5 attempts in that window and resets on success. Ingest has separate project and key quotas.
+**Verified** by config. The login throttle keys on the connection address the API sees. The dashboard rewrites `POST /v1/session` to `http://api:8000`, so the API sees the dashboard container address for every browser login. The shared address budget defaults to 20 attempts in 900 seconds, including successful logins. The per-account budget defaults to 5 attempts in that window and resets on success. A browser that signed in before presents a device cookie and is held against its own budget instead of these two ([Dashboard sessions](../apps/server/app/core/README.md#dashboard-sessions)). Ingest has separate project and key quotas.
 
-**Gap.** An unauthenticated client can contribute enough attempts to exhaust the dashboard's shared budget and block legitimate logins. The proposed edge limit of one POST per minute per client address, with one extra burst request, slows abuse. Multiple addresses or concurrent legitimate traffic can still exhaust the budget. The stack has no verified end-to-end client-address trust configuration for the dashboard hop.
+**Gap.** An unauthenticated client can contribute enough attempts to exhaust the dashboard's shared budget and block logins from browsers that never signed in. Browsers with a device cookie for the account are not affected. The proposed edge limit of one POST per minute per client address, with one extra burst request, slows abuse. Multiple addresses or concurrent legitimate traffic can still exhaust the budget. The stack has no verified end-to-end client-address trust configuration for the dashboard hop.
 
 ### 1.5 Loopback binding and firewall
 
@@ -926,6 +926,7 @@ login_body | curl -fsS --noproxy '*' -D - -o /dev/null -X POST -H 'Content-Type:
 Use `login_body` from 2.3 to stream the synthetic password from the hidden prompt. The header display redacts the cookie value.
 
 - **Expect** with the 1.2 settings: `__Host-noinxtrace_session=...; HttpOnly; Max-Age=28800; Path=/; SameSite=strict; Secure` and no `Domain`. With the shipped loopback settings the name is `noinxtrace_session` and `Secure` is absent.
+  A second line shows the device cookie, `__Host-noinxtrace_device`, with the same attributes and `Max-Age=7776000`.
 - **Failure means**: a missing `Secure` or `__Host-` on a public host means `NOINXTRACE_COOKIE_SECURE` is `false`, which the server only allows for loopback origins.
 - **Status**: **Verified** (public-host response in the original rehearsal and loopback form by config); **Proposed** (streaming wrapper).
 
@@ -1027,7 +1028,7 @@ Controls this guide would like to rely on and cannot. Each should become an issu
 | Gap | Effect now |
 | --- | --- |
 | No job-queue series (such as the age of the oldest queued job) in the operator exposition, although the job service (NT-21) exists. | Use V20 for job state. See [Operations](OPERATIONS.md#observe-the-service). |
-| No real client address for login throttling behind the dashboard hop. | Anonymous traffic can exhaust the shared address budget even with the proposed edge limit (1.4). |
+| No real client address for login throttling behind the dashboard hop. | Anonymous traffic can exhaust the shared address budget even with the proposed edge limit, blocking browsers that never signed in (1.4). |
 | The operator listener has no private-interface wiring in Compose. | Scrape by `nt_compose exec` (V11). |
 | Pepper rotation needs a permanent override because the shipped file has no pepper version. | 2.5. |
 | Retention has no shipped scheduler. | Nothing expires until you schedule the [retention command](OPERATIONS.md#retention-and-deletion). Backups keep deleted data until they expire. |

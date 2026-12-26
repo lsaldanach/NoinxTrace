@@ -104,7 +104,9 @@ uvicorn app.main:create_app --factory --proxy-headers --forwarded-allow-ips=<pro
 ```
 
 - Without `--proxy-headers`, all clients share one per-address login budget, so
-  one abusive client can lock out everyone behind that proxy.
+  one abusive client can lock out everyone behind that proxy, except browsers
+  that hold a [device cookie](app/core/README.md#dashboard-sessions) from an
+  earlier sign-in.
 - With `--forwarded-allow-ips=*`, or a list that includes untrusted senders,
   any client can forge `X-Forwarded-For` and pick its own address, which
   defeats the per-address limit. List only the proxy's IP, and have the proxy
@@ -115,10 +117,21 @@ uvicorn app.main:create_app --factory --proxy-headers --forwarded-allow-ips=<pro
 - The per-account lock (5 failures in 15 minutes by default) means anyone who
   knows a username can keep that account locked by failing on purpose. The
   per-address limit stops one source, which adds no more failures to any account
-  while it is blocked, but not a distributed one. To recover, an
-  operator on the host runs `set-password` for the account: it replaces the
-  password, ends its sessions and clears that account's lockout. Without it,
-  a lockout ends on its own after `NOINXTRACE_LOGIN_LOCKOUT_SECONDS`.
+  while it is blocked, but not a distributed one. A browser that has signed in
+  to the account before holds a device cookie and is not affected. A browser
+  that never has is still subject to both shared budgets during an attack. To
+  recover, an operator on the host runs `set-password` for the account: it
+  replaces the password, ends its sessions and clears that account's lockout.
+  Without it, a lockout ends on its own after
+  `NOINXTRACE_LOGIN_LOCKOUT_SECONDS`.
+- A browser whose own device budget is spent stays throttled until the lockout
+  ends, also after `set-password`. Deleting the site's cookies makes it a new
+  browser.
+- `set-password` and `disable-user` do not revoke device cookies. An old one
+  still selects its own login counter and grants no access. A copied cookie
+  gives its holder that many further guesses per window against that one
+  username, until it expires after 90 days or the pepper it was signed with is
+  removed.
 - Use `--generate-password` from a private, unrecorded terminal. Pipes and
   redirected output are refused. Store the password in a password manager at
   once, and if it was exposed, replace it with `set-password`.

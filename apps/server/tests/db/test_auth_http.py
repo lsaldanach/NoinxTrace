@@ -45,6 +45,7 @@ PASSWORD = "synthetic-passphrase-0001"
 WRONG = "synthetic-wrong-attempt-0002"
 RUNTIME_SECRET = "ci-only-not-secret"
 COOKIE = "__Host-noinxtrace_session"
+DEVICE_COOKIE = "__Host-noinxtrace_device"
 HASHER = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1, type=Type.ID)
 
 # Mirrors the runtime grants in apps/server/app/db/README.md.
@@ -573,7 +574,9 @@ def test_a_successful_login_still_counts_against_the_address_budget(make_client,
     address = f"198.51.100.{next(_addresses)}"
     client = make_client(address=address, login_max_failures_per_address=3)
     for _ in range(3):
+        client.cookies.clear()  # a new browser each time
         assert login(client, world.users["viewer-a"]).status_code == 200
+    client.cookies.clear()
     assert login(client, world.users["viewer-a"]).status_code == 429
     key = throttle_key(THROTTLE_ADDRESS_CONTEXT, address_scope(address))
     assert world.query(
@@ -601,6 +604,132 @@ def test_stale_throttle_rows_are_pruned_by_failed_logins_too(make_client, world)
         )
     }
     assert left == {fresh}
+
+
+# --- Device cookie --------------------------------------------------------------
+
+
+def _failures(world, context, value):
+    rows = world.query(
+        "SELECT failures FROM auth_throttles WHERE key_digest = :k",
+        k=throttle_key(context, value),
+    )
+    return rows[0][0] if rows else 0
+
+
+def _with_device(make_client, address, value, **limits):
+    client = make_client(address=address, **limits)
+    client.cookies.set(DEVICE_COOKIE, value)
+    return client
+
+
+def test_a_known_device_signs_in_while_the_shared_budgets_are_exhausted(
+    make_client, world
+):
+    address = f"198.51.100.{next(_addresses)}"
+    limits = {"login_max_failures": 3, "login_max_failures_per_address": 6}
+    name, other = world.users["admin-a"], world.users["viewer-a"]
+
+    known = make_client(address=address, **limits)
+    csrf = signed_in(known, name)
+    first = known.cookies.get(DEVICE_COOKIE)
+    assert known.delete("/v1/session", headers=write_headers(csrf)).status_code == 204
+    # Logout ends the session and keeps the device cookie.
+    assert known.cookies.get(COOKIE) is None
+    assert known.cookies.get(DEVICE_COOKIE) == first
+
+    # Anonymous attempts use up the account budget, then the address budget.
+    anonymous = make_client(address=address, **limits)
+    assert [login(anonymous, name, WRONG).status_code for _ in range(4)] == [
+        401,
+        401,
+        401,
+        429,
+    ]
+    spray = [
+        login(anonymous, f"ghost-{uuid4().hex[:8]}", WRONG).status_code
+        for _ in range(3)
+    ]
+    assert spray[-1] == 429
+    newcomer = make_client(address=address, **limits)
+    assert login(newcomer, name).status_code == 429
+    assert login(newcomer, other).status_code == 429
+
+    # A copy of the cookie does nothing for another username.
+    thief = _with_device(make_client, address, first, **limits)
+    assert login(thief, other).status_code == 429
+    assert "set-cookie" not in login(thief, other).headers
+
+    before = _failures(world, THROTTLE_USER_CONTEXT, name)
+    address_before = _failures(world, THROTTLE_ADDRESS_CONTEXT, address_scope(address))
+    again = login(known, name)
+    assert again.status_code == 200
+    second = known.cookies.get(DEVICE_COOKIE)
+    assert second != first
+    # Neither shared counter moved.
+    assert _failures(world, THROTTLE_USER_CONTEXT, name) == before
+    assert (
+        _failures(world, THROTTLE_ADDRESS_CONTEXT, address_scope(address))
+        == address_before
+    )
+    assert login(newcomer, name).status_code == 429
+
+
+def test_a_device_cookie_is_set_for_90_days_and_never_authenticates(make_client, world):
+    client = make_client()
+    response = login(client, world.users["viewer-a"])
+    session_cookie, device = response.headers.get_list("set-cookie")
+    assert session_cookie.startswith(f"{COOKIE}=")
+    assert device.startswith(f"{DEVICE_COOKIE}=v1.")
+    attributes = {part.strip().lower() for part in device.split(";")[1:]}
+    assert attributes == {
+        "httponly",
+        "secure",
+        "samesite=strict",
+        "path=/",
+        "max-age=7776000",
+    }
+
+    value = client.cookies.get(DEVICE_COOKIE)
+    for name in (DEVICE_COOKIE, COOKIE):
+        holder = make_client()
+        holder.cookies.set(name, value)
+        unauthenticated_body(holder.get("/v1/session"))
+
+
+def test_a_spent_device_budget_is_throttled_without_extra_guesses(make_client, world):
+    name = world.users["operator-a"]
+    client = make_client(login_max_failures=3)
+    assert login(client, name).status_code == 200
+    value = client.cookies.get(DEVICE_COOKIE)
+    nonce = value.split(".")[1]
+
+    with ThreadPoolExecutor(max_workers=12) as executor:
+        results = list(executor.map(lambda _: login(client, name, WRONG), range(12)))
+    assert sorted(r.status_code for r in results) == [401] * 3 + [429] * 9
+    locked = login(client, name, PASSWORD)
+    assert locked.status_code == 429
+    assert 1 <= int(locked.headers["retry-after"]) <= 900
+    assert "set-cookie" not in locked.headers
+    # The same cookie from another address gets no other budget.
+    moved = _with_device(
+        make_client, f"198.51.100.{next(_addresses)}", value, login_max_failures=3
+    )
+    assert login(moved, name).status_code == 429
+    assert _failures(world, THROTTLE_USER_CONTEXT, name) == 0
+    assert _failures(world, THROTTLE_DEVICE_CONTEXT, nonce) == 4
+    # The account is not locked for other browsers.
+    assert login(make_client(login_max_failures=3), name).status_code == 200
+
+
+@pytest.mark.parametrize("value", ["", "v1.x", "v1." + "A" * 4000])
+def test_an_unusable_device_cookie_counts_like_none(make_client, world, value):
+    address = f"198.51.100.{next(_addresses)}"
+    name = f"ghost-{uuid4().hex[:8]}"
+    client = _with_device(make_client, address, value, login_max_failures=3)
+    assert login(client, name, WRONG).status_code == 401
+    assert _failures(world, THROTTLE_USER_CONTEXT, name) == 1
+    assert _failures(world, THROTTLE_ADDRESS_CONTEXT, address_scope(address)) == 1
 
 
 def _after_verify(client, action):

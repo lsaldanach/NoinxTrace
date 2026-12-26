@@ -66,12 +66,25 @@ other surface returns the same `401 unauthenticated` body as no credential.
   `SameSite=Strict`, `Path=/`, no `Domain` and a `Max-Age` equal to the absolute
   limit. `NOINXTRACE_COOKIE_SECURE=false` is accepted only when every allowed
   origin is loopback; the cookie then drops the `__Host-` prefix.
+- **Device cookie.** Each successful login also sets
+  `__Host-noinxtrace_device` (without the prefix when the session cookie drops
+  it), with the same attributes and a 90-day `Max-Age`. It holds a random nonce,
+  an expiry and an HMAC over the username, nonce and expiry, keyed from the
+  ingest key peppers. It never authenticates and logout keeps it.
+  `device_cookies.py` follows the OWASP
+  [device cookie](https://owasp.org/www-community/Slow_Down_Online_Guessing_Attacks_with_Device_Cookies)
+  pattern.
 - **CSRF.** Safe methods need only the cookie. Every other dashboard method
   needs an `Origin` equal to an allowed origin and an `X-CSRF-Token` header. The
   token is an HMAC of the session token, returned by login and `GET /v1/session`
   and never stored. Login checks the origin only.
 - **Login limits.** Attempts are counted in `auth_throttles` before the password
-  is checked, so parallel guesses cannot exceed the limit. One key per username
+  is checked, so parallel guesses cannot exceed the limit. A login with a valid
+  device cookie for the submitted username is held against that device alone
+  (limit `NOINXTRACE_LOGIN_MAX_FAILURES`, cleared on success) and is neither
+  counted against nor blocked by the two shared keys. Once spent it returns
+  `429`. A missing, expired, malformed or other-user cookie counts as none, and
+  then: one key per username
   (cleared on success) and one per address (IPv6 grouped by /64; a successful
   login still counts against it). Both hold digests only. Rows idle for two days
   are pruned, a bounded batch per attempt. A locked key returns `429 rate_limited` with `Retry-After`.

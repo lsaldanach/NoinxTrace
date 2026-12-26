@@ -402,7 +402,7 @@ def _request(
             data = response.read(_MAX_RESPONSE + 1)
             if len(data) > _MAX_RESPONSE:
                 raise SeedError("An API response exceeded the seed limit.")
-            return data, response.getheader("Set-Cookie", "")
+            return data, response.headers.get("Set-Cookie", "")
     finally:
         connection.close()
 

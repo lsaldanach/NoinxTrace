@@ -140,7 +140,7 @@ def local_request(method, path, expected, *, headers=None, payload=None):
             data = response.read(65_537)
             if len(data) > 65_536:
                 raise SeedError("Local API response exceeded the demo limit.")
-            return data, response.getheader("Set-Cookie", "")
+            return data, response.headers.get("Set-Cookie", "")
     finally:
         connection.close()
 
