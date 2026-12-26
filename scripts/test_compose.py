@@ -107,6 +107,30 @@ class ComposeTests(unittest.TestCase):
             self.assertEqual(present, name == "migrate", name)
         self.assertEqual(self.services["migrate"]["environment"][marker], "1")
 
+    def test_make_lists_targets_by_default_and_bootstraps_safely(self):
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        self.assertIn("\n.DEFAULT_GOAL := help\n", makefile)
+        described = set(re.findall(r"^([a-z-]+):.*## \S", makefile, re.MULTILINE))
+        phony = re.search(r"^\.PHONY: (.+)$", makefile, re.MULTILINE)[1].split()
+        self.assertEqual(described, set(phony))
+        self.assertIn("\nADMIN ?= local-admin\n", makefile)
+        self.assertIn("\nPROJECT ?= Local traces\n", makefile)
+        recipe = re.search(r"^admin: ## .*\n\t(.+)$", makefile, re.MULTILINE)[1]
+        self.assertIn("python -m app.cli bootstrap", recipe)
+        # The shell gets the names as quoted variables, never as recipe text.
+        self.assertIn('--username "$$NOINXTRACE_ADMIN_NAME"', recipe)
+        self.assertIn('--project-name "$$NOINXTRACE_PROJECT_NAME"', recipe)
+        self.assertNotRegex(recipe, r"\$\((ADMIN|PROJECT)\)")
+
+    def test_make_ps_key_file_and_server_tests(self):
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        self.assertIn("\t$(COMPOSE) ps -a\n", makefile)
+        self.assertIn("\tsh scripts/test_server.sh\n", makefile)
+        recipe = re.search(r"^key: ## .*\n\t(.+)$", makefile, re.MULTILINE)[1]
+        # The path is only tested for emptiness in make and reaches the shell quoted.
+        self.assertIn('--output "$$NOINXTRACE_NEW_KEY_FILE"', recipe)
+        self.assertNotRegex(recipe.replace("$(if $(KEY_FILE),", ""), r"KEY_FILE\)")
+
     def test_healthchecks_and_start_order(self):
         image = self.services["migrate"]["image"]
         self.assertIn("${COMPOSE_PROJECT_NAME}", image)

@@ -9,6 +9,8 @@ There are no releases yet. Everything below is unreleased.
 ### Added
 
 - Host commands to create projects and accounts, set and remove roles, disable and enable accounts, and list them. The last enabled administrator of a project cannot be removed, demoted or disabled.
+- `make admin`, `make ps`, `make test-server`, `make help` and a `KEY_FILE` option for `make key`, with a shorter path from clone to first trace in the guides.
+- `noinxtrace.init_from_env()` configures export from `NOINXTRACE_ENDPOINT` and `NOINXTRACE_INGEST_KEY` or `NOINXTRACE_INGEST_KEY_FILE`.
 - Coverage-guided [fuzzing](apps/server/fuzz/README.md) with Atheris of ingestion, OTLP, the search credential filter, request parsers, the bounded regex and SDK capture filtering, run by a workflow that is not a required check.
 - Project limits of 100 datasets and 1,000 dataset revisions. A write at the limit returns `429 rate_limited`.
 - Owner commands `uncertain-jobs` and `settle-job`, which record the verified charge of a replay or judge request with an unknown outcome and release the rest of its reservation.
@@ -37,6 +39,7 @@ There are no releases yet. Everything below is unreleased.
 ### Changed
 
 - The SDK and the server search filter mask more credential names and token formats, signed URLs, cookie headers, Slack webhooks, payment card numbers and national ID keys. Short names such as `pin` or `auth` match only as whole words, and a boolean or null value is no longer masked or rejected because of its key. Masking is still not a guarantee.
+- `make` without a target lists the targets instead of starting the stack. Use `make up`.
 - The dashboard no longer includes the fixture preview page at `/traces/states`, and it has an icon.
 - The SDK package declares keywords, classifiers and project URLs.
 - Contribution rules, shared-file rules and issue labels are documented in `CONTRIBUTING.md`. `GOVERNANCE.md` states how changes are reviewed and merged while there is one maintainer.

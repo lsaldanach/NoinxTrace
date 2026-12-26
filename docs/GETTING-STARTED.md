@@ -5,7 +5,9 @@ Send a trace from your own Python process to a local NoinxTrace stack.
 ## 1. Start the stack
 
 Use Linux or Ubuntu under WSL 2 as a non-root user, with Git, Docker Engine 28+,
-Docker Compose v2 or newer, GNU Make and Python 3.10+. On WSL 2, clone into the
+Docker Compose v2 or newer, GNU Make and Python 3.10+. Running the stack is
+verified on Linux and Ubuntu under WSL 2 only; macOS and Windows outside WSL are
+unverified. On WSL 2, clone into the
 Linux filesystem so Compose can use Unix ownership and permissions. The Compose
 setup was verified on Ubuntu under WSL 2. See the
 [local Compose guide](LOCAL-COMPOSE.md) for filesystem and UID requirements.
@@ -20,10 +22,12 @@ The first build pulls base images and installs locked dependencies. Create
 the first administrator after startup.
 
 ```sh
-export NOINXTRACE_UID="$(id -u)" NOINXTRACE_GID="$(id -g)"
-docker compose run --rm -it --no-deps migrate python -m app.cli bootstrap \
-  --username local-admin --project-name 'Local traces'
+make admin
 ```
+
+This creates the user `local-admin` and the project `Local traces`. To use other
+names, run `make admin ADMIN=<name> PROJECT='<project name>'`. Without Make, use
+the [direct Compose command](LOCAL-COMPOSE.md#first-administrator-and-secrets).
 
 Choose a unique password and enter it at the two hidden prompts. Keep it in
 your password manager for the dashboard and key commands.
@@ -39,6 +43,17 @@ If you administer several projects, choose one from the numbered list.
 Save the public ID and project UUID for later. The key itself goes into
 `.compose-secrets/ingest.key`, an ignored host file. The file must be new.
 Keys expire after seven days by default.
+
+To renew a key while that file exists, write the new one to another file and use
+that path from then on:
+
+```sh
+make key KEY_FILE=.compose-secrets/ingest-2.key
+```
+
+You can instead delete the old file and run `make key` again. Deleting a file
+does not revoke its key. Make expands `$` in the path, so write a literal dollar
+sign as `$$`.
 
 Use these commands when you need another key or want to manage existing keys.
 Replace `<public-id>` with the identifier from `make keys`.
@@ -77,16 +92,24 @@ pip install "noinxtrace @ git+https://github.com/lsaldanach/NoinxTrace#subdirect
 
 ## 4. Send and inspect a trace
 
-Save this as `trace_agent.py` and run `python trace_agent.py` from the checkout
-root. The example uses a local double for the OpenAI chat interface. To
-instrument an existing agent, pass its configured client to `wrap_openai` and
-decorate the agent's entry point with `@observe()`.
+The SDK reads the key from the environment. From the checkout root, point it at
+the file you created:
+
+```sh
+export NOINXTRACE_INGEST_KEY_FILE="$PWD/.compose-secrets/ingest.key"
+```
+
+The endpoint defaults to `http://127.0.0.1:8000/v1/ingest`. Set
+`NOINXTRACE_ENDPOINT` to change it.
+
+Save this as `trace_agent.py`. With the virtual environment from step 3 still
+active, run `python trace_agent.py`. The example uses a local double for the
+OpenAI chat interface.
 
 ```python
-from pathlib import Path
 from types import SimpleNamespace
 
-from noinxtrace import BatchExporter, HttpTransport, init, log_event, observe, shutdown
+from noinxtrace import init_from_env, log_event, observe, shutdown
 from noinxtrace.wrappers.openai import wrap_openai
 
 
@@ -98,9 +121,9 @@ def synthetic_completion(*, model, messages):
     )
 
 
-def main(key_path=Path(".compose-secrets/ingest.key")):
-    key = key_path.read_text(encoding="ascii").strip()
-    init(BatchExporter(HttpTransport("http://127.0.0.1:8000/v1/ingest", key)))
+def main():
+    if not init_from_env():
+        raise SystemExit("Set NOINXTRACE_INGEST_KEY_FILE to your ingest key file.")
     configured_client = SimpleNamespace(
         chat=SimpleNamespace(completions=SimpleNamespace(create=synthetic_completion))
     )
@@ -129,6 +152,51 @@ Look for two acknowledged spans. Open the [local dashboard](http://127.0.0.1:300
 sign in with the administrator account and select the project used to create
 the key. Open the newest `run_agent` trace to find the event and child model span.
 
+### Trace your own OpenAI client
+
+Pass your configured client to `wrap_openai` and decorate the agent's entry
+point with `@observe()`. This calls the provider, which costs money. In the same
+virtual environment, install the client within the
+[supported range](../packages/sdk/noinxtrace/wrappers/README.md#openai):
+
+```sh
+python -m pip install "openai>=1,<2"
+```
+
+Set `OPENAI_API_KEY` and `OPENAI_MODEL` in your environment, keeping the key out
+of source files and shell history. Save this as `trace_openai.py` and run
+`python trace_openai.py`.
+
+```python
+import os
+
+from openai import OpenAI
+
+from noinxtrace import init_from_env, observe, shutdown
+from noinxtrace.wrappers.openai import wrap_openai
+
+init_from_env()
+client = wrap_openai(OpenAI())
+
+
+@observe()
+def run_agent():
+    response = client.chat.completions.create(
+        model=os.environ["OPENAI_MODEL"],
+        messages=[{"role": "user", "content": "Say hello in one sentence."}],
+    )
+    return response.choices[0].message.content
+
+
+try:
+    print(run_agent())
+finally:
+    print(f"Acknowledged spans: {shutdown().acked_spans}")
+```
+
+- Anthropic: wrap the client with [`wrap_anthropic`](../packages/sdk/noinxtrace/wrappers/README.md#anthropic-and-ollama).
+- Ollama: wrap the client with [`wrap_ollama`](../packages/sdk/noinxtrace/wrappers/README.md#anthropic-and-ollama).
+
 For framework callbacks, see [LangChain and LangGraph](../packages/sdk/README.md#framework-callbacks)
 and [LiteLLM](../packages/sdk/README.md#framework-callbacks). For other
 instrumentation, see [OTLP/HTTP](INTEGRATIONS-OTLP.md), which is off by default.
@@ -136,11 +204,12 @@ For replay and model judging, see [provider setup](PROVIDERS.md).
 
 ## Add a teammate
 
-Run account commands on the host, with the same UID and GID exports as
-bootstrap. Replace `<project-uuid>` with a project ID shown by `users`. The role
+Run account commands on the host. Direct Compose commands need your UID and GID.
+Replace `<project-uuid>` with a project ID shown by `users`. The role
 is `viewer`, `operator` or `admin`.
 
 ```sh
+export NOINXTRACE_UID="$(id -u)" NOINXTRACE_GID="$(id -g)"
 docker compose run --rm -it --no-deps migrate python -m app.cli users
 docker compose run --rm -it --no-deps migrate python -m app.cli add-user \
   --username teammate --project-id '<project-uuid>' --role viewer
@@ -160,9 +229,10 @@ only for content you have permission to retain.
    `wrap_openai` after importing `CapturePolicy` from `noinxtrace.capture`.
    The SDK otherwise omits that text. Masking covers common credential patterns.
 2. Enable the project text policy from the host. Replace `<project-uuid>` with
-   the UUID printed by `make key`. Use the same UID and GID exports as bootstrap.
+   the UUID printed by `make key`. Direct Compose commands need your UID and GID.
 
    ```sh
+   export NOINXTRACE_UID="$(id -u)" NOINXTRACE_GID="$(id -g)"
    docker compose run --rm -it --no-deps migrate python -m app.cli set-search \
      --project-id '<project-uuid>' --enable
    ```
@@ -181,9 +251,10 @@ contain delivery status without trace content or credentials.
 
 | Symptom | What to check |
 | --- | --- |
-| Sign-in fails or the API is unreachable | Check `docker compose ps -a`, the loopback address and the administrator password. See [local startup and recovery](LOCAL-COMPOSE.md#operation-and-verification). |
+| Sign-in fails or the API is unreachable | Check `make ps`, the loopback address and the administrator password. See [local startup and recovery](LOCAL-COMPOSE.md#operation-and-verification). |
 | Create reports an unknown outcome, or the terminal closes before it finishes | Run `make keys` for the selected project before trying again. Revoke an orphaned key by public ID. |
 | Ingestion gets 401 or 403, or `suspended` is true | Check that the key belongs to this stack and is active in `make keys`. After fixing it, shut down the old exporter and initialize a new one. |
+| Traces stopped arriving about a week after setup, with 401 or `suspended` | The key expired (seven days by default). Create another with `make key KEY_FILE=.compose-secrets/ingest-2.key`, point `NOINXTRACE_INGEST_KEY_FILE` at it and restart the process. |
 | No trace or fewer spans than expected | Check the selected project and time filter. Inspect `acked_spans`, `dropped_queue_full` and `dropped_shutdown`. Call `shutdown()` at process exit to drain the queue within its deadline. |
 | Ingestion gets 422 and `failed_invalid_batch` rises | Check the clock of the traced machine. A span that starts more than 24 hours ahead of the server is rejected with its whole batch, which the SDK drops without retrying (`dropped_rejected`). Correct the clock and send new spans. |
 | Spans arrive without prompt text | Check both opt-ins above and send a new trace. |

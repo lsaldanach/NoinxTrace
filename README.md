@@ -22,26 +22,35 @@ On Linux or WSL 2, with Docker and the [local prerequisites](docs/GETTING-STARTE
 git clone https://github.com/lsaldanach/NoinxTrace.git
 cd NoinxTrace
 make up
-export NOINXTRACE_UID="$(id -u)" NOINXTRACE_GID="$(id -g)"
-docker compose run --rm -it --no-deps migrate python -m app.cli bootstrap --username local-admin --project-name 'Local traces'
+make admin
 make key
 ```
 
-Enter the administrator password at the hidden prompts. The
-[getting-started guide](docs/GETTING-STARTED.md) shows how to install the SDK,
-send your first trace and find it in the dashboard.
+`make admin` creates the first administrator, `local-admin`, and the project
+`Local traces`. Choose a password and enter it at the hidden prompts, then sign
+in with it for `make key`. Then send a [first trace](#python-sdk). Run
+`make help` to list the other targets. The
+[getting-started guide](docs/GETTING-STARTED.md) covers each step in detail.
 
 ## Python SDK
 
-Run this from the checkout after installing the SDK and creating the key with
-`make key`.
+With the stack running and the key created, install the SDK in a virtual
+environment and point it at the key file. Run this from the checkout root.
+Ubuntu and Debian need the `python3-venv` package.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install "noinxtrace @ git+https://github.com/lsaldanach/NoinxTrace#subdirectory=packages/sdk"
+export NOINXTRACE_INGEST_KEY_FILE="$PWD/.compose-secrets/ingest.key"
+```
+
+Save this as `first_trace.py` and run `python first_trace.py` in the same shell.
 
 ```python
-from pathlib import Path
-from noinxtrace import BatchExporter, HttpTransport, init, log_event, observe, shutdown
+from noinxtrace import init_from_env, log_event, observe, shutdown
 
-key = Path(".compose-secrets/ingest.key").read_text(encoding="ascii").strip()
-init(BatchExporter(HttpTransport("http://127.0.0.1:8000/v1/ingest", key)))
+init_from_env()  # Returns False and leaves export off when no key is set.
 
 @observe()
 def run_agent():
@@ -51,8 +60,14 @@ def run_agent():
 try:
     run_agent()
 finally:
-    print(shutdown())
+    print(f"Acknowledged spans: {shutdown().acked_spans}")
 ```
+
+It prints `Acknowledged spans: 1`. Open
+[http://127.0.0.1:3000/traces](http://127.0.0.1:3000/traces), sign in as
+`local-admin`, select `Local traces` and open the `run_agent` trace. To trace a
+model client, see
+[your own OpenAI client](docs/GETTING-STARTED.md#trace-your-own-openai-client).
 
 ## Features
 
