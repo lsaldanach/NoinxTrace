@@ -20,6 +20,7 @@ OPENAI_PROVIDER = "openai"
 OPENAI_HOST = "api.openai.com"
 OPENAI_PATH = "/v1/chat/completions"
 MAX_RESPONSE_BYTES = 65_536
+MAX_HEADER_BYTES = 16_384
 TIMEOUT_SECONDS = 10
 MODEL_ID = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"
 _API_KEY_ENV = "NOINXTRACE_REPLAY_OPENAI_API_KEY"
@@ -29,6 +30,10 @@ _API_KEY_PATTERN = r"[!-~]{16,512}"
 
 class GatewayError(Exception):
     """An upstream failure with no provider-supplied details."""
+
+
+class RequestNotCharged(GatewayError):
+    """Nothing was written to the provider, or it refused the request."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,13 +96,13 @@ async def _connect() -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         try:
             ip = ipaddress.ip_address(address[0])
         except ValueError:
-            raise GatewayError("invalid destination") from None
+            raise RequestNotCharged("invalid destination") from None
         # One unacceptable record rejects the whole answer.
         if not _public(ip):
-            raise GatewayError("invalid destination")
+            raise RequestNotCharged("invalid destination")
         addresses.append((family, str(ip)))
     if not addresses:
-        raise GatewayError("destination unavailable")
+        raise RequestNotCharged("destination unavailable")
     family, address = addresses[0]
     return await asyncio.open_connection(
         address,
@@ -106,16 +111,24 @@ async def _connect() -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         flags=socket.AI_NUMERICHOST,
         ssl=ssl.create_default_context(),
         server_hostname=OPENAI_HOST,
-        limit=16_384,
+        limit=MAX_HEADER_BYTES,
     )
 
 
 async def _response(reader: asyncio.StreamReader) -> bytes:
-    head = await reader.readuntil(b"\r\n\r\n")
-    status, _, fields = head.partition(b"\r\n")
+    line = await reader.readuntil(b"\r\n")
+    status = line[:-2]
+    # The status line alone settles a refusal, whatever follows it.
+    if re.fullmatch(rb"HTTP/1\.[01] (?:401|403|404|429)(?: [^\r\n]*)?", status):
+        raise RequestNotCharged("provider refused the request")
     if not re.fullmatch(rb"HTTP/1\.[01] 200(?: [^\r\n]*)?", status):
         # A redirect is a failure. The Location header is never interpreted.
         raise GatewayError("unexpected provider status")
+    fields = bytearray()
+    while not fields.endswith(b"\r\n\r\n") and fields != b"\r\n":
+        fields += await reader.readuntil(b"\r\n")
+        if len(line) + len(fields) > MAX_HEADER_BYTES:
+            raise GatewayError("response headers too large")
     try:
         headers = parse_headers(BytesIO(fields))
     except (HTTPException, ValueError):
@@ -201,11 +214,11 @@ class OpenAIGateway:
         No tools are offered and a reply that calls one is rejected.
         """
         if self.route(route.provider, route.model) != route:
-            raise GatewayError("route disabled")
+            raise RequestNotCharged("route disabled")
         if self.contains_credential(prompt) or self.contains_credential(
             instructions or ""
         ):
-            raise GatewayError("credential in prompt")
+            raise RequestNotCharged("credential in prompt")
         messages = [{"role": "user", "content": prompt}]
         if instructions is not None:
             messages.insert(0, {"role": "system", "content": instructions})
@@ -228,21 +241,28 @@ class OpenAIGateway:
             f"Content-Length: {len(body)}\r\n"
             "Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
         ).encode("ascii")
+        written = False
         try:
             loop = asyncio.get_running_loop()
-            deadline = min(deadline, loop.time() + TIMEOUT_SECONDS)
+            now = loop.time()
+            deadline = min(deadline, now + TIMEOUT_SECONDS)
             async with asyncio.timeout_at(deadline):
-                reader, writer = await _connect()
+                # Connecting stops early, so a connect timeout is told apart
+                # from the deadline shared with the caller.
+                async with asyncio.timeout_at(now + (deadline - now) * 0.9):
+                    reader, writer = await _connect()
                 try:
                     if loop.time() >= deadline:
                         raise TimeoutError
+                    written = True
                     writer.write(head + body)
                     await writer.drain()
                     result = _completion(await _response(reader))
                 finally:
                     writer.transport.abort()
         except (OSError, EOFError, asyncio.LimitOverrunError):
-            raise GatewayError("provider unavailable") from None
+            failure = GatewayError if written else RequestNotCharged
+            raise failure("provider unavailable") from None
         if self.contains_credential(result.text):
             raise GatewayError("credential in response")
         return result

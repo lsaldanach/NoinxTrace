@@ -1,5 +1,6 @@
-"""Checks shared by the routes that spend a project budget on a provider call."""
+"""Checks and settlement shared by the routes that pay for a provider call."""
 
+import contextlib
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
 
@@ -9,11 +10,24 @@ from fastapi import Request
 from app.api.v1.deps import ProjectAccess, get_context
 from app.core.sessions import session_digest
 from app.db.models import BrowserSession, Price, Principal
+from app.jobs.service import JobService, Lease
 from app.provider_gateway import Route
 
 
 def cents(amount: Decimal) -> int:
     return int(amount.scaleb(2).to_integral_value(rounding=ROUND_CEILING))
+
+
+async def settle_not_charged(jobs: JobService, lease: Lease) -> None:
+    """Release the reservation of a call the provider cannot bill.
+
+    If that cannot be recorded, hold it as an unknown outcome.
+    """
+    # Any error here leaves the reservation to be held below.
+    with contextlib.suppress(Exception):
+        if await jobs.complete(lease, actual_units=0, succeeded=False):
+            return
+    await jobs.mark_uncertain(lease)
 
 
 def session_live(request: Request, access: ProjectAccess) -> sa.ColumnElement[bool]:

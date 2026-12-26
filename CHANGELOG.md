@@ -49,6 +49,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Fixed
 
+- Replay and judge calls that cannot have been charged (not sent, or refused with 401, 403, 404 or 429) fail with zero spend instead of holding their reservation.
 - Ingestion rejects spans that start more than 24 hours ahead of the server clock (`422 invalid_batch`), and trace retention expires stored traces dated in the future once their last span is older than the policy.
 - Request and pool wait metrics use a high-resolution clock, so short durations are no longer recorded as zero on Windows.
 - `make test` builds the server test target again: the tests could not find `docs/` inside the image. CI now runs it.

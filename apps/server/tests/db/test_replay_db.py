@@ -34,7 +34,12 @@ from app.ingest.search_text import set_search_enabled
 from app.ingest.storage import commit_batch
 from app.ingest.validation import Batch
 from app.main import create_app
-from app.provider_gateway import Completion, OpenAIGateway, Route
+from app.provider_gateway import (
+    Completion,
+    OpenAIGateway,
+    RequestNotCharged,
+    Route,
+)
 from app.read.cursors import utc_text
 
 ORIGIN = "https://dashboard.test"
@@ -553,6 +558,49 @@ def test_timeout_holds_budget_and_retry_does_not_dispatch(
                     )
                     == 0
                 )
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("settlement", ["recorded", "refused", "broken"])
+def test_uncharged_call_releases_the_reservation_when_it_can_be_recorded(
+    migrated_database, auth_settings, peppers, monkeypatch, settlement
+):
+    class Refusing(DummyGateway):
+        async def complete(self, *args, **kwargs):
+            await super().complete(*args, **kwargs)
+            raise RequestNotCharged("provider refused the request")
+
+    async def complete(*args, **kwargs):
+        if settlement == "broken":
+            raise RuntimeError("settlement unavailable")
+        return False
+
+    async def exercise():
+        gateway = Refusing()
+        async with dashboard(
+            migrated_database, auth_settings(), peppers, gateway
+        ) as ctx:
+            client, owner, _, projects, edits, _, _ = ctx
+            project = projects["home"]
+            grant = await ready(client, project, edits)
+            if settlement != "recorded":
+                monkeypatch.setattr(playground.JobService, "complete", complete)
+            response = await confirm(client, project, edits, grant)
+            assert response.status_code == 202, response.text
+            payload = response.json()
+            released = settlement == "recorded"
+            assert payload["state"] == ("failed" if released else "uncertain")
+            assert payload["actual_minor_units"] == (0 if released else None)
+            assert payload["result"] is None
+            assert "refused the request" not in response.text
+            assert (await confirm(client, project, edits, grant)).json() == payload
+            assert len(gateway.calls) == 1
+            ceiling = grant["estimate"]["ceiling_minor_units"]
+            async with owner() as db:
+                budget = await db.get(ProjectJobBudget, project)
+                assert budget.held_units == (0 if released else ceiling)
+                assert budget.spent_units == 0
 
     asyncio.run(exercise())
 

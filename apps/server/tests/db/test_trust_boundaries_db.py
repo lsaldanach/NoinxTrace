@@ -1179,7 +1179,9 @@ def test_no_provider_traffic_without_configuration_and_project_approval(
                 for act in (judge, confirm):
                     sent = await act()
                     assert sent.status_code == 202, sent.text
-                    assert sent.json()["state"] == "uncertain"
+                    # Nothing was written, so neither call can have been charged.
+                    assert sent.json()["state"] == "failed"
+                    assert sent.json()["actual_minor_units"] == 0
                 assert attempts == ["provider", "provider"]
 
     asyncio.run(exercise())

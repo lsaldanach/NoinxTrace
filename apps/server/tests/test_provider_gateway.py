@@ -2,11 +2,12 @@ import asyncio
 import json
 import os
 import socket
+import ssl
 
 import pytest
 
 from app import provider_gateway
-from app.provider_gateway import GatewayError, OpenAIGateway
+from app.provider_gateway import GatewayError, OpenAIGateway, RequestNotCharged, Route
 
 KEY_ENV = "NOINXTRACE_REPLAY_OPENAI_API_KEY"
 KEY_FILE_ENV = "NOINXTRACE_REPLAY_OPENAI_API_KEY_FILE"
@@ -325,3 +326,156 @@ def test_connect_uses_the_literal_address_and_server_name(monkeypatch, address):
         assert options["ssl"] is not None
 
     asyncio.run(exercise())
+
+
+async def _send(gateway, prompt="fixture", *, seconds=5.0, route=None):
+    """Call the gateway the way the routes do, sharing one deadline with it."""
+    deadline = asyncio.get_running_loop().time() + seconds
+    async with asyncio.timeout_at(deadline):
+        return await gateway.complete(
+            route or gateway.route("openai", "fixture-model"),
+            prompt,
+            20,
+            deadline=deadline,
+        )
+
+
+def _gateway():
+    return OpenAIGateway(frozenset({"fixture-model"}), "LocalFixtureA0" * 2)
+
+
+@pytest.mark.parametrize("problem", ["route", "credential"])
+def test_refused_before_connecting_is_not_charged(monkeypatch, problem):
+    async def exercise():
+        async def connect():
+            raise AssertionError("connected for a refused request")
+
+        monkeypatch.setattr(provider_gateway, "_connect", connect)
+        with pytest.raises(RequestNotCharged):
+            if problem == "route":
+                disabled = Route("openai", "unconfigured", "https://example.invalid/")
+                await _send(_gateway(), route=disabled)
+            else:
+                await _send(_gateway(), "LocalFixtureA0" * 2)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        socket.gaierror("no such host"),
+        ConnectionRefusedError(),
+        ssl.SSLCertVerificationError("untrusted"),
+        TimeoutError(),
+        "private-address",
+        "stalled",
+    ],
+    ids=["dns", "refused", "tls", "socket-timeout", "destination", "stalled"],
+)
+def test_connect_failure_is_not_charged(monkeypatch, failure):
+    async def exercise():
+        async def lookup(*args, **kwargs):
+            if isinstance(failure, socket.gaierror):
+                raise failure
+            address = "10.0.0.7" if failure == "private-address" else "8.8.8.8"
+            return _records(address)
+
+        async def open_connection(*args, **kwargs):
+            if failure == "stalled":
+                await asyncio.sleep(30)
+            raise failure
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", lookup)
+        monkeypatch.setattr(
+            provider_gateway.asyncio, "open_connection", open_connection
+        )
+        with pytest.raises(RequestNotCharged):
+            # Timers closer than the clock resolution fire together.
+            await _send(_gateway(), seconds=2.0)
+
+    asyncio.run(exercise())
+
+
+class FaultyWire(Wire):
+    def __init__(self, fail):
+        super().__init__()
+        self.fail = fail
+
+    def write(self, request):
+        super().write(request)
+        if self.fail == "write":
+            raise ConnectionResetError
+
+    async def drain(self):
+        if self.fail == "drain":
+            raise ConnectionResetError
+
+
+def _exchange(monkeypatch, reply, *, fail=None, ended=True):
+    async def exercise():
+        reader = asyncio.StreamReader()
+        reader.feed_data(reply)
+        if ended:
+            reader.feed_eof()
+        wire = FaultyWire(fail)
+
+        async def connect():
+            return reader, wire
+
+        monkeypatch.setattr(provider_gateway, "_connect", connect)
+        try:
+            await _send(_gateway(), seconds=1.0)
+        finally:
+            assert len(wire.requests) == 1
+            assert wire.closed
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429])
+@pytest.mark.parametrize(
+    "rest",
+    [b"\r\n\r\n", b" Refused\r\nRetry-After: 1\r\n\r\n{}", b" Refused\r\nX-Cut"],
+    ids=["bare", "headers", "truncated-headers"],
+)
+def test_provider_refusal_is_not_charged(monkeypatch, status, rest):
+    with pytest.raises(RequestNotCharged):
+        _exchange(monkeypatch, b"HTTP/1.1 %d" % status + rest)
+
+
+@pytest.mark.parametrize(
+    ("reply", "options"),
+    [
+        (b"HTTP/1.1 400 Bad Request\r\n\r\n", {}),
+        (b"HTTP/1.1 408 Request Timeout\r\n\r\n", {}),
+        (b"HTTP/1.1 500 Internal Server Error\r\n\r\n", {}),
+        (b"HTTP/1.1 503 Service Unavailable\r\n\r\n", {}),
+        (b"HTTP/1.1 4010 Odd\r\n\r\n", {}),
+        (b"HTTP/1.1 401 Unauthorized", {}),
+        (b"", {}),
+        (b"", {"ended": False}),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{", {}),
+        (b"HTTP/1.1 200 OK\r\nX-Fill: " + b"a" * 17_000 + b"\r\n\r\n", {}),
+        (b"", {"fail": "write"}),
+        (b"", {"fail": "drain"}),
+    ],
+    ids=[
+        "400",
+        "408",
+        "500",
+        "503",
+        "four-digits",
+        "partial-status",
+        "closed",
+        "timeout",
+        "truncated-body",
+        "long-headers",
+        "write",
+        "drain",
+    ],
+)
+def test_failure_after_writing_stays_unknown(monkeypatch, reply, options):
+    with pytest.raises((GatewayError, TimeoutError)) as stopped:
+        _exchange(monkeypatch, reply, **options)
+    assert not isinstance(stopped.value, RequestNotCharged)

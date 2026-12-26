@@ -68,6 +68,10 @@ job is excluded from execution claims. The dispatch timestamp, lease version
 and handle remain available. A paused worker, partial request or provider
 response loss can all produce an uncertain outcome.
 
+A caller that knows the provider cannot charge a dispatched job completes it as
+`failed` with zero units instead, which releases the reservation. Replay and the
+judge do this for [these cases](../../../../docs/PROVIDERS.md#failed-calls).
+
 The schema owner's `uncertain-jobs` command lists replay and judge jobs in
 `uncertain` or in `dispatching` with a lease at least one hour past expiry.
 PostgreSQL supplies the clock. `settle-job` previews the verified charge or,

@@ -204,8 +204,8 @@ prose.
 | --- | --- |
 | `dispatching` | The send was committed and has no settlement yet. |
 | `succeeded` | A valid verdict is stored and the cost is settled. |
-| `failed` | The provider reply did not contain the exact verdict, or the schema owner settled a held job using verified spend. The cost is settled and no verdict is kept. |
-| `uncertain` | The request may have reached the provider, or the gateway rejected its reply (a tool call, an oversized response or usage above the bound). The reservation stays held. |
+| `failed` | The provider reply did not contain the exact verdict, the call [could not be charged](../../../../docs/PROVIDERS.md#failed-calls) (zero spend), or the schema owner settled a held job using verified spend. The cost is settled and no verdict is kept. A new key may judge the case again. |
+| `uncertain` | The provider may have charged the request: its answer was lost, had an unexpected status, or was rejected by the gateway (a tool call, an oversized response or usage above the bound). The reservation stays held. |
 
 ### Limits
 
@@ -258,8 +258,8 @@ after that commit does not stop a request in flight.
   model ID and the judge version are stored, not the provider's internal build.
 - Credential detection is pattern based and cannot find every secret.
 - A model refusal returned without text, a content filter stop and a provider
-  error status such as 4xx or 429 also leave the job `uncertain`: the
-  reservation stays held and the case stays blocked. A refusal written as
+  error status other than 401, 403, 404 or 429 also leave the job `uncertain`:
+  the reservation stays held and the case stays blocked. A refusal written as
   ordinary text settles as `failed`.
 - The schema owner can list and settle an [uncertain judge job](../../../../docs/PROVIDERS.md#uncertain-jobs)
   after verifying the charge. Settlement records a failure without a verdict.

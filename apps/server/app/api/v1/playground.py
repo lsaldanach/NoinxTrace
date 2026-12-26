@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.http import ApiError, outcome_unknown, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
-from app.api.v1.paid import cents, price_active, session_live
+from app.api.v1.paid import cents, price_active, session_live, settle_not_charged
 from app.api.v1.read_access import not_found, read_transaction, summary_access
 from app.core.authorization import Action, Credential, is_allowed
 from app.core.ingest_keys import Peppers
@@ -47,7 +47,14 @@ from app.jobs.service import (
 )
 from app.lifecycle_scope import trace_is_live
 from app.pricing import estimate, latest_price
-from app.provider_gateway import MODEL_ID, TIMEOUT_SECONDS, Gateway, GatewayError, Route
+from app.provider_gateway import (
+    MODEL_ID,
+    TIMEOUT_SECONDS,
+    Gateway,
+    GatewayError,
+    RequestNotCharged,
+    Route,
+)
 from app.read.cursors import utc_text
 
 router = APIRouter(prefix="/v1/replay")
@@ -522,6 +529,8 @@ async def _dispatch(
 ) -> None:
     try:
         await _send_and_settle(jobs, lease, gateway, plan, edits, send_deadline)
+    except RequestNotCharged:
+        await settle_not_charged(jobs, lease)
     except (GatewayError, TimeoutError):
         await jobs.mark_uncertain(lease)
     except Exception:  # noqa: BLE001 - any failure leaves the outcome unknown

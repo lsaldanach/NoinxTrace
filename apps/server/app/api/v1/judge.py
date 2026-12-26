@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import datasets
 from app.api.http import ApiError, outcome_unknown, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
-from app.api.v1.paid import cents, price_active, session_live
+from app.api.v1.paid import cents, price_active, session_live, settle_not_charged
 from app.api.v1.read_access import not_found, read_transaction, summary_access
 from app.core.authorization import Action, Credential, is_allowed
 from app.db.admission import EVAL_SUBMIT_SLOTS, AdmissionBusy, held_slot
@@ -60,6 +60,7 @@ from app.provider_gateway import (
     TIMEOUT_SECONDS,
     Gateway,
     GatewayError,
+    RequestNotCharged,
     Route,
 )
 from app.read.cursors import utc_text
@@ -588,6 +589,8 @@ async def _dispatch(
             plan,
             send_deadline,
         )
+    except RequestNotCharged:
+        await settle_not_charged(jobs, lease)
     except (GatewayError, TimeoutError):
         await jobs.mark_uncertain(lease)
     except Exception:  # noqa: BLE001 - any failure leaves the outcome unknown
