@@ -47,7 +47,9 @@ def check_content(value: object) -> None:
         _check_text(value)
     elif isinstance(value, dict):
         for key, child in value.items():
-            if not isinstance(key, str) or _sensitive_key(key):
+            # A flag or an empty field is never a credential, whatever its name.
+            flag = child is None or isinstance(child, bool)
+            if not isinstance(key, str) or (not flag and _sensitive_key(key)):
                 raise ValueError("invalid or sensitive JSON key")
             _check_text(key)
             check_content(child)

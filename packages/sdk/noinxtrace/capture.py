@@ -40,7 +40,20 @@ _SECRET_KEYS = (
     "credential",
     "privatekey",
     "sessionid",
+    "passphrase",
+    "signature",
+    "connectionstring",
+    "accesskey",
+    "cardnumber",
+    "bearer",
+    "authkey",
 )
+# Short names match only a whole word of the key, and the ones that also occur in
+# ordinary field names only as its last word: "user_pin", never "pin_color".
+_SECRET_WORDS = frozenset({"auth", "cvv", "dni", "dsn", "jwt", "oauth", "pwd", "ssn"})
+_SECRET_LAST_WORDS = frozenset({"otp", "pass", "pin", "refresh", "session", "sig"})
+# Separators and camelCase steps: "db_pwd", "userPwd", "APIKey".
+_KEY_WORDS = re.compile(r"[\W_]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _RAW_SOURCE_KEYS = {
     "env",
     "environ",
@@ -63,8 +76,23 @@ _SECRET_TEXT = re.compile(
     r"|\bxox[abprs]-[a-z0-9-]{10,}"
     r"|\bAIza[0-9a-z_-]{35}"
     # Also covers DB_PASSWORD=x and quoted, possibly escaped, JSON keys.
-    r"|(?<![a-z0-9])(?:api[_ -]?key|token|secret|passw(?:or)?d)"
+    r"|(?<![a-z0-9])(?:api[_ -]?key|token|secret|passw(?:or)?d|pwd)"
     r"(?:\\{0,4}[\"'])?[ \t]*[:=][ \t]*\S"
+    # "pass: yes" is a verdict, so "pass" counts only with "=".
+    r"|(?<![a-z0-9])pass(?:\\{0,4}[\"'])?[ \t]*=[ \t]*\S"
+    # Longer names may also end a word: StorageAccountKey=x.
+    r"|(?:passphrase|(?:access|account)[_-]?key(?:[_-]?id)?|x-auth"
+    r"|x-(?:amz|goog)-signature)"
+    r"(?:\\{0,4}[\"'])?[ \t]*[:=][ \t]*\S"
+    # Signed URLs.
+    r"|[?&](?:sig|signature)=[^&\s\"']"
+    # Cookie and Set-Cookie headers carry name=value; the name length is bounded.
+    r"|cookie(?:\\{0,4}[\"'])?[ \t]*:[ \t]*(?:\\{0,4}[\"'])?[^\s=;:,\"']{1,128}="
+    r"|hooks\.slack\.com/(?:services|workflows|triggers)/[a-z0-9_/+-]{10}"
+    r"|\bglpat-[a-z0-9_-]{20}"
+    r"|\b(?:hf|gsk|npm)_[a-z0-9]{20}"
+    r"|\bwhsec_[a-z0-9+/]{16}"
+    r"|\bya29\.[a-z0-9_-]{16}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
     r"|\brk_(?:live|test)_[a-z0-9]{8,}"
     # URL user information with a password; the user name may be empty. Each
@@ -75,6 +103,86 @@ _SECRET_TEXT = re.compile(
     r"[a-z0-9+/]{12,}",
     re.ASCII | re.IGNORECASE,
 )
+# Digits with single spaces or hyphens between them; card numbers are cut from these.
+_DIGIT_RUN = re.compile(r"[0-9]+(?:[ -][0-9]+)*")
+
+
+def _secret_key(key: str) -> bool:
+    words = [word.casefold() for word in _KEY_WORDS.split(key) if word]
+    joined = "".join(words)
+    return (
+        any(part in joined for part in _SECRET_KEYS)
+        or not _SECRET_WORDS.isdisjoint(words)
+        or (bool(words) and words[-1] in _SECRET_LAST_WORDS)
+    )
+
+
+def _luhn(digits: str) -> bool:
+    total = 0
+    for position, digit in enumerate(reversed(digits)):
+        value = int(digit) * (1 + position % 2)
+        total += value - 9 if value > 9 else value
+    return total % 10 == 0
+
+
+def _card_at(groups: list[str], first: int, end: int) -> bool:
+    """Report whether a card number starts at groups[first] and stops before end."""
+    # Networks in common use start with 2 to 6, which also leaves out Unix times.
+    if groups[first][0] not in "23456":
+        return False
+    digits = ""
+    for index in range(first, end):
+        size = len(groups[index])
+        # Written apart, a card opens with four digits and has no group over seven.
+        if index > first and size > 7:
+            break
+        digits += groups[index]
+        if len(digits) > 19:
+            break
+        if len(digits) >= 13 and _luhn(digits):
+            return True
+        if len(groups[first]) != 4 or size < 4:
+            break
+    return False
+
+
+def _in_word(char: str) -> bool:
+    return char.isascii() and char.isalnum()
+
+
+def _has_card(text: str, at_start: bool = False) -> bool:
+    runs = (_DIGIT_RUN.match(text),) if at_start else _DIGIT_RUN.finditer(text)
+    for run in runs:
+        if run is None or run.end() - run.start() < 13:
+            continue
+        start, stop = run.span()
+        groups = run[0].replace("-", " ").split(" ")
+        first, end = 0, len(groups)
+        # A group that touches a letter or a decimal point is part of another token.
+        before = text[max(start - 2, 0) : start]
+        if before and (
+            _in_word(before[-1])
+            or (len(before) == 2 and before[1] == "." and before[0].isdigit())
+        ):
+            first = 1
+        after = text[stop : stop + 2]
+        if after and (
+            _in_word(after[0])
+            or (len(after) == 2 and after[0] == "." and after[1].isdigit())
+        ):
+            end -= 1
+        starts = range(first, min(end, 1) if at_start else end)
+        if any(_card_at(groups, index, end) for index in starts):
+            return True
+    return False
+
+
+def _has_secret(text: str) -> bool:
+    return _SECRET_TEXT.search(text) is not None or _has_card(text)
+
+
+def _starts_with_secret(text: str) -> bool:
+    return _SECRET_TEXT.match(text) is not None or _has_card(text, at_start=True)
 
 
 def _text_size(value: str) -> int | None:
@@ -100,7 +208,7 @@ def _key_size(key: object) -> int | None:
         or normalized in _RAW_SOURCE_KEYS
     ):
         return None
-    if _SECRET_TEXT.search(key):
+    if _has_secret(key):
         return None
     return _text_size(key)
 
@@ -229,7 +337,7 @@ class _Sanitizer:
         size = _text_size(value)
         if size is None:
             return self._skip()
-        if _SECRET_TEXT.search(value):
+        if _has_secret(value):
             return _MASKED
         return value if self._charge(size) else _SKIP
 
@@ -254,7 +362,8 @@ class _Sanitizer:
                 continue
             if not self._charge(size):
                 continue
-            if any(part in _normalize_key(key) for part in _SECRET_KEYS):
+            # A flag or an empty field is never a credential, whatever its name.
+            if item is not None and type(item) is not bool and _secret_key(key):
                 clean = _MASKED
             else:
                 clean = self._visit(item, depth)

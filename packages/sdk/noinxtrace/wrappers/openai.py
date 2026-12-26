@@ -9,9 +9,10 @@ from threading import Lock
 from ..capture import (
     _MAX_ITEMS,
     _MAX_STRING_LENGTH,
-    _SECRET_TEXT,
     CaptureDiagnostics,
     CapturePolicy,
+    _has_secret,
+    _starts_with_secret,
 )
 from ..context import _current_scope, _Scope
 from ..schemas import SpanEvent, build_span
@@ -29,11 +30,7 @@ def _field(record, name):
 
 
 def _model_label(value):
-    if (
-        type(value) is str
-        and _MODEL.fullmatch(value)
-        and not _SECRET_TEXT.search(value)
-    ):
+    if type(value) is str and _MODEL.fullmatch(value) and not _has_secret(value):
         return value
     return None
 
@@ -96,14 +93,14 @@ def _text_parts(content):
         return None
     # Check for credentials split within a word before inserting separators.
     compact = "".join(parts)
-    if _SECRET_TEXT.search(compact):
+    if _has_secret(compact):
         return compact
     # A preceding text part can hide the boundary at the start of a split key.
     offset = 0
     for part in parts[:-1]:
         offset += len(part)
         suffix = compact[offset:]
-        if _SECRET_TEXT.match(suffix):
+        if _starts_with_secret(suffix):
             return suffix
     return _text(" ".join(parts))
 

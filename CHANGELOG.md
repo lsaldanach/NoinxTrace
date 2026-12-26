@@ -35,6 +35,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Changed
 
+- The SDK and the server search filter mask more credential names and token formats, signed URLs, cookie headers, Slack webhooks, payment card numbers and national ID keys. Short names such as `pin` or `auth` match only as whole words, and a boolean or null value is no longer masked or rejected because of its key. Masking is still not a guarantee.
 - The dashboard no longer includes the fixture preview page at `/traces/states`, and it has an icon.
 - The SDK package declares keywords, classifiers and project URLs.
 - Contribution rules, shared-file rules and issue labels are documented in `CONTRIBUTING.md`. `GOVERNANCE.md` states how changes are reviewed and merged while there is one maintainer.

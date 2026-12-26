@@ -79,16 +79,25 @@ with `NOINXTRACE_SEARCH_MAX_CONCURRENT_PER_PROJECT` (1–32).
 * Never projected: `masked` and `omitted` captures, spans without a capture
   envelope, text captured before the opt-in, text of other projects, strings under a
   credential key and strings that match a credential shape. A value is skipped
-  when its nearest object key (casefolded, `_` and `-` removed) contains
-  `password`, `passwd`, `secret`, `token`, `apikey`, `authorization`, `auth`,
-  `cookie`, `credential`, `privatekey` or `sessionid`, and a sensitive key is
-  inherited by everything nested under it. It over-blocks on purpose (`author`
-  contains `auth`). Shapes dropped: provider keys (`sk-`, Stripe `sk_live_`,
-  `sk_test_`, `rk_live_`, Google `AIza…`, AWS `AKIA…`, GitHub and Slack tokens),
-  bearer and `Basic <base64>` credentials, JWTs, private-key headers, URLs with a password
-  in their userinfo (`user:password@` or `:password@`), `password=` pairs and NoinxTrace ingest keys. That
-  filter is a second line, not a guarantee. The opt-in is the control: enable it only for projects
-  whose capture policy is understood.
+  when its nearest object key (case and `_`, `-`, `.`, space ignored) contains
+  `password`, `passwd`, `secret`, `token`, `apikey`, `authorization`, `cookie`,
+  `credential`, `privatekey`, `sessionid`, `passphrase`, `signature`,
+  `connectionstring`, `accesskey`, `cardnumber`, `bearer` or `authkey`, has
+  `auth`, `cvv`, `dni`, `dsn`, `jwt`, `oauth`, `pwd` or `ssn` as a whole word,
+  or ends in the word `otp`, `pass`, `pin`, `refresh`, `session` or `sig` (words
+  are split on separators and camelCase steps, so `author`, `shipping` and
+  `pass_rate` are kept). A sensitive key is inherited by everything nested under
+  it. Shapes dropped: provider keys and
+  tokens (`sk-`, Stripe `sk_live_`, `sk_test_`, `rk_live_`, Google `AIza…` and
+  `ya29.`, AWS `AKIA…`, GitHub, GitLab, Slack, `whsec_`, `hf_`, `gsk_`, `npm_`),
+  bearer and `Basic <base64>` credentials, JWTs, private-key headers, URLs with a
+  password in their userinfo (`user:password@` or `:password@`), assignments such
+  as `password=`, `pwd:`, `pass=` (not `pass:`) or `AccountKey=` with at least six characters, cookie
+  headers, signed URLs, Slack webhook URLs, payment card numbers (Luhn-checked)
+  and NoinxTrace ingest keys. The same checks reject dataset and evaluation
+  content, where a boolean or null value is accepted under any key. That filter is a second line, not a guarantee, and it does not detect
+  names, e-mail addresses, phone numbers or postal addresses. The opt-in is the
+  control: enable it only for projects whose capture policy is understood.
 * A deleted span removes its rows through `ON DELETE CASCADE`. A key query joins
   `spans`, `projects` (opt-in flag) and filters on `project_id`, so a stale row
   still cannot match.

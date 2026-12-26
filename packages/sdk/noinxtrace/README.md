@@ -62,18 +62,44 @@ and decoded text limits separately. Oversized strings, unsupported objects,
 cycles, invalid values and reserved keys are dropped. The sanitizer only
 copies exact built-in types and drops common header and environment fields.
 
-Key matching folds case and ignores underscores and hyphens. A value is masked
-when its key contains `authorization`, `apikey`, `token`, `secret`,
-`password`, `passwd`, `cookie`, `credential`, `privatekey` or `sessionid`.
-Strings matching obvious bearer, Basic, key, token or private-key patterns, or
-a URL with a password in its user information, are masked whole. A fully masked
-value gets a `masked`
-envelope. Partial capture can include `[masked]` placeholders and gets a
-`truncated` envelope if values hit limits or are dropped. An unusable top-level
-value gets `omitted`. Attributes contain only the surviving fields. Masking
-lowers risk and is not a guarantee: free text and arbitrary keys can still
-carry secrets that these patterns miss. Enable capture only for content
-approved for telemetry.
+A value is masked when its key names a credential or identifier. Case and the
+separators `_`, `-`, `.` and space are ignored, and the key may contain
+`authorization`, `apikey`, `token`, `secret`, `password`, `passwd`, `cookie`,
+`credential`, `privatekey`, `sessionid`, `passphrase`, `signature`,
+`connectionstring`, `accesskey`, `cardnumber`, `bearer` or `authkey`. The short
+names count only as a whole word of the key, split on those separators and
+camelCase steps: `auth`, `cvv`, `dni`, `dsn`, `jwt`, `oauth`, `pwd` and `ssn`
+anywhere in it, and `otp`, `pass`, `pin`, `refresh`, `session` and `sig` only as
+its last word. So `userPin` and `x_session` are masked, while `pinned`,
+`pin_color` and `session_count` are kept. `key` and `code` alone are not
+matched. A boolean or null value is never masked because of its key.
+
+A string is masked whole when it contains one of these:
+
+- bearer or Basic credentials, a JWT, a private-key header or a URL with a
+  password in its user information;
+- provider keys and tokens by prefix (among them `sk-`, `AKIA`, `AIza`, `ya29.`,
+  GitHub, GitLab `glpat-`, Slack, Stripe, `whsec_`, `hf_`, `gsk_`, `npm_`) and
+  NoinxTrace ingest keys;
+- assignments such as `password=`, `pwd:`, `passphrase=`, `token:`,
+  `aws_secret_access_key =`, `AccountKey=` and `X-Auth:`, and `pass=` (with `=`
+  only, so `pass: yes` is kept);
+- `Cookie` and `Set-Cookie` headers, signed URLs (`sig=`, `signature=`,
+  `X-Amz-Signature=`) and Slack webhook URLs;
+- a payment card number: 13 to 19 digits starting with 2 to 6 that pass the Luhn
+  check, unbroken or in printed groups separated by spaces or hyphens.
+
+A fully masked value gets a `masked` envelope. Partial capture can include
+`[masked]` placeholders and gets a `truncated` envelope if values hit limits or
+are dropped. An unusable top-level value gets `omitted`. Attributes contain only
+the surviving fields.
+
+Masking lowers risk and is not a guarantee: free text and other key names can
+still carry secrets that these rules miss, and names, e-mail addresses, phone
+numbers and postal addresses are not detected. Some harmless values are masked,
+for example a value under `auth_type` or an unrelated number that passes the
+card check. Enable capture only for content approved for
+telemetry.
 
 Keep one `noinxtrace.capture.CaptureDiagnostics` per SDK instance and pass it
 to `build_span`. On an unexpected sanitizer exception, the builder discards

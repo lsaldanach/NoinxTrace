@@ -7,7 +7,7 @@ from functools import wraps
 from time import monotonic_ns
 from uuid import uuid4
 
-from ..capture import _SECRET_TEXT, MAX_SPAN_TEXT_BYTES, CapturePolicy
+from ..capture import MAX_SPAN_TEXT_BYTES, CapturePolicy, _has_secret
 from ..context import _current_scope, _current_sink, _elapsed_ns, _error_class
 from ..schemas import _metadata_text_size, build_span
 from ..wrappers.openai import _model_label
@@ -81,7 +81,7 @@ class PendingSpan:
             status = "cancelled"
         if error is not None:
             name = _error_class(error)
-            fields["error_class"] = "Exception" if _SECRET_TEXT.search(name) else name
+            fields["error_class"] = "Exception" if _has_secret(name) else name
         if status != "success":
             fields.pop("output", None)
         span = self._build(status, _elapsed_ns(self.started), **fields)

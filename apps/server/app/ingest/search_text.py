@@ -18,64 +18,17 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import Project, SpanSearchText
+from app.ingest.credentials import _sensitive_key, has_credential_shape
 
 MAX_BODY_CHARS = 16_384
 FIELDS = ("input", "output")
 _SEARCHABLE_STATES = frozenset({"captured", "truncated"})
-# A value is skipped when its nearest object key, casefolded with ``_`` and ``-``
-# removed, contains one of these words ("Api-Key", "session_id", "x_AUTH_token").
-# This over-blocks on purpose: "author" contains "auth".
-_SENSITIVE_KEYS = (
-    "password",
-    "passwd",
-    "secret",
-    "token",
-    "apikey",
-    "authorization",
-    "auth",
-    "cookie",
-    "credential",
-    "privatekey",
-    "sessionid",
-)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _MASK_PLACEHOLDER = re.compile(r"\[masked\]", re.IGNORECASE)
-# A second, server-side filter. Masking happens in the SDK and free text can
-# still carry credentials, so obvious credential shapes are dropped whole. This
-# lowers risk and is not a guarantee: the opt-in remains the real control.
-_CREDENTIAL = re.compile(
-    r"""
-    \bnxt_[0-9a-f]{32}_\S+
-    | \bsk-[A-Za-z0-9_-]{16,}
-    | \bbearer\s+[A-Za-z0-9._~+/=-]{16,}
-    | -----BEGIN\ [A-Z\ ]*PRIVATE\ KEY
-    # Check for a word-boundary eyJ only once per base64url run.
-    | (?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?\beyJ[A-Za-z0-9_-]{8})
-      [A-Za-z0-9_-]++\.[A-Za-z0-9_-]{8,}+\.[A-Za-z0-9_-]{8,}
-    | \bAKIA[0-9A-Z]{16}\b
-    | \b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}
-    | \bgithub_pat_[A-Za-z0-9_]{20,}
-    | \bxox[abprs]-[A-Za-z0-9-]{10,}
-    | \b[sr]k_(?:live|test)_[A-Za-z0-9]{8,}
-    | \bAIza[0-9A-Za-z_-]{35}
-    # Check for a valid scheme start once per run of scheme characters.
-    | (?<![a-z0-9+.-])(?=[a-z0-9+.-]*?\b[a-z])
-      [a-z0-9+.-]++://[^\s/:@]*:[^\s/@]+@
-    | \bbasic\s+(?=(?-i:[A-Za-z0-9+/]*(?:[0-9+/]|[a-z][A-Z])))[A-Za-z0-9+/]{12,}={0,2}
-    # The optional quote covers JSON keys, also inside an escaped string.
-    | (?:password|passwd|secret|api[_-]?key|token)(?:\\{0,4}["'])?\s*[:=]\s*\S{6,}
-    """,
-    re.IGNORECASE | re.VERBOSE,
-)
 
 
 class SearchEncrypted(Exception):
     """Text search is not available for a project with capture encryption."""
-
-
-def _sensitive_key(key: str) -> bool:
-    folded = key.casefold().replace("_", "").replace("-", "")
-    return any(word in folded for word in _SENSITIVE_KEYS)
 
 
 def _strings(value) -> Iterable[tuple[str | None, str]]:
@@ -114,7 +67,7 @@ def extract_text(capture: object) -> str | None:
         if key is not None and _sensitive_key(key):
             continue
         text = " ".join(_CONTROL.sub(" ", text).split())
-        if not text or _CREDENTIAL.search(text):
+        if not text or has_credential_shape(text):
             continue
         parts.append(text)
         size += len(text) + 1
@@ -124,16 +77,11 @@ def extract_text(capture: object) -> str | None:
     return body or None
 
 
-def has_credential_shape(text: str) -> bool:
-    """Report whether the text contains an obvious credential shape."""
-    return _CREDENTIAL.search(text) is not None
-
-
 def redact_projected_text(body: str) -> str | None:
     """Drop SDK masked placeholders and recheck the complete, flattened field."""
     body = _MASK_PLACEHOLDER.sub(" ", body)
     body = " ".join(_CONTROL.sub(" ", body).split())
-    return body if body and _CREDENTIAL.search(body) is None else None
+    return body if body and not has_credential_shape(body) else None
 
 
 def _may_have_text(span: dict) -> bool:
