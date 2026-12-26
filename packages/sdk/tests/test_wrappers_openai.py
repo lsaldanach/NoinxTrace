@@ -544,8 +544,17 @@ def test_stream_redacts_credentials_split_across_chunks():
         ("prefix", "sk-synthetic-marker", "suffix"),
         ("prefix", "sk-", "synthetic-marker", "suffix"),
         ("prefix", "Bearer", "synthetic-marker"),
+        ("4111" + "1111", "1111" + "1111"),
+        ("order 5", "4111" + "1111" * 3),
     ],
-    ids=["split-key", "key-after-word", "split-key-after-word", "bearer-after-word"],
+    ids=[
+        "split-key",
+        "key-after-word",
+        "split-key-after-word",
+        "bearer-after-word",
+        "split-card",
+        "card-after-digit",
+    ],
 )
 def test_multipart_capture_masks_credentials_split_across_text_parts(parts):
     sink = init()

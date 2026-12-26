@@ -29,7 +29,8 @@ from app.core.settings import (
 )
 from app.db.admission import AdmissionBusy
 from app.db.models import SpanSearchText
-from app.ingest import search_text
+from app.evaluation.validation import check_content
+from app.ingest import credentials, search_text
 from app.ingest.search_text import MAX_BODY_CHARS, extract_text, search_rows
 from app.main import create_app
 from app.read import search
@@ -305,7 +306,7 @@ def test_projection_skips_values_under_credential_keys():
             "value": {
                 "note": "keep this",
                 "Password": "plain words here",
-                "pass": "kept because the key is not in the list",
+                "passage": "kept because short names match whole words only",
                 "api-key": "two words",
                 "X_Auth_Token": "two words",
                 "headers": {
@@ -323,7 +324,7 @@ def test_projection_skips_values_under_credential_keys():
         }
     )
     assert kept == (
-        "keep this kept because the key is not in the list "
+        "keep this kept because short names match whole words only "
         "kept header text visible item"
     )
     assert extract_text({"state": "captured", "value": ["plain", "list"]}) == (
@@ -398,7 +399,7 @@ def test_projection_keeps_ordinary_prose_near_credential_words(text):
     ],
 )
 def test_credential_detection_preserves_previous_classification(text, detected):
-    assert bool(search_text._CREDENTIAL.search(text)) is detected
+    assert bool(credentials._CREDENTIAL.search(text)) is detected
 
 
 @pytest.mark.parametrize(
@@ -421,6 +422,19 @@ def test_credential_detection_preserves_previous_classification(text, detected):
         pytest.param("", "xoxb-" + "a" * 9 + " ", "", id="slack-token"),
         pytest.param("", "sk_test_" + "a" * 7 + " ", "", id="stripe-key"),
         pytest.param("", "AIza" + "a" * 34 + " ", "", id="google-key"),
+        pytest.param("", "pass ", "", id="short-name"),
+        pytest.param("pwd", "\t ", ";", id="short-name-separator"),
+        pytest.param("", "access_key_id", "", id="access-key-name"),
+        pytest.param("", "?sig=abc ", "", id="signed-url"),
+        pytest.param("", "cookie:", "", id="cookie"),
+        pytest.param("", "cookie: " + "a" * 128 + " ", "", id="cookie-name"),
+        pytest.param("", "hooks.slack.com/services/a.", "", id="slack-webhook"),
+        pytest.param("", "glpat-" + "a" * 19 + " ", "", id="gitlab-token"),
+        pytest.param("", "ya29." + "a" * 15 + " ", "", id="oauth-token"),
+        pytest.param("", "4111 1111 1111 1112 ", "", id="card-checksum"),
+        pytest.param("", "4001 ", "", id="card-groups"),
+        pytest.param("", "1234567890123-", "", id="card-run"),
+        pytest.param("4", "4", "", id="long-number"),
     ],
 )
 def test_credential_scan_is_fast_on_256_kib_near_misses(prefix, repeat, suffix):
@@ -430,10 +444,45 @@ def test_credential_scan_is_fast_on_256_kib_near_misses(prefix, repeat, suffix):
         padding = (repeat * (width // len(repeat) + 1))[:width]
         text = prefix + padding + suffix
         started = process_time()
-        matched = bool(search_text._CREDENTIAL.search(text))
+        matched = credentials.has_credential_shape(text)
         elapsed = process_time() - started
         assert not matched
         assert elapsed < ceiling, f"{kib} KiB took {elapsed:.3f} CPU seconds"
+
+
+def test_projection_drops_everyday_credential_names_and_card_numbers():
+    card = "4111 " + "1111 " * 2 + "1111"
+    value = {
+        "DB_PWD": "plain words",
+        "userPin": "plain words",
+        "connection_string": "plain words",
+        "a": card,
+        "b": "Cookie: " + "sid=synthetic",
+        "c": "pass=" + "synthetic-value",
+        "passage": "kept one",
+        "author": "kept two",
+        "shipping": "kept three",
+        "order": "4111" + "1111" * 2 + "1112",
+        "pass_rate": "kept four",
+        "verdict": "pass: completed",
+    }
+    assert extract_text({"state": "captured", "value": value}) == (
+        f"kept one kept two kept three {value['order']} kept four pass: completed"
+    )
+
+
+def test_evaluation_content_accepts_flags_and_rates_under_short_names():
+    for value in (
+        {"pass": True},
+        {"pass_rate": 0.9},
+        {"session_count": 3},
+        {"password": None},
+        [{"auth": False}],
+    ):
+        check_content(value)
+    for value in ({"pass": "words"}, {"user_pin": 1234}, {"password": {"a": True}}):
+        with pytest.raises(ValueError, match="sensitive JSON key"):
+            check_content(value)
 
 
 class OptInSession:

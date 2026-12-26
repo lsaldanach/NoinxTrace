@@ -57,7 +57,6 @@ SENSITIVE = (
     "token",
     "apikey",
     "authorization",
-    "auth",
     "cookie",
     "credential",
     "privatekey",

@@ -3,7 +3,7 @@
 from contextlib import suppress
 from re import compile
 
-from ..capture import _MAX_ITEMS, _MAX_STRING_LENGTH, _SECRET_TEXT
+from ..capture import _MAX_ITEMS, _MAX_STRING_LENGTH, _has_secret
 from .openai import (
     _MAX_TOKENS,
     _OVERSIZED_TEXT,
@@ -71,11 +71,7 @@ class _ProviderSpan(_ModelSpan):
     def _record_tool(self, key, tool):
         name = _field(tool, "name") if self._include_tool_names else None
         label = None
-        if (
-            type(name) is str
-            and _TOOL_NAME.fullmatch(name)
-            and not _SECRET_TEXT.search(name)
-        ):
+        if type(name) is str and _TOOL_NAME.fullmatch(name) and not _has_secret(name):
             label = name
         if key in self._tool_calls:
             if label is not None:
