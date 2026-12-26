@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 import atheris
@@ -14,6 +15,8 @@ with atheris.instrument_imports(include=["app"]):
     from app.ingest.validation import validate_batch
 
 FIXTURES = Path(__file__).resolve().parents[3] / "docs" / "contracts" / "v1"
+# A fixed server clock, so a saved input always replays the same way.
+NOW = datetime(2027, 1, 1, tzinfo=UTC)
 # The statuses, codes and pointers that the v1 contract allows for this path.
 ERRORS = {
     (400, "malformed_json"),
@@ -45,7 +48,7 @@ def test_one_input(data: bytes) -> None:
     if len(encoded) <= MAX_BODY_BYTES:
         assert decode(encoded) == value
     try:
-        batch = validate_batch(value)
+        batch = validate_batch(value, now=NOW)
     except IngestError as error:
         check_error(error)
         return

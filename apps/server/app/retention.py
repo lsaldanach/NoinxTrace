@@ -311,6 +311,19 @@ async def _traces(db, project_id, cutoff, limit):
         .limit(1)
     )
     if trace_id is None:
+        # A client clock ahead of the server never reaches the cutoff, so such
+        # a trace ages from its last write. The stable clock keeps the index.
+        trace_id = await db.scalar(
+            sa.select(Trace.trace_id)
+            .where(
+                Trace.project_id == project_id,
+                Trace.started_at > sa.func.statement_timestamp(),
+                Trace.updated_at < cutoff,
+            )
+            .order_by(Trace.started_at, Trace.trace_id)
+            .limit(1)
+        )
+    if trace_id is None:
         return 0
     await db.execute(
         insert(TraceDeletion)

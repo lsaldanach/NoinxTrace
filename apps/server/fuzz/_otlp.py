@@ -1,6 +1,7 @@
 """Shared OTLP properties: documented errors and a valid native mapping."""
 
 import json
+from datetime import UTC, datetime
 
 from app.ingest.decode import decode
 from app.ingest.errors import IngestError
@@ -15,6 +16,10 @@ ERRORS = {
 }
 
 
+# A fixed server clock, so a saved input always replays the same way.
+NOW = datetime(2027, 1, 1, tzinfo=UTC)
+
+
 def check_error(error: IngestError) -> None:
     assert (error.status, error.code) in ERRORS, (error.status, error.code)
 
@@ -23,7 +28,7 @@ def check_mapping(data: object, *, protobuf: bool) -> None:
     """Map decoded OTLP the way the route does and check what would be stored."""
     try:
         mapped = map_batch(data, protobuf=protobuf)
-        batch = validate_batch(mapped)
+        batch = validate_batch(mapped, now=NOW)
     except IngestError as error:
         check_error(error)
         return
@@ -33,4 +38,4 @@ def check_mapping(data: object, *, protobuf: bool) -> None:
             assert span.get(field, {"state": "masked"}) == {"state": "masked"}
     # A native client could send the accepted batch, within the same limits.
     encoded = json.dumps(mapped, ensure_ascii=False, separators=(",", ":")).encode()
-    assert validate_batch(decode(encoded)) == batch
+    assert validate_batch(decode(encoded), now=NOW) == batch

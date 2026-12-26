@@ -251,7 +251,7 @@ With Compose, prefix it with `docker compose run --rm --no-deps migrate`. `--day
 
 | Class | Recommended starting days (minimum) | Age from | Removes |
 | --- | --- | --- | --- |
-| `traces` | 30 (1) | Trace start | Trace, spans, search text, usage estimates, replay jobs and results, captured dataset snapshots, and every evaluation run on a revision that captured from the trace, with its judge verdicts and settled judge jobs |
+| `traces` | 30 (1) | Trace start, or the last stored span for a start still in the future | Trace, spans, search text, usage estimates, replay jobs and results, captured dataset snapshots, and every evaluation run on a revision that captured from the trace, with its judge verdicts and settled judge jobs |
 | `deletions` | none | — | The same, for traces marked through the API or by restore reconciliation |
 | `datasets` | 90 (1) | Revision creation | Revision, cases, snapshots and its evaluation runs (with their judge verdicts and settled judge jobs), then datasets left without revisions |
 | `evaluations` | 30 (1) | Run creation | Run, outputs, results, summary, job, judge verdicts and settled judge jobs, but never a run that another run still uses as its baseline |
@@ -269,7 +269,9 @@ Each batch is one transaction that holds the project's lifecycle lock, so ingest
 
 **Late delivery.** Spans of a marked trace, spans already deleted and spans that started before the trace boundary are acknowledged, discarded and counted as `duplicates`, so the rest of the batch is stored. The `noinxtrace_ingest_discarded_spans_total` metric counts them: watch it, because a client with a slow clock loses data this way. The same span ID twice in one batch with different content is still `409 span_conflict`.
 
-**Exception after `markers`.** Once a deletion marker is purged, only the age boundary blocks that trace. A span of it whose `started_at` is at or after the boundary is accepted again, for example one stamped in the future by a wrong client clock: ingestion does not reject future timestamps.
+**Exception after `markers`.** Once a deletion marker is purged, only the age boundary blocks that trace. A span of it whose `started_at` is at or after the boundary is accepted again. Ingestion rejects a `started_at` more than 24 hours ahead of the server clock, so a wrong client clock cannot stamp a span further into the future than that.
+
+**Future starts.** A trace whose start is still ahead of the database clock never becomes older than the boundary. A `traces` run also expires it once its last stored span is older than the boundary. Until that run marks it, it stays readable by ID and in a matching time window.
 
 **Local seed.** After a seeded trace is deleted or expired, running the seed again on the same database stops with `HTTP 409`. Seed an empty database instead.
 
