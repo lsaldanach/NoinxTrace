@@ -37,19 +37,15 @@ uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 ```
 
-For the full test suite, start a fresh, disposable PostgreSQL 16 container on a trusted development machine. This instance uses passwordless test authentication and binds its published port to loopback. Use it only for synthetic tests. Wait for `pg_isready` to report that the server is accepting connections before running pytest.
+For the full test suite, run this from the repository root on a trusted development machine with Docker and uv:
 
 ```sh
-docker run --rm -d --name noinxtrace-test-db -p 127.0.0.1:55432:5432 \
-  -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16
-docker exec noinxtrace-test-db pg_isready -h 127.0.0.1 -U postgres
-export NOINXTRACE_TEST_DATABASE_URL=postgresql+asyncpg://postgres@127.0.0.1:55432/postgres
-uv run --no-sync pytest
-unset NOINXTRACE_TEST_DATABASE_URL
-docker stop noinxtrace-test-db
+make test-server
 ```
 
-The fixture requires a loopback `postgresql+asyncpg` URL without query options and creates and drops databases. With `NOINXTRACE_TEST_DATABASE_URL` unset, database tests skip. See the [server guide](apps/server/README.md) for running the API.
+It syncs the server environment, starts a disposable PostgreSQL 16 container from the image the local stack pins, waits for it, runs pytest and removes the container, also after a failure or Ctrl+C. The database uses passwordless test authentication on a loopback port, so use it only for synthetic tests. Docker picks a free port unless `TEST_DB_PORT` is set. Without Make, or to pass pytest options, run `sh scripts/test_server.sh`, for example `sh scripts/test_server.sh tests/db -x`.
+
+The tests create and drop databases. With `NOINXTRACE_TEST_DATABASE_URL` unset, a direct `uv run --no-sync pytest` skips the database tests. See the [server guide](apps/server/README.md) for running the API.
 
 ### Dashboard
 

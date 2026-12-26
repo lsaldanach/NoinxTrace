@@ -35,7 +35,20 @@ Keep the local secrets directory with the database backup under restricted acces
 Losing a database credential requires recovery or rotation. Losing the pepper
 means existing ingest keys need to be reissued.
 
-Export the same UID and GID for direct Compose commands in every shell:
+After `make up` succeeds, create the first administrator. Create a unique password
+in a password manager and enter it at the two hidden prompts in a private
+terminal.
+
+```sh
+make admin
+```
+
+The user is `local-admin` and the project is `Local traces`. Override them with
+`make admin ADMIN=<name> PROJECT='<project name>'`. Make expands `$` in these
+values, so write a literal dollar sign as `$$`.
+
+The Make targets set the UID and GID. For direct Compose commands, export them in
+every shell. Without Make, this creates the administrator:
 
 ```sh
 export NOINXTRACE_UID="$(id -u)" NOINXTRACE_GID="$(id -g)"
@@ -43,12 +56,11 @@ docker compose run --rm -it --no-deps migrate python -m app.cli bootstrap \
   --username local-admin --project-name 'Local traces'
 ```
 
-After `make up` succeeds, create a unique password in a password manager and
-enter it at the two hidden prompts in a private terminal. Retrieve it later from
-the password manager for sign-in. Compose may retain container output, so keep `--generate-password`
-off this command. That flag requires a TTY and prints the password; the hidden
-prompts keep it out of the command line, files and container output. To replace
-it and expire existing sessions, use the same interactive command with
+Retrieve the password later from the password manager for sign-in. Compose may
+retain container output, so keep `--generate-password` off this command. That
+flag requires a TTY and prints the password; the hidden prompts keep it out of
+the command line, files and container output. To replace it and expire existing
+sessions, use the same interactive command with
 `set-password --username local-admin` in place of `bootstrap` and its options.
 
 ## Operation and verification
@@ -56,6 +68,7 @@ it and expire existing sessions, use the same interactive command with
 Use the [provider guide](PROVIDERS.md) to configure optional replay and
 judging on the single-API stack.
 
+- `make ps` shows the state of the containers, including stopped ones.
 - `make logs` follows database, migration and application logs.
 - `make test` runs the offline Compose checks and builds the server and dashboard
   test targets. It needs BuildKit: the server test target reads `docs/` through a
@@ -76,7 +89,7 @@ Compose from starting the API. The dashboard in turn waits for `/readyz` to
 succeed. With direct Compose commands, stop the API and dashboard before starting
 an upgrade because dependency conditions only gate container startup.
 
-If startup fails, inspect `docker compose ps -a` and `docker compose logs db migrate`.
+If startup fails, inspect `make ps` and `make logs`.
 Fix the error, then rerun `make up`. A failed grant step can be retried after a
 successful Alembic upgrade. If first-time PostgreSQL initialization failed after
 creating its data directory, it will skip its init script on restart. Inspect the
