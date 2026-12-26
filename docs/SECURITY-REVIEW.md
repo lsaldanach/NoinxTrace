@@ -83,6 +83,19 @@ npm ci --ignore-scripts && npm run build && npm test
 
 The marker check is meaningful only when server-only settings are set, for the build, to values containing `SYNTHETIC-BUILD-MARKER`. The web job in CI sets them for its build step. Without them the marker scan passes without testing anything. The dashboard reads none of these settings today, so the scan is a guard against regression and not evidence about current behavior.
 
+## Changes after this review
+
+These changes touch reviewed boundaries and came later. They have their own tests, but they are not part of the evidence above. Include them in the review that precedes sign-off.
+
+| Change | Where to look |
+| --- | --- |
+| Host commands for projects, accounts and roles, with protection of the last enabled administrator | [Accounts and projects](../apps/server/README.md#accounts-and-projects), `db/test_accounts_db.py` |
+| Signed device cookie that gives a known browser its own login budget | [Dashboard sessions](../apps/server/app/core/README.md#dashboard-sessions), `test_device_cookie.py`, `db/test_auth_http.py` |
+| Wider credential filter in the SDK and the search projection | [Capture policy](../packages/sdk/noinxtrace/README.md#capture-policy), `scripts/test_masking_parity.py` |
+| Rejection of spans dated more than 24 hours ahead, and expiry of stored ones | [Contracts](CONTRACTS.md), `db/test_retention_db.py` |
+| Zero-spend settlement of provider calls that cannot have been charged | [Failed calls](PROVIDERS.md#failed-calls), `db/test_replay_db.py`, `db/test_judge_db.py` |
+| SDK export configured from environment variables | [Export spans](../packages/sdk/noinxtrace/README.md#export-spans), `packages/sdk/tests/test_environment.py` |
+
 ## Not covered
 
 - Server and proxy access logs. The tests call the application directly. [HARDENING.md](HARDENING.md) describes their settings.
@@ -95,7 +108,7 @@ The marker check is meaningful only when server-only settings are set, for the b
 - The host administrator and database operator are trusted. A compromised host can read stored content. See [THREAT-MODEL.md](THREAT-MODEL.md) and [ENCRYPTION.md](ENCRYPTION.md).
 - Credential filtering of search and replay text lowers risk and is not a guarantee.
 - Not every route that reads a request body puts its own time limit on reading it. The recommended reverse proxy settings ([HARDENING.md](HARDENING.md)) cover this; a deployment without them does not have that protection.
-- Login limits use the connection address, which the dashboard hop hides ([HARDENING.md](HARDENING.md)).
+- Login limits use the connection address, which the dashboard hop hides ([HARDENING.md](HARDENING.md)). Update: browsers that signed in before now have their own budget; new ones still share it.
 - Reliability defects known from recovery testing: while PostgreSQL is down, some reads answer `500` instead of `503`; an evaluation run accepted just before an outage can stay `running` long after recovery ([capacity report](CAPACITY.md#findings)). Update: NT-48 has since corrected the `500` on reads; this note is not part of the reviewed evidence.
 
 ## Controls added after the review
