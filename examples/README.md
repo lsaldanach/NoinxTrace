@@ -41,7 +41,7 @@ By default the server keeps only the state, not the text.
 ## Real provider call
 
 `01_basic_openai.py --live` makes one real call. It needs `OPENAI_MODEL`, the
-optional OpenAI v1 package and your own `OPENAI_API_KEY` in the environment. It
+optional OpenAI package and your own `OPENAI_API_KEY` in the environment. It
 refuses `OPENAI_BASE_URL` (or `OPENAI_API_BASE`) unless it is
 `https://api.openai.com`, so the key cannot be sent to another address. It
 spends provider credits, reads the key only through the OpenAI client and never

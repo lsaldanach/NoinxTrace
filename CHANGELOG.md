@@ -39,6 +39,7 @@ There are no releases yet. Everything below is unreleased.
 ### Changed
 
 - The SDK and the server search filter mask more credential names and token formats, signed URLs, cookie headers, Slack webhooks, payment card numbers and national ID keys. Short names such as `pin` or `auth` match only as whole words, and a boolean or null value is no longer masked or rejected because of its key. Masking is still not a guarantee.
+- The provider adapters are tested with the real client packages against a local server and document their ranges: `openai>=1,<4` (previously `<2`), `anthropic>=0.26,<3` and `ollama>=0.4,<0.7`.
 - `make` without a target lists the targets instead of starting the stack. Use `make up`.
 - The dashboard no longer includes the fixture preview page at `/traces/states`, and it has an icon.
 - The SDK package declares keywords, classifiers and project URLs.
