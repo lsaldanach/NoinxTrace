@@ -60,6 +60,33 @@ one project; `--disable` deletes that project's stored search text. See
 For settings see
 [Runtime boundaries](app/core/README.md#dashboard-sessions).
 
+### Accounts and projects
+
+After `bootstrap`, the host administers further accounts with the same
+schema-owner URL. There are no HTTP routes for this.
+
+```sh
+uv run --no-sync python -m app.cli create-project --name <name> --admin <username>
+uv run --no-sync python -m app.cli add-user --username <name> --project-id <uuid> --role viewer
+uv run --no-sync python -m app.cli set-role --username <name> --project-id <uuid> --role operator
+uv run --no-sync python -m app.cli remove-member --username <name> --project-id <uuid>
+uv run --no-sync python -m app.cli disable-user --username <name>
+uv run --no-sync python -m app.cli enable-user --username <name>
+uv run --no-sync python -m app.cli users
+```
+
+- `create-project` needs an existing, enabled account and prints the project ID.
+- `add-user` creates the account and its membership in one transaction. It reads
+  the password like `bootstrap`, and accepts `--generate-password`.
+- `set-role` adds an existing account to a project or changes its role. Roles
+  are read on every request, so a change applies to the next one.
+- `disable-user` also ends every session of the account. `enable-user` does not
+  restore them.
+- `users` lists accounts, whether they are enabled and their project roles.
+
+Removing, demoting or disabling the last enabled administrator of a project is
+refused. Usernames are matched without regard to case.
+
 ## Behind a reverse proxy
 
 For the single-host Compose setup, see the [operator hardening guide](../../docs/HARDENING.md#1-expose-the-stack-through-a-tls-reverse-proxy).

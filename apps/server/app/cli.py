@@ -4,6 +4,8 @@ Run them on the host as ``python -m app.cli <command>``, with
 ``NOINXTRACE_DATABASE_URL`` set to the schema owner.
 The password is typed at a hidden prompt or generated and printed once to the
 terminal. It never appears in arguments, the environment, files or logs.
+``create-project``, ``add-user``, ``set-role``, ``remove-member``,
+``disable-user``, ``enable-user`` and ``users`` administer accounts.
 ``set-search`` switches the opt-in text projection of one project.
 ``projects`` lists project metadata; ``set-budget``, ``set-replay`` and
 ``set-judge`` manage provider policy.
@@ -36,11 +38,19 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import encryption, pricing, project_policy
 from app.core import ingest_keys
+from app.core.authorization import Role
 from app.core.bootstrap import (
     BootstrapError,
+    add_user,
     create_first_administrator,
+    create_project,
+    disable_user,
+    enable_user,
     generate_password,
+    list_users,
+    remove_member,
     set_password,
+    set_role,
 )
 from app.core.crypto import load_keyring
 from app.core.passwords import PasswordPolicyError, PasswordService
@@ -69,6 +79,15 @@ ACTIVATION_WARNING = (
 PROVIDER_WARNING = "Approved requests will send project content to the provider."
 PROJECT_COMMANDS = ("projects", "set-budget", "set-replay", "set-judge")
 PRICE_COMMANDS = ("prices", "set-price")
+# add-user is not listed: it reads a password, like bootstrap and set-password.
+ACCOUNT_COMMANDS = (
+    "create-project",
+    "set-role",
+    "remove-member",
+    "disable-user",
+    "enable-user",
+    "users",
+)
 SETTLEMENT_COMMANDS = ("uncertain-jobs", "settle-job")
 UNCERTAIN_JOB_LIMIT = 100
 
@@ -154,6 +173,34 @@ def _parser() -> argparse.ArgumentParser:
     reset = commands.add_parser("set-password", help="replace a password")
     reset.add_argument("--username", required=True)
     reset.add_argument("--generate-password", action="store_true")
+    project = commands.add_parser(
+        "create-project", help="create a project for an existing account"
+    )
+    project.add_argument("--name", required=True)
+    project.add_argument("--admin", required=True, metavar="USERNAME")
+    member = commands.add_parser("add-user", help="create an account in a project")
+    member.add_argument("--username", required=True)
+    member.add_argument("--project-id", required=True, type=_project_id)
+    member.add_argument("--role", required=True, choices=[r.value for r in Role])
+    member.add_argument("--generate-password", action="store_true")
+    role = commands.add_parser(
+        "set-role", help="add an existing account to a project or change its role"
+    )
+    role.add_argument("--username", required=True)
+    role.add_argument("--project-id", required=True, type=_project_id)
+    role.add_argument("--role", required=True, choices=[r.value for r in Role])
+    removal = commands.add_parser(
+        "remove-member", help="remove an account from a project"
+    )
+    removal.add_argument("--username", required=True)
+    removal.add_argument("--project-id", required=True, type=_project_id)
+    disable = commands.add_parser(
+        "disable-user", help="disable an account and end its sessions"
+    )
+    disable.add_argument("--username", required=True)
+    enable = commands.add_parser("enable-user", help="enable a disabled account")
+    enable.add_argument("--username", required=True)
+    commands.add_parser("users", help="list accounts, their state and project roles")
     search = commands.add_parser(
         "set-search",
         help="enable or disable the prompt and response text search of a project",
@@ -340,6 +387,16 @@ async def _run(args: argparse.Namespace, password: str, generated: bool) -> None
                 project_name=args.project_name,
             )
             print(f"Created administrator {args.username.strip().lower()}.")
+        elif args.command == "add-user":
+            await add_user(
+                factory,
+                passwords,
+                username=args.username,
+                password=password,
+                project_id=args.project_id,
+                role=Role(args.role),
+            )
+            print(f"Created {args.role} {args.username.strip().lower()}.")
         else:
             await set_password(
                 factory, passwords, username=args.username, password=password
@@ -349,6 +406,58 @@ async def _run(args: argparse.Namespace, password: str, generated: bool) -> None
             print(f"Password (shown once, store it now): {password}")
     finally:
         await engine.dispose()
+
+
+def _printable(value: object) -> str:
+    return "".join(c if c.isprintable() else " " for c in str(value))
+
+
+async def _run_accounts(args: argparse.Namespace) -> None:
+    engine = create_database_engine()
+    factory = create_session_factory(engine)
+    try:
+        if args.command == "users":
+            rows = await list_users(factory)
+            lines = ["Username\tState\tProject ID\tProject\tRole"]
+            lines += [
+                "\t".join(
+                    _printable(field)
+                    for field in (
+                        row.username,
+                        "disabled" if row.disabled else "enabled",
+                        row.project_id or "-",
+                        row.project_name or "-",
+                        row.role or "-",
+                    )
+                )
+                for row in rows
+            ]
+        elif args.command == "create-project":
+            project_id = await create_project(factory, name=args.name, admin=args.admin)
+            lines = [f"Created project {project_id}."]
+        elif args.command == "set-role":
+            await set_role(
+                factory,
+                username=args.username,
+                project_id=args.project_id,
+                role=Role(args.role),
+            )
+            lines = [f"Role set to {args.role}."]
+        elif args.command == "remove-member":
+            await remove_member(
+                factory, username=args.username, project_id=args.project_id
+            )
+            lines = ["Membership removed."]
+        elif args.command == "disable-user":
+            await disable_user(factory, username=args.username)
+            lines = ["Account disabled and every session of that account ended."]
+        else:
+            await enable_user(factory, username=args.username)
+            lines = ["Account enabled."]
+    finally:
+        await engine.dispose()
+    for line in lines:
+        print(line)
 
 
 async def _run_search(args: argparse.Namespace) -> None:
@@ -698,6 +807,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             asyncio.run(_run_search(args))
         elif args.command in PROJECT_COMMANDS:
             asyncio.run(_run_projects(args))
+        elif args.command in ACCOUNT_COMMANDS:
+            asyncio.run(_run_accounts(args))
         elif args.command in PRICE_COMMANDS:
             asyncio.run(_run_prices(args))
         elif args.command in SETTLEMENT_COMMANDS:
@@ -739,7 +850,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "smaller --batch-size if it repeats"
             )
         elif (
-            args.command in (*PROJECT_COMMANDS, *PRICE_COMMANDS)
+            args.command
+            in (*PROJECT_COMMANDS, *PRICE_COMMANDS, *ACCOUNT_COMMANDS, "add-user")
             and getattr(getattr(error, "orig", None), "sqlstate", None) == "42501"
         ):
             message = "Run this command with the schema owner database role"

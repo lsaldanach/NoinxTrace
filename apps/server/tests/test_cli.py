@@ -287,9 +287,12 @@ def test_settlement_uses_owner_connection_and_hides_connection_errors(
     assert capsys.readouterr().err == "error: database unavailable (SQLAlchemyError)\n"
 
 
-@pytest.fixture(params=["bootstrap", "set-password"])
+@pytest.fixture(params=["bootstrap", "set-password", "add-user"])
 def command(request):
     args = [request.param, "--username", "first-admin", "--generate-password"]
+    if request.param == "add-user":
+        args += ["--project-id", PROJECT_ID, "--role", "viewer"]
+        return args, "add_user"
     if request.param == "bootstrap":
         return [
             *args,
@@ -411,3 +414,58 @@ def test_revoke_key_refuses_a_damaged_public_id(public_id, capsys):
     error = capsys.readouterr().err
     assert "32 lowercase hexadecimal digits" in error
     assert public_id.strip() not in error
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["add-user", "--username", "a", "--project-id", PROJECT_ID, "--role", "owner"],
+        ["add-user", "--username", "a", "--project-id", "x", "--role", "viewer"],
+        ["set-role", "--username", "a", "--project-id", PROJECT_ID],
+        ["remove-member", "--username", "a"],
+        ["create-project", "--name", "p"],
+        ["set-password", "--username", "a", "--password", "x"],
+        [
+            "add-user",
+            "--username",
+            "a",
+            "--project-id",
+            PROJECT_ID,
+            "--role",
+            "viewer",
+            "--password",
+            "x",
+        ],
+    ],
+)
+def test_account_commands_reject_bad_arguments_before_connecting(argv, monkeypatch):
+    engine = Mock()
+    monkeypatch.setattr(cli, "create_database_engine", engine)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(argv)
+    assert stopped.value.code == 2
+    engine.assert_not_called()
+
+
+def test_add_user_reads_the_password_twice_at_a_hidden_prompt(monkeypatch, capsys):
+    operation = AsyncMock()
+    monkeypatch.setattr(cli, "add_user", operation)
+    monkeypatch.setattr(cli, "load_password_settings", PasswordSettings)
+    monkeypatch.setattr(
+        cli, "create_database_engine", lambda: SimpleNamespace(dispose=AsyncMock())
+    )
+    monkeypatch.setattr(cli, "create_session_factory", lambda engine: None)
+    prompts = []
+
+    def answer(prompt=""):
+        prompts.append(prompt)
+        return GENERATED_PASSWORD
+
+    monkeypatch.setattr(cli.getpass, "getpass", answer)
+    argv = ["add-user", "--username", "New-User", "--project-id", PROJECT_ID]
+    assert cli.main([*argv, "--role", "operator"]) == 0
+    assert prompts == ["Password: ", "Repeat password: "]
+    assert operation.await_args.kwargs["password"] == GENERATED_PASSWORD
+    output = capsys.readouterr()
+    assert output.out == "Created operator new-user.\n"
+    assert GENERATED_PASSWORD not in output.out + output.err
