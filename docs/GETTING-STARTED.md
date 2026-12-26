@@ -168,6 +168,7 @@ contain delivery status without trace content or credentials.
 | Create reports an unknown outcome, or the terminal closes before it finishes | Run `make keys` for the selected project before trying again. Revoke an orphaned key by public ID. |
 | Ingestion gets 401 or 403, or `suspended` is true | Check that the key belongs to this stack and is active in `make keys`. After fixing it, shut down the old exporter and initialize a new one. |
 | No trace or fewer spans than expected | Check the selected project and time filter. Inspect `acked_spans`, `dropped_queue_full` and `dropped_shutdown`. Call `shutdown()` at process exit to drain the queue within its deadline. |
+| Ingestion gets 422 and `failed_invalid_batch` rises | Check the clock of the traced machine. A span that starts more than 24 hours ahead of the server is rejected with its whole batch, which the SDK drops without retrying (`dropped_rejected`). Correct the clock and send new spans. |
 | Spans arrive without prompt text | Check both opt-ins above and send a new trace. |
 
 ## Stop, update or delete data

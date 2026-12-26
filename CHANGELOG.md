@@ -49,6 +49,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Fixed
 
+- Ingestion rejects spans that start more than 24 hours ahead of the server clock (`422 invalid_batch`), and trace retention expires stored traces dated in the future once their last span is older than the policy.
 - Request and pool wait metrics use a high-resolution clock, so short durations are no longer recorded as zero on Windows.
 - `make test` builds the server test target again: the tests could not find `docs/` inside the image. CI now runs it.
 - An evaluation run retries after its lease expires when the database becomes unavailable during scoring, instead of ending as `error` at the first attempt (NT-49).

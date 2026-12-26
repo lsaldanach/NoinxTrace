@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.ingest.errors import IngestError, invalid_batch
@@ -14,6 +14,8 @@ _STARTED_AT = re.compile(
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _ERROR_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}")
 _DURATION_MAX = 86_400_000_000_000
+# A wall clock set further ahead than this is wrong, and expiry compares it.
+_MAX_AHEAD = timedelta(hours=24)
 _RESERVED_PREFIXES = (
     "project",
     "tenant",
@@ -123,7 +125,7 @@ def started_at(value: str) -> datetime:
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%f%z")
 
 
-def _span(span, index: int) -> None:
+def _span(span, index: int, latest: datetime) -> None:
     _record(span, _SPAN_REQUIRED, _SPAN_OPTIONAL)
     parent = span["parent_span_id"]
     if (
@@ -166,9 +168,11 @@ def _span(span, index: int) -> None:
     if not isinstance(stamp, str) or not _STARTED_AT.fullmatch(stamp):
         raise invalid_batch(f"{path}/started_at")
     try:
-        started_at(stamp)
+        parsed = started_at(stamp)
     except ValueError:
         raise invalid_batch(f"{path}/started_at") from None
+    if parsed > latest:
+        raise invalid_batch(f"{path}/started_at")
     _events(span.get("events", []), span["duration_ns"], path)
 
 
@@ -190,7 +194,8 @@ def _events(events, duration: int, path: str) -> None:
         previous = offset
 
 
-def validate_batch(value) -> Batch:
+def validate_batch(value, *, now: datetime | None = None) -> Batch:
+    """Check one batch against the v1 rules. ``now`` is the server clock."""
     if not isinstance(value, dict) or type(value.get("schema_version")) is not int:
         raise invalid_batch("/schema_version")
     if value["schema_version"] != 1:
@@ -203,6 +208,7 @@ def validate_batch(value) -> Batch:
         or not 1 <= len(spans) <= 100
     ):
         raise invalid_batch()
+    latest = (now or datetime.now(UTC)) + _MAX_AHEAD
     for index, span in enumerate(spans):
-        _span(span, index)
+        _span(span, index, latest)
     return Batch(value["batch_id"], spans)

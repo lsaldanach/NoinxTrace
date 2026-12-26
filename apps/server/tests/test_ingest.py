@@ -18,8 +18,11 @@ from app.api.v1.ingest import get_quota
 from app.core.settings import SettingsError, load_auth_settings
 from app.ingest import storage
 from app.ingest.decode import MAX_BODY_BYTES, MAX_TEXT_BYTES
+from app.ingest.errors import IngestError
 from app.ingest.quota import TOKEN, available_units
 from app.ingest.search_text import search_rows
+from app.ingest.validation import validate_batch
+from app.read.cursors import utc_text
 
 FIXTURES = (
     Path(__file__).resolve().parents[3] / "docs" / "contracts" / "v1" / "fixtures"
@@ -646,3 +649,29 @@ def test_only_new_captured_text_is_offered_to_the_search_projection(endpoint):
     # An identical retry adds no rows: nothing new was accepted.
     assert client.post(PATH, json=batch).json()["duplicates"] == 2
     assert len(db.search_rows) == 2
+
+
+def test_start_may_lead_the_server_clock_by_one_day_at_most():
+    batch = json.loads(fixture_bytes())
+    now = datetime(2027, 3, 1, 12, tzinfo=UTC)
+    limit = now + timedelta(hours=24)
+    batch["spans"][1]["started_at"] = utc_text(limit)
+    assert validate_batch(batch, now=now).spans == batch["spans"]
+
+    batch["spans"][1]["started_at"] = utc_text(limit + timedelta(microseconds=1))
+    with pytest.raises(IngestError) as refused:
+        validate_batch(batch, now=now)
+    error = refused.value
+    assert (error.status, error.code) == (422, "invalid_batch")
+    assert error.pointer == "/spans/1/started_at"
+
+
+def test_a_future_start_rejects_the_whole_batch(endpoint):
+    _, client, db = endpoint
+    batch = json.loads(fixture_bytes())
+    later = datetime.now(UTC) + timedelta(hours=25)
+    batch["spans"][1]["started_at"] = utc_text(later)
+    assert_error(
+        client.post(PATH, json=batch), 422, "invalid_batch", "/spans/1/started_at"
+    )
+    assert db.attempts == 0

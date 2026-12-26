@@ -42,7 +42,7 @@ From the repository root, run `python -B -m unittest discover -s docs/contracts 
 | --- | --- |
 | `trace_id`, `span_id`, `parent_span_id` | Required and stable across retries. Send a null parent for a root span. Reject self-parenting. Resolve a parent only within the same project and trace. |
 | `name`, `kind`, `status` | Required operation label of 1–128 code points, kind from `agent`, `model`, `tool`, `retrieval`, `custom`, and status from `success`, `error`, `cancelled`. |
-| `started_at`, `duration_ns` | Required UTC wall-clock start as `YYYY-MM-DDTHH:MM:SS.ffffffZ`, with a valid Gregorian calendar date in 2000–2099 and seconds in 00–59. Record elapsed monotonic nanoseconds from 0 through 86,400,000,000,000. Overlapping spans can share elapsed time. |
+| `started_at`, `duration_ns` | Required UTC wall-clock start as `YYYY-MM-DDTHH:MM:SS.ffffffZ`, with a valid Gregorian calendar date in 2000–2099 and seconds in 00–59. The server also rejects a start more than 24 hours ahead of its own clock. Record elapsed monotonic nanoseconds from 0 through 86,400,000,000,000. Overlapping spans can share elapsed time. |
 | `provider`, `model`, `usage` | Optional provider and model labels limited to 64 and 128 code points respectively. Optional `input_tokens` and `output_tokens` each range from 0 through 2,147,483,647. Absent means unknown. |
 | `attributes` | Optional telemetry object subject to the reserved-key denylist. Keys span 1–64 code points and string values span up to 4,096 code points at any depth. |
 | `events` | Optional ordered list. Each event has a required name and integer `offset_ns` measured on the span's monotonic clock, plus optional attributes. Bounds are 0 through the span duration inclusive. The offsets must be nondecreasing. Preserve original array order at equal offsets. |
@@ -51,6 +51,8 @@ From the repository root, run `python -B -m unittest discover -s docs/contracts 
 | `capture_policy_version` | Required integer from 1 through 65,535 identifying the capture policy applied by the producer. The server may restrict the snapshot further. |
 
 Control characters U+0000 through U+001F and U+007F are forbidden in span `name`, `provider`, `model` and event names. The `started_at` schema pattern checks component ranges. Validate the Gregorian date separately.
+
+The clock bound is a server rule that the JSON schemas and the offline reference verifier do not express, because its result depends on when a batch arrives. It applies to native and OTLP ingestion. A span more than 24 hours ahead returns `422 invalid_batch` with the pointer `/spans/N/started_at`, and nothing in its batch is stored. There is no matching bound for past starts.
 
 Preserve trace links when spans arrive in any order. Missing parents may arrive later. If a link is missing, cyclic or to another scope, show the graph as incomplete and avoid recursive expansion. Use `started_at` and span ID to break ordering ties when displaying completed spans. Event order comes from the original array.
 

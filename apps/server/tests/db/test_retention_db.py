@@ -973,3 +973,50 @@ def test_upgrade_keeps_existing_data_and_enables_no_expiry(
     command.downgrade(alembic_config, "0011_ingest_quota")
     command.upgrade(alembic_config, "head")
     assert asyncio.run(run("SELECT trace_id FROM traces")) == [(trace_id,)]
+
+
+def test_a_future_start_expires_by_its_last_write(
+    migrated_database, auth_settings, peppers
+):
+    async def exercise():
+        project = uuid4()
+        ahead, recent, past = uuid4(), uuid4(), uuid4()
+        async with (
+            ingest_endpoint(migrated_database, auth_settings(), peppers, [project]) as (
+                app,
+                sessions,
+                (key,),
+            ),
+            AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client,
+        ):
+            # Rows that an earlier release accepted, written past the route.
+            for trace_id in (ahead, recent):
+                await send(sessions, project, span(trace_id, age_days=-400))
+            await send(sessions, project, span(past))
+            batch = {
+                "schema_version": 1,
+                "batch_id": str(uuid4()),
+                "spans": [span(), span(age_days=-2)],
+            }
+            refused = await client.post("/v1/ingest", json=batch, headers=key)
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["pointer"] == "/spans/1/started_at"
+            assert await rows(sessions, Trace, project) == 3
+
+            assert await run_sweep(sessions, project, "traces", days=30) == []
+            async with sessions.begin() as db:
+                await db.execute(
+                    sa.update(Trace)
+                    .where(
+                        Trace.project_id == project,
+                        Trace.trace_id.in_((ahead, past)),
+                    )
+                    .values(updated_at=datetime.now(UTC) - timedelta(days=40))
+                )
+            assert await run_sweep(sessions, project, "traces", days=30)
+            async with sessions() as db:
+                kept = set(await db.scalars(sa.select(Trace.trace_id)))
+            # An old write alone expires nothing that started in the past.
+            assert kept == {recent, past}
+
+    asyncio.run(exercise())

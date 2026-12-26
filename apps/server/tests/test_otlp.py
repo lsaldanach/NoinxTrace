@@ -3,6 +3,7 @@ import builtins
 import importlib.util
 import json
 import os
+import time
 from base64 import b64encode
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -501,3 +502,16 @@ def test_postgres_otlp_links_retry_project_scope_and_atomic_rejection(
             } == {(project_a, 2, 1, 31, 12), (project_b, 2, 1, 31, 12)}
 
     asyncio.run(exercise())
+
+
+def test_a_future_start_is_rejected_with_its_pointer(endpoint):
+    app, db = endpoint()
+    data = fixture_json()
+    later = time.time_ns() + 25 * 3600 * 10**9
+    spans(data)[1]["startTimeUnixNano"] = str(later)
+    spans(data)[1]["endTimeUnixNano"] = str(later + 1000)
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert_error(
+            client.post(PATH, json=data), 422, "invalid_batch", "/spans/1/started_at"
+        )
+    assert db.attempts == 0
