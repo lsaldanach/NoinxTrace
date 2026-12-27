@@ -23,6 +23,7 @@ DATASETS = "/v1/datasets"
 REVISION = "30000000-0000-4000-8000-000000000001"
 REVISIONS = f"{DATASETS}/{DATASET}/revisions"
 CASE_MARKER = "synthetic case marker"
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "evaluation"
 RUNS = "/v1/eval-runs"
 RUN = "40000000-0000-4000-8000-000000000001"
 BASELINE = "40000000-0000-4000-8000-000000000002"
@@ -524,6 +525,20 @@ class ShowTest(EvaluationCase):
             result, _, err = self.show()
         self.assertEqual(result, 1)
         self.assertIn("logout", err)
+
+
+class ExampleTest(RunCase):
+    def test_the_command_accepts_the_shipped_example(self):
+        self.replies["POST", REVISIONS] = [(201, {"revision_id": REVISION})]
+        ids = ("--project", PROJECT, "--dataset", DATASET)
+        result, _, err = self.run_command(
+            "add-revision", *ids, "--file", str(EXAMPLES / "cases.json")
+        )
+        self.assertEqual((result, err), (0, ""))
+        result, _, err = self.run_command(
+            "run", *ids, "--revision", REVISION, "--file", str(EXAMPLES / "run.json")
+        )
+        self.assertEqual((result, err), (0, ""))
 
 
 if __name__ == "__main__":

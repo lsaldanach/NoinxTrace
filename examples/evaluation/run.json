@@ -1,0 +1,16 @@
+{
+  "candidate": {
+    "label": "harbor-agent",
+    "outputs": [
+      {"position": 1, "output": "{\"answer\":\"09:00\"}"},
+      {"position": 2, "output": "{\"answer\":\"18:00\"}"},
+      {"position": 3, "output": "{\"answer\":\"second\"}"}
+    ]
+  },
+  "evaluators": [
+    {"version": 1, "kind": "exact_match"},
+    {"version": 1, "kind": "json_validity"},
+    {"version": 1, "kind": "bounded_regex", "pattern": "\\{\"answer\":\"[^\"]+\"\\}"}
+  ],
+  "thresholds": {"min_pass_bp": 10000, "max_regressions": 0}
+}
