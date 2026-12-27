@@ -61,7 +61,7 @@ The stack has no TLS of its own. A reverse proxy on the same host terminates TLS
 | --- | --- | --- |
 | `/` and the dashboard pages such as `/traces` | Yes, to `127.0.0.1:3000` | The browser UI. It sets its own CSP and `no-store` on trace pages. |
 | `/v1/session`, `/v1/traces`, `/v1/traces/{trace_id}`, `/v1/metrics` | Yes, through the dashboard | The dashboard rewrites these and the routes marked below to the API, and no others (`apps/web/next.config.ts`). A rewrite is not method-specific. `/v1/metrics` here is the trace-metrics read route, not the operator listener. |
-| `POST /v1/traces/search` | Yes, through the dashboard (inferred) | Opt-in search (NT-20). The single-segment rewrite `/v1/traces/:traceId` also matches this path, and the rewrite is not method-specific. Not run. The terms travel in the body and the access log in 1.3 omits bodies and queries. It needs a session cookie and a project that opted in with `set-search --enable`. |
+| `POST /v1/traces/search` | Yes, through the dashboard | Opt-in search (NT-20), with its own rewrite entry. The terms travel in the body and the access log in 1.3 omits bodies and queries. It needs a session cookie, an allowed `Origin`, the CSRF token and a project that opted in with `set-search --enable`. |
 | `POST /v1/ingest` | Yes, to `127.0.0.1:8000` | SDK traffic with a bearer ingest key. The dashboard does not rewrite it. |
 | `POST /otlp/v1/traces` | Only with `NOINXTRACE_OTLP_ENABLED=true` | Off by default. Same ingest key and quotas. |
 | `/v1/datasets/{dataset_id}/revisions/{revision_id}`, `/v1/eval-runs/{run_id}` | Yes, through the dashboard | Reads for evaluation review, forwarded only for UUID identifiers. They need a session cookie. |

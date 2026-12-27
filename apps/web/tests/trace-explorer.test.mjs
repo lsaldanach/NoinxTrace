@@ -107,6 +107,13 @@ function installDouble(projectA, projectB, traceA, traceB) {
   window.hasText = (text) => document.body?.innerText.includes(text);
 }
 
+test("the dashboard forwards trace search to the API by its own rewrite", async () => {
+  process.env.NOINXTRACE_API_ORIGIN = "http://api.invalid";
+  const { default: config } = await import("../next.config.ts");
+  const rule = (await config.rewrites()).find(({ source }) => source === "/v1/traces/search");
+  assert.equal(rule?.destination, "http://api.invalid/v1/traces/search");
+});
+
 test("scoped explorer in Chromium", {
   skip: !browserPath && "Set CHROME_PATH to an installed Chromium browser",
 }, async (t) => {

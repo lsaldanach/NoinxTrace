@@ -466,6 +466,7 @@ class GuideMatchesCodeTests(unittest.TestCase):
         for source in (
             "/v1/session",
             "/v1/traces",
+            "/v1/traces/search",
             "/v1/traces/:traceId",
             "/v1/metrics",
             "/v1/replay/preview",
@@ -479,7 +480,7 @@ class GuideMatchesCodeTests(unittest.TestCase):
         ):
             self.assertIn(f"`{prefix}`", config)
         # A new rewrite fails here until the guide describes it.
-        self.assertEqual(len(re.findall(r'"/v1/|`/v1/', config)), 9)
+        self.assertEqual(len(re.findall(r'"/v1/|`/v1/', config)), 10)
         self.assertNotIn("/v1/ingest", config)
         self.assertNotIn("/otlp", config)
 
