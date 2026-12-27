@@ -94,6 +94,7 @@ Authenticate and apply transport gates before decoding. A parser may stop at the
 | `GET /v1/metrics` | Return trace counts, elapsed latency, known tokens, unknown counts and estimated spend by currency and rate version. |
 | `POST /v1/replay/preview` | Resolve one eligible model span and permitted edits. Return destination label, sanitized diff, cost ceiling and expiring confirmation bound to actor, scope and request digest. |
 | `POST /v1/replay` and `GET /v1/replay/{id}` | Confirm unchanged preview with an idempotency key. Return 202 and a durable result handle. Never modify the original. |
+| `GET /v1/datasets`, `GET /v1/datasets/{id}/revisions` and `GET /v1/eval-runs` | Page [dataset, revision and run metadata](#dataset-and-run-lists), newest first. No case content. |
 | `POST /v1/datasets` and revision routes | Store and read approved cases in [immutable dataset revisions](#dataset-revisions). |
 | `POST /v1/eval-runs`, `GET /v1/eval-runs/{id}` and `POST /v1/eval-runs/{id}/cancel` | Bind revision, candidate outputs, an explicit baseline, evaluators and thresholds. Return a job handle and paged per-case results. See [evaluation runs](../apps/server/app/evaluation/README.md). |
 | `DELETE /v1/projects/{project_id}/traces/{trace_id}` | Project admin session with Origin and CSRF. Return 202 once the trace is marked and hidden. Repeats return 202. Unknown and foreign traces return 404. |
@@ -101,6 +102,26 @@ Authenticate and apply transport gates before decoding. A parser may stop at the
 | Session, key and deletion routes | Require the appropriate credential class and project role. Revoke on logout and recheck rights before deferred work. Login also sets a device cookie that only selects a [login counter](../apps/server/app/core/README.md#dashboard-sessions) and is not a credential. |
 
 Use descending `(started_at, trace_id)` ordering for trace pages. Bind opaque cursors to scope and filters and recheck permissions for every page. Concurrent updates may change subsequent pages. A fresh query resets the view.
+
+## Dataset and run lists
+
+The three lists need a dashboard session and any membership in the project of
+`?project_id=<uuid>`. They take `limit` (1–100, default 50) and `cursor`. Any
+other or repeated parameter returns `400`. `next_cursor` is `null` on the last
+page. A cursor is signed and works only for the list, project and dataset that
+issued it. Rows are ordered by descending creation time, then ID.
+
+| Route | Result |
+| --- | --- |
+| `GET /v1/datasets` | `datasets`: `dataset_id`, `name`, `created_at` and `latest_revision` (the last published: `revision_id`, `version`, `created_at`), or `null` when it has none. |
+| `GET /v1/datasets/{dataset_id}/revisions` | `dataset_id` and `revisions`: `revision_id`, `version`, `created_at`, `case_count`. |
+| `GET /v1/eval-runs` | `runs`: `eval_run_id`, `dataset_id`, `revision_id`, `label`, `created_at`, `state`, `outcome`, `expected_cases`, `counts`, `baseline_run_id`. `counts` is `null` unless the run completed. |
+
+The lists omit what the single reads hide. A revision past the dataset expiry
+boundary is not listed. Nor is a run of such a revision, or of one with a
+source trace still being deleted. A dataset older than the boundary with no
+revision inside it is not listed, and its revision list returns the same
+`404 forbidden` as an unknown or foreign dataset.
 
 ## Dataset revisions
 

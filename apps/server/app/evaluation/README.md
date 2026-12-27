@@ -28,6 +28,8 @@ nothing. The separate, opt-in [model judge](#model-judge) is the only paid step.
 3. `GET /v1/eval-runs/{id}?project_id=` returns the state, the verdict and a
    page of per-case statuses. `POST /v1/eval-runs/{id}/cancel` cancels a run no
    worker has claimed. A running run cannot be cancelled by the API.
+   `GET /v1/eval-runs?project_id=` [lists runs](../../../../docs/CONTRACTS.md#dataset-and-run-lists),
+   newest first, without per-case statuses.
 
 The submitted body has `dataset_id`, `revision_id`, `candidate`
 (`label` of 1–64 printable characters and up to 50 `{position, output}` entries
