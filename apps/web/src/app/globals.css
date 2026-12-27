@@ -120,6 +120,8 @@
 .search-field { color: var(--muted-foreground); font-size: 11px; }
 .search-snippet { background: var(--muted); border-radius: 6px; padding: 6px 8px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.search-command { max-width: 100%; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+
 .result-state { border-top: 1px solid var(--border); min-height: 210px; padding: 24px 16px; display: grid; justify-items: center; align-content: center; gap: 8px; text-align: center; }
 .result-state h3 { font-size: 16px; font-weight: 700; }
 .result-state p { font-size: 14px; color: var(--muted-foreground); }
