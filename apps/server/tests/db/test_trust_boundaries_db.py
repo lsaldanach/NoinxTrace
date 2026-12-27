@@ -254,6 +254,7 @@ CASES = [
         query,
     ),
     ("POST", "/v1/eval-runs", (404, 404, 202, 202), run_request),
+    ("GET", "/v1/eval-runs", MEMBERS, query),
     ("GET", "/v1/eval-runs/{run_id}", MEMBERS, query),
     # The operator cancels their own queued run, so the admin then conflicts.
     ("POST", "/v1/eval-runs/{queued_id}/cancel", (404, 404, 200, 409), query),
@@ -736,7 +737,9 @@ def test_another_project_looks_like_one_that_does_not_exist(
                             "/v1/replay",
                         )
                         path_ids = "{" in path.replace("{project_id}", "")
-                        if not path_ids and path not in ids_in_body:
+                        if not path_ids and (
+                            method != "POST" or path not in ids_in_body
+                        ):
                             continue
                         own = build
                         if (method, path) == ("POST", "/v1/replay"):
