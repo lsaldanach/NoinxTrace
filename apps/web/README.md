@@ -15,9 +15,9 @@ Open [http://127.0.0.1:3000/traces](http://127.0.0.1:3000/traces). For iterative
 
 For sign-in and trace queries backed by the local API, use the
 [Compose stack](../../docs/LOCAL-COMPOSE.md). Its dashboard image builds with
-same-origin rewrites for the session, trace, replay, dataset revision and evaluation run read routes.
+same-origin rewrites for the session, trace, search, replay, dataset revision and evaluation run read routes.
 
-`npm test` uses the Node.js test runner and starts `next start` on temporary loopback ports. It checks production response headers, server-rendered headings, nonce rotation, the nonce on the rendered scripts and the built assets. Browser tests drive the trace explorer, waterfall, replay and evaluation review against synthetic API responses; set `CHROME_PATH` to an installed Chromium browser if none is found, otherwise they are skipped. Run it after `npm run build`.
+`npm test` uses the Node.js test runner and starts `next start` on temporary loopback ports. It checks production response headers, server-rendered headings, nonce rotation, the nonce on the rendered scripts and the built assets. Browser tests drive the trace explorer and search, waterfall, replay and evaluation review against synthetic API responses; set `CHROME_PATH` to an installed Chromium browser if none is found, otherwise they are skipped. Run it after `npm run build`.
 
 ## Response headers
 
@@ -31,7 +31,8 @@ The span waterfall and span graph position elements through style attributes. `s
 
 All data pages require sign-in and read the local API, so use the [Compose stack](../../docs/LOCAL-COMPOSE.md). Without an API the pages cannot check a session.
 
-- `/traces` lists the selected project's traces, newest first, with start time (UTC), span count, error count and known input and output tokens. Filter by span status (success, error or cancelled) and time range (last 24 hours, 7 days or 31 days, the default), and move through pages with **Previous** and **Next**. There is no text search.
+- `/traces` lists the selected project's traces, newest first, with start time (UTC), span count, error count and known input and output tokens. Filter by span status (success, error or cancelled) and time range (last 24 hours, 7 days or 31 days, the default), and move through pages with **Previous** and **Next**.
+- **Search prompts and responses** on `/traces` finds text in the selected project. Separate terms with commas; all must match. It follows the time range, not the span status filter. Choose a hit to open its trace at that span, **Load more** for further hits and **Clear search** to return to the list. Terms are sent in the request body and are never put in the URL, history or browser storage. It needs an operator or administrator role and a project with [search enabled](../server/app/read/README.md#prompt-and-response-search).
 - Open a trace to see its span waterfall, span inspector, span graph and cost breakdown. Long traces are paged.
 - In the span inspector, choose **Replay with edits** to reach `/traces/replay`. Edit the text, preview, review the destination, diff and cost, then confirm. Replay needs a project that opted in to replay and searchable text, plus a provisioned budget. The page reports an unavailable replay without sending anything.
 - `/traces/evaluations` opens a run from its dataset, revision and run IDs. Page through cases, open a case and compare with the baseline. See the [route notes](src/app/README.md) for what the APIs do not provide.
