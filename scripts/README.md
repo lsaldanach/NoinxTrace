@@ -31,3 +31,44 @@ runs on the head SHA. Required checks and other merge rules remain on GitHub.
 | `3` | Wait timed out. |
 
 Run offline tests with `python -B -m unittest discover -s scripts -v`.
+
+# Evaluation command
+
+`evaluation.py` creates datasets and runs offline regressions through a signed-in
+session on the local API. It needs Python 3.10+ and nothing else. See the
+[walkthrough](../docs/GETTING-STARTED.md#run-a-regression-evaluation).
+
+```console
+python scripts/evaluation.py create-dataset --project ID --name NAME
+python scripts/evaluation.py add-revision --project ID --dataset ID --file cases.json
+python scripts/evaluation.py run --project ID --file run.json [--dataset ID] [--revision ID]
+    [--baseline ID] [--wait] [--timeout SECONDS] [--idempotency-key KEY]
+python scripts/evaluation.py show --project ID --run ID
+```
+
+`cases.json` is the [revision body](../docs/CONTRACTS.md#dataset-revisions).
+`run.json` is the [run body](../apps/server/app/evaluation/README.md#run-lifecycle).
+The three ID flags of `run` set `dataset_id`, `revision_id` and
+`baseline_run_id`, so one file works for any dataset. `--timeout` applies to
+`--wait` and defaults to 120 seconds. Both files are limited to 256 KiB.
+
+The username and password are typed at prompts, so all standard streams must be
+a terminal. The command accepts a literal loopback `--api-url` only, ignores
+proxies and redirects, ends its session and prints IDs, statuses, counts and case
+positions, never case values or outputs.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | The command finished. A printed result is `passed`; `run` without `--wait` was accepted. |
+| `1` | The command could not complete. |
+| `2` | Command-line arguments were invalid. |
+| `10` | The run is `regressed`: regressions, failures below the threshold, skipped cases or evaluator errors. |
+| `20` | The run ended with `infrastructure_error`. |
+| `30` | The run was cancelled. |
+| `40` | The run is still queued or running. Use `show`. |
+| `50` | Unknown outcome: a write may have happened. |
+
+After an unknown `run` outcome, repeat the same command and file with the printed
+`--idempotency-key`. The API returns the same run and creates no duplicate. A
+repeated `create-dataset` may create a second dataset. A repeated `add-revision`
+returns HTTP 409 if the version was stored.
