@@ -262,6 +262,8 @@ test("prompt and response search in Chromium", {
   await send("Emulation.setDeviceMetricsOverride", { width: 375, height: 860, deviceScaleFactor: 1, mobile: false });
   const search = (terms = "private-term, second phrase") => evaluate(`search('${terms}')`);
   const found = () => waitFor("hasText('private-snippet')");
+  const gone = () => evaluate(`!hasText('private-snippet') && !document.querySelector('.search-hits')
+    && !(document.querySelector('input[type=search]')?.value)`);
   const noPrivateState = async () => {
     const state = await evaluate(`JSON.stringify([location.href, history.state, { ...sessionStorage }, { ...localStorage },
       document.cookie, document.title])`);
@@ -318,6 +320,69 @@ test("prompt and response search in Chromium", {
   await found();
   assert.deepEqual(await evaluate("Object.keys(api.searches.at(-1).body).sort()"),
     ["started_before", "started_from", "terms"]);
+
+  await evaluate("clickButton('Clear search')");
+  await waitFor("document.querySelector('.trace-open') && hasText('Recent traces')");
+  assert.equal(await gone(), true);
+  assert.equal(await evaluate("document.activeElement.type"), "search");
+
+  await evaluate("api.noHits = true");
+  await search();
+  await waitFor("hasText('No results')");
+  await evaluate("api.noHits = false; api.status = 404");
+  await search();
+  await waitFor("hasText('set-search')");
+  assert.equal(await evaluate(`hasText('${projectA} --enable') && !hasText('private-error-marker') && !hasText('Retry')`), true);
+  await evaluate("api.status = 429");
+  await search();
+  await waitFor("hasText('Search is busy')");
+  await evaluate("clickButton('Retry')");
+  await found();
+  await evaluate("api.status = 400");
+  await search();
+  await waitFor("hasText('was not accepted')");
+  await evaluate("api.status = 503");
+  await search();
+  await waitFor(`hasText("Couldn't search.")`);
+  assert.equal(await evaluate("hasText('private-error-marker')"), false);
+
+  // A reply that arrives after the search was cleared is dropped.
+  await evaluate("api.delay = true");
+  await search();
+  await waitFor("api.release && hasText('Searching')");
+  await evaluate("clickButton('Clear search')");
+  await evaluate("api.release()");
+  await waitFor("api.aborted && document.querySelector('.trace-open')");
+  assert.equal(await gone(), true);
+
+  await search();
+  await found();
+  await evaluate(`choose('.project-field select', '${projectB}')`);
+  await waitFor(`hasText('${traceB}')`);
+  assert.equal(await gone(), true);
+
+  await search();
+  await found();
+  await evaluate("api.status = 401");
+  await search();
+  await waitFor("hasText('session expired')");
+  assert.equal(await gone(), true);
+  await noPrivateState();
+
+  await login();
+  assert.equal(await gone(), true);
+  await search();
+  await found();
+  await evaluate("clickButton('Sign out')");
+  await waitFor("document.querySelector('input[type=password]')");
+  assert.equal(await gone(), true);
+
+  await login();
+  await search();
+  await found();
+  await evaluate("dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))");
+  assert.equal(await gone(), true);
+  await noPrivateState();
 });
 
 test("pending sign-out protects both tabs until a successful retry", {
