@@ -110,6 +110,22 @@ test("evaluation review forwards only its two read routes, by exact UUID", async
   ]);
 });
 
+test("the dashboard refuses anything but a read of the run list path", async (t) => {
+  const origin = await startProductionServer(t);
+  const paths = ["/v1/eval-runs", `/v1/eval-runs?project_id=${ids.project}`, "/v1/EVAL-RUNS", "/v1/Eval-Runs?x=1"];
+  for (const path of paths) {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      const response = await fetch(`${origin}${path}`, { method, redirect: "manual" });
+      assert.equal(response.status, 405, `${method} ${path}`);
+      assert.equal(response.headers.get("allow"), "GET, HEAD");
+    }
+    for (const method of ["GET", "HEAD"]) {
+      const response = await fetch(`${origin}${path}`, { method });
+      assert.notEqual(response.status, 405, `${method} ${path}`);
+    }
+  }
+});
+
 test("evaluation review uses scoped pages and supports keyboard-only comparison", {
   skip: !browserPath && "Set CHROME_PATH to an installed Chromium browser",
 }, async (t) => {
