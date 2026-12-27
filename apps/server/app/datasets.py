@@ -126,6 +126,65 @@ async def list_datasets(
     return items, last
 
 
+async def list_revisions(
+    db: AsyncSession,
+    project_id: UUID,
+    dataset_id: UUID,
+    after: Position | None,
+    limit: int,
+) -> tuple[list[dict], Position | None] | None:
+    """Return one newest-first page of a dataset's revisions, without cases.
+
+    None means the project has no such dataset, or expiry has hidden it.
+    """
+    in_window = revision_in_window(
+        DatasetRevision.project_id, DatasetRevision.created_at
+    )
+    found = await db.scalar(
+        sa.select(Dataset.id).where(
+            Dataset.project_id == project_id,
+            Dataset.id == dataset_id,
+            sa.or_(
+                revision_in_window(Dataset.project_id, Dataset.created_at),
+                sa.exists().where(
+                    DatasetRevision.project_id == project_id,
+                    DatasetRevision.dataset_id == dataset_id,
+                    in_window,
+                ),
+            ),
+        )
+    )
+    if found is None:
+        return None
+    revision = DatasetRevision
+    query = (
+        sa.select(
+            revision.id, revision.version, revision.created_at, revision.case_count
+        )
+        .where(
+            revision.project_id == project_id,
+            revision.dataset_id == dataset_id,
+            in_window,
+        )
+        .order_by(revision.created_at.desc(), revision.id.desc())
+        .limit(limit + 1)
+    )
+    if after is not None:
+        query = query.where(
+            sa.tuple_(revision.created_at, revision.id)
+            < sa.tuple_(after.started_at, after.id)
+        )
+    rows = (await db.execute(query)).all()
+    page = rows[:limit]
+    items = [
+        _revision_summary(row.id, row.version, row.created_at)
+        | {"case_count": row.case_count}
+        for row in page
+    ]
+    last = Position(page[-1].created_at, page[-1].id) if len(rows) > limit else None
+    return items, last
+
+
 async def _capture_texts(
     db: AsyncSession, project_id: UUID, sources: list[CaptureCase]
 ) -> dict[tuple[UUID, UUID, str], str]:

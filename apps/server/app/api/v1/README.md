@@ -21,6 +21,7 @@ Validate caller, scope, media type and resource limits before passing data to do
 | `POST /v1/traces/search?project_id=` | cookie, operator or above on an opted-in project; origin and CSRF | Scoped search of permitted prompt and response text. Terms travel in the body only. See [search](../../read/README.md#prompt-and-response-search). |
 | `POST /v1/datasets?project_id=` and `POST /v1/datasets/{id}/revisions?project_id=` | cookie, operator or admin, origin and CSRF | Create a dataset and publish a bounded revision. Capture sources also require content access. |
 | `GET /v1/datasets?project_id=` | cookie, project member | Page datasets, newest first, with each one's most recently published revision. |
+| `GET /v1/datasets/{id}/revisions?project_id=` | cookie, project member | Page a dataset's revisions, newest first, without their cases. |
 | `GET /v1/datasets/{id}/revisions/{revision_id}?project_id=` | cookie, project member | Read an exact [dataset revision](../../../../../docs/CONTRACTS.md#dataset-revisions), with captured values visible by policy. |
 | `GET /v1/metrics` | cookie, viewer or above | Trace timing, leaf usage and spend by price version and currency. |
 | `POST /v1/replay/preview`, `POST /v1/replay`, `GET /v1/replay/{id}` | cookie, operator or admin with project opt-in; writes need Origin and CSRF | Preview and confirm a single text-only model replay, then read its status. |
