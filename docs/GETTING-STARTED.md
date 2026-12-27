@@ -248,6 +248,9 @@ It reports `Outcome: regressed` and `Regressed cases: 2`, and Make stops with an
 error. Make does not pass the command's exit status on. In automation that reads
 it, call [`scripts/evaluation.py`](../scripts/README.md#evaluation-command).
 
+Open **Evaluations** in the dashboard to review both runs. Choose one from
+**Recent runs** to page through its cases and compare it with its baseline.
+
 For your own agent, write its inputs and expected outputs in a copy of
 `cases.json`, and its answers in a copy of `run.json` by case position. Cases are
 numbered from 1 in file order. Stored revisions never change, so raise `version`
