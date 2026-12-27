@@ -14,6 +14,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.api.http import ApiError, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
+from app.api.v1.listing import list_position, next_cursor
 from app.api.v1.read_access import not_found, read_transaction, summary_access
 from app.core.authorization import Action, Credential, Role, is_allowed
 from app.dataset_validation import MAX_BODY_BYTES, MAX_CASES
@@ -170,6 +171,17 @@ async def create_run(request: Request, access: WriteAccess) -> JSONResponse:
     return JSONResponse(
         await _status(request, access.project_id, prepared.run_id, limit=MAX_CASES),
         status_code=202,
+    )
+
+
+@router.get("")
+async def list_runs(request: Request, access: SummaryAccess) -> JSONResponse:
+    scope = f"eval-runs:{access.project_id}"
+    limit, after = list_position(request, scope)
+    async with read_transaction(get_context(request)) as db:
+        rows, last = await runs.list_runs(db, access.project_id, after, limit)
+    return JSONResponse(
+        {"runs": rows, "next_cursor": next_cursor(request, scope, last)}
     )
 
 

@@ -33,7 +33,7 @@ from app.evaluation.validation import RunRequest
 from app.evaluators import ENGINE_VERSION
 from app.jobs.service import JobIntent
 from app.lifecycle_scope import revision_is_clean
-from app.read.cursors import utc_text
+from app.read.cursors import Position, utc_text
 
 MAX_ACTIVE_PER_ACTOR = 3
 MAX_ACTIVE_PER_PROJECT = 6
@@ -265,6 +265,98 @@ _STATES = {
 }
 
 
+def _verdict(job_state: str, summary: EvalSummary | None) -> tuple[str, str | None]:
+    state = _STATES.get(job_state, "error")
+    if state == "completed" and summary is None:
+        state = "error"
+    outcome = {
+        "completed": summary.outcome if summary else None,
+        "error": "infrastructure_error",
+        "cancelled": "cancelled",
+    }.get(state)
+    return state, outcome
+
+
+def _counts(summary: EvalSummary) -> dict[str, int]:
+    return {
+        "pass": summary.pass_count,
+        "fail": summary.fail_count,
+        "error": summary.error_count,
+        "skipped": summary.skipped_count,
+        "regressed": summary.regressed_count,
+    }
+
+
+async def list_runs(
+    db: AsyncSession, project_id: UUID, after: Position | None, limit: int
+) -> tuple[list[dict], Position | None]:
+    """Return one newest-first page of run summaries and where the next starts.
+
+    A run that read_run would not return is not listed.
+    """
+    query = (
+        sa.select(EvalRun, DatasetRevision.dataset_id, EvalSummary, Job.state)
+        .join(
+            DatasetRevision,
+            sa.and_(
+                DatasetRevision.project_id == EvalRun.project_id,
+                DatasetRevision.id == EvalRun.revision_id,
+            ),
+        )
+        .join(
+            Job,
+            sa.and_(
+                Job.project_id == EvalRun.project_id,
+                Job.operation == "evaluation",
+                Job.grant_id == EvalRun.id,
+            ),
+        )
+        .outerjoin(
+            EvalSummary,
+            sa.and_(
+                EvalSummary.project_id == EvalRun.project_id,
+                EvalSummary.run_id == EvalRun.id,
+            ),
+        )
+        .where(
+            EvalRun.project_id == project_id,
+            revision_is_clean(EvalRun.project_id, EvalRun.revision_id),
+        )
+        .order_by(EvalRun.created_at.desc(), EvalRun.id.desc())
+        .limit(limit + 1)
+    )
+    if after is not None:
+        query = query.where(
+            sa.tuple_(EvalRun.created_at, EvalRun.id)
+            < sa.tuple_(after.started_at, after.id)
+        )
+    rows = (await db.execute(query)).all()
+    page = rows[:limit]
+    items = []
+    for run, dataset_id, summary, job_state in page:
+        state, outcome = _verdict(job_state, summary)
+        items.append(
+            {
+                "eval_run_id": str(run.id),
+                "dataset_id": str(dataset_id),
+                "revision_id": str(run.revision_id),
+                "label": run.label,
+                "created_at": utc_text(run.created_at),
+                "state": state,
+                "outcome": outcome,
+                "expected_cases": run.case_count,
+                "counts": _counts(summary) if state == "completed" else None,
+                "baseline_run_id": None
+                if run.baseline_run_id is None
+                else str(run.baseline_run_id),
+            }
+        )
+    last = None
+    if len(rows) > limit:
+        last = Position(page[-1][0].created_at, page[-1][0].id)
+    return items, last
+
+
 async def _outcomes(
     db: AsyncSession, project_id: UUID, run_id: UUID, low: int, high: int
 ) -> dict[int, str]:
@@ -315,14 +407,7 @@ async def read_run(
     if row is None or job is None:
         return None
     run, dataset_id, summary = row
-    state = _STATES.get(job.state, "error")
-    if state == "completed" and summary is None:
-        state = "error"
-    outcome = {
-        "completed": summary.outcome if summary else None,
-        "error": "infrastructure_error",
-        "cancelled": "cancelled",
-    }.get(state)
+    state, outcome = _verdict(job.state, summary)
     baseline_thresholds = None
     baseline_failed_cases = None
     if run.baseline_run_id is not None:
@@ -374,13 +459,7 @@ async def read_run(
     }
     if summary is None:
         return payload
-    payload["counts"] = {
-        "pass": summary.pass_count,
-        "fail": summary.fail_count,
-        "error": summary.error_count,
-        "skipped": summary.skipped_count,
-        "regressed": summary.regressed_count,
-    }
+    payload["counts"] = _counts(summary)
     payload["reasons"] = list(summary.reasons)
     high = min(after + limit, run.case_count)
     candidate = await _outcomes(db, project_id, run_id, after, high)
