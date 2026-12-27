@@ -202,6 +202,59 @@ and [LiteLLM](../packages/sdk/README.md#framework-callbacks). For other
 instrumentation, see [OTLP/HTTP](INTEGRATIONS-OTLP.md), which is off by default.
 For replay and model judging, see [provider setup](PROVIDERS.md).
 
+## Run a regression evaluation
+
+Score an agent's saved answers against a fixed set of cases. No model or
+provider is called. The [synthetic example](../examples/evaluation/) checks
+three answers with exact match, JSON validity and a regular expression. Each
+command asks for an administrator or operator username and password in an
+interactive terminal.
+
+Find the project UUID. `make key` also prints it.
+
+```sh
+export NOINXTRACE_UID="$(id -u)" NOINXTRACE_GID="$(id -g)"
+docker compose run --rm -it --no-deps migrate python -m app.cli projects
+```
+
+A project needs a job budget before its first run. These runs cost nothing, so
+zero is enough. If the budget column already shows a value, skip this command,
+which replaces the limit.
+
+```sh
+make budget PROJECT_ID='<project-uuid>' CENTS=0
+```
+
+Create a dataset, then store the cases in it. Each command prints the ID that
+the next one needs.
+
+```sh
+make dataset PROJECT_ID='<project-uuid>'
+make revision PROJECT_ID='<project-uuid>' DATASET_ID='<dataset-uuid>'
+make eval PROJECT_ID='<project-uuid>' DATASET_ID='<dataset-uuid>' REVISION_ID='<revision-uuid>'
+```
+
+The last command submits [run.json](../examples/evaluation/run.json), waits and
+prints `Outcome: passed` with three passed cases. Note its `Run:` ID. Now change
+one answer and compare the new run with that baseline.
+
+```sh
+sed 's/18:00/19:00/' examples/evaluation/run.json > /tmp/changed-run.json
+make eval PROJECT_ID='<project-uuid>' DATASET_ID='<dataset-uuid>' REVISION_ID='<revision-uuid>' \
+  BASELINE_ID='<run-uuid>' RUN_FILE=/tmp/changed-run.json
+```
+
+It reports `Outcome: regressed` and `Regressed cases: 2`, and Make stops with an
+error. Make does not pass the command's exit status on. In automation that reads
+it, call [`scripts/evaluation.py`](../scripts/README.md#evaluation-command).
+
+For your own agent, write its inputs and expected outputs in a copy of
+`cases.json`, and its answers in a copy of `run.json` by case position. Cases are
+numbered from 1 in file order. Stored revisions never change, so raise `version`
+to store new cases in the same dataset. See the
+[dataset](CONTRACTS.md#dataset-revisions) and
+[evaluation run](../apps/server/app/evaluation/README.md) limits.
+
 ## Add a teammate
 
 Run account commands on the host. Direct Compose commands need your UID and GID.
