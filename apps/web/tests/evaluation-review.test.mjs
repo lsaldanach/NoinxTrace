@@ -99,12 +99,13 @@ function mockApi(ids, literal) {
   };
 }
 
-test("evaluation review forwards only its two read routes, by exact UUID", async () => {
+test("evaluation review forwards only its read routes", async () => {
   process.env.NOINXTRACE_API_ORIGIN = "http://api.invalid";
   const { default: config } = await import("../next.config.ts");
   const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
   const sources = (await config.rewrites()).map((rule) => rule.source);
   assert.deepEqual(sources.filter((source) => /dataset|eval/.test(source)), [
+    "/v1/eval-runs",
     `/v1/datasets/:datasetId(${uuid})/revisions/:revisionId(${uuid})`,
     `/v1/eval-runs/:runId(${uuid})`,
   ]);
