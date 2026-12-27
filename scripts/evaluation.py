@@ -395,6 +395,17 @@ def _timeout(value: str) -> int:
     raise argparse.ArgumentTypeError(f"use 1 to {MAX_TIMEOUT} seconds")
 
 
+def show_run(api: LocalApi, args: argparse.Namespace) -> int:
+    try:
+        run = read_run(api, args.project, args.run)
+    except ApiError as error:
+        raise CommandError(
+            explain(error, {404: "The run was not found in a project you belong to."})
+        ) from None
+    print(f"Run: {args.run}")
+    return report(run, args.project)
+
+
 def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(
         description=(
@@ -410,6 +421,7 @@ def parser() -> argparse.ArgumentParser:
         ("create-dataset", "create an empty dataset"),
         ("add-revision", "store the cases of a dataset version"),
         ("run", "submit an offline regression run"),
+        ("show", "print the summary of a run"),
     ):
         sub = subs[command] = commands.add_parser(
             command,
@@ -447,6 +459,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--idempotency-key", help="key of an earlier submission with an unknown outcome"
     )
+    subs["show"].add_argument("--run", required=True, help="run UUID")
     return cli
 
 
@@ -464,10 +477,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             if key is not None and not IDEMPOTENCY_KEY.fullmatch(key):
                 raise CommandError("Use an idempotency key printed by this command.")
             args.body = run_body(args)
+        if args.command == "show":
+            args.run = parse_id(args.run, "--run")
         action = {
             "create-dataset": create_dataset,
             "add-revision": add_revision,
             "run": submit_run,
+            "show": show_run,
         }[args.command]
         with signed_in(api):
             return action(api, args)
