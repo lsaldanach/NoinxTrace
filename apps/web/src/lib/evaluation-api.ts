@@ -208,3 +208,60 @@ export async function readEvaluationPage(
   if ((Object.keys(pageCounts) as (keyof Counts)[]).some((key) => pageCounts[key] > counts[key])) invalid();
   return { state, outcome, baselineId, expectedCases, counts, ...thresholds, reasons: reported, cases, nextAfter };
 }
+
+export const runListPageSize = 20;
+
+export type EvaluationRun = {
+  runId: string;
+  datasetId: string;
+  revisionId: string;
+  label: string;
+  createdAt: string;
+  state: EvaluationPage["state"];
+  outcome: EvaluationPage["outcome"];
+  expectedCases: number;
+  counts: Counts | null;
+};
+export type EvaluationRunList = { runs: EvaluationRun[]; nextCursor: string | null };
+
+function timestamp(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(value)
+    && !Number.isNaN(Date.parse(value));
+}
+
+function cursorToken(value: unknown): value is string {
+  return typeof value === "string" && /^[\w-]{1,256}$/.test(value);
+}
+
+function parseRun(value: unknown): EvaluationRun {
+  if (!record(value) || !isEvaluationId(value.eval_run_id) || !isEvaluationId(value.dataset_id)
+    || !isEvaluationId(value.revision_id) || typeof value.label !== "string" || !integer(value.label.length, 1, 128)
+    || !timestamp(value.created_at) || !oneOf(value.state, states) || !integer(value.expected_cases, 1, maxCases)
+    || (value.baseline_run_id !== null && (!isEvaluationId(value.baseline_run_id) || value.baseline_run_id === value.eval_run_id))) invalid();
+  const { state, outcome, expected_cases: expectedCases } = value;
+  const run = {
+    runId: value.eval_run_id, datasetId: value.dataset_id, revisionId: value.revision_id,
+    label: value.label, createdAt: value.created_at, state, expectedCases,
+  };
+  if (state === "completed") {
+    if (!oneOf(outcome, ["passed", "regressed"])) invalid();
+    return { ...run, outcome, counts: parseCounts(value.counts, expectedCases, value.baseline_run_id !== null) };
+  }
+  const expected = state === "error" ? "infrastructure_error" : state === "cancelled" ? "cancelled" : null;
+  if (outcome !== expected || value.counts !== null) invalid();
+  return { ...run, outcome: expected, counts: null };
+}
+
+export async function readEvaluationRuns(
+  projectId: string, cursor: string | null, signal: AbortSignal,
+): Promise<EvaluationRunList> {
+  if (!isEvaluationId(projectId) || (cursor !== null && !cursorToken(cursor))) invalid();
+  const params = new URLSearchParams({ project_id: projectId, limit: String(runListPageSize) });
+  if (cursor !== null) params.set("cursor", cursor);
+  const body = await readDashboardJson(`/v1/eval-runs?${params}`, signal);
+  if (!record(body) || !Array.isArray(body.runs) || body.runs.length > runListPageSize
+    || (body.next_cursor !== null && (!cursorToken(body.next_cursor) || body.next_cursor === cursor || !body.runs.length))) invalid();
+  const runs = body.runs.map(parseRun);
+  if (new Set(runs.map((run) => run.runId)).size !== runs.length) invalid();
+  return { runs, nextCursor: body.next_cursor };
+}
