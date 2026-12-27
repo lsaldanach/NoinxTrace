@@ -782,5 +782,91 @@ def test_dataset_list_hides_what_expiry_hides(
             rows = (await listed(client, ROOT, project))["datasets"]
             assert [row["dataset_id"] for row in rows] == [kept.split("/")[-2]]
             assert rows[0]["latest_revision"]["revision_id"] == revisions[2]
+            shown = (await listed(client, kept, project))["revisions"]
+            assert [row["revision_id"] for row in shown] == [revisions[2]]
+            # A dataset with no revisions left is as unknown as a foreign one.
+            for path in (expired, empty):
+                refused = await client.get(path, params=scope(project))
+                assert (refused.status_code, refused.json()["code"]) == (
+                    404,
+                    "forbidden",
+                )
+
+    asyncio.run(exercise())
+
+
+def test_revision_list_pages_newest_first_and_hides_foreign_datasets(
+    migrated_database, auth_settings, peppers
+):
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as (
+            client,
+            _sessions,
+            projects,
+            _,
+        ):
+            a, b, viewer = projects["a"], projects["b"], projects["viewer"]
+            path = await new_dataset(client, a)
+            other = await new_dataset(client, a)
+            dataset_id = path.split("/")[-2]
+            assert await listed(client, path, a) == {
+                "dataset_id": dataset_id,
+                "revisions": [],
+                "next_cursor": None,
+            }
+            revisions = []
+            for version in (5, 1, 9):
+                response = await publish(client, a, path, version, SYNTHETIC)
+                assert response.status_code == 201, response.text
+                revisions.append(response.json()["revision_id"])
+
+            full = await listed(client, path, a)
+            assert [row["revision_id"] for row in full["revisions"]] == revisions[::-1]
+            assert [row["version"] for row in full["revisions"]] == [9, 1, 5]
+            assert full["next_cursor"] is None
+            for row in full["revisions"]:
+                assert set(row) == {
+                    "revision_id",
+                    "version",
+                    "created_at",
+                    "case_count",
+                }
+                assert row["case_count"] == 1
+            assert "fixture" not in str(full)
+
+            first = await listed(client, path, a, limit=2)
+            rest = await listed(client, path, a, limit=2, cursor=first["next_cursor"])
+            assert first["revisions"] + rest["revisions"] == full["revisions"]
+            assert rest["next_cursor"] is None
+
+            token = first["next_cursor"]
+            tampered = token[:-2] + ("AA" if token[-2:] != "AA" else "BB")
+            datasets_token = (await listed(client, ROOT, a, limit=1))["next_cursor"]
+            for url, params in (
+                (path, {"cursor": tampered}),
+                (path, {"cursor": datasets_token}),
+                (other, {"cursor": token}),
+                (ROOT, {"cursor": token}),
+                (path, {"limit": "101"}),
+                (path, {"version": "1"}),
+            ):
+                refused = await client.get(url, params=scope(a) | params)
+                assert refused.status_code == 400, params
+                assert refused.json()["code"] == "malformed_json"
+
+            for url, project in (
+                (path, b),
+                (path, viewer),
+                (path, projects["stranger"]),
+                (f"{ROOT}/{uuid4()}/revisions", a),
+                (f"{ROOT}/not-a-uuid/revisions", a),
+            ):
+                refused = await client.get(url, params=scope(project))
+                assert (refused.status_code, refused.json()["code"]) == (
+                    404,
+                    "forbidden",
+                )
+            client.cookies.clear()
+            assert (await client.get(path, params=scope(a))).status_code == 401
 
     asyncio.run(exercise())
