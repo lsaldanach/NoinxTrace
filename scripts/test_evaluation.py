@@ -483,5 +483,48 @@ class WaitTest(RunCase):
         self.assertFalse(self.requests)
 
 
+class ShowTest(EvaluationCase):
+    def show(self, run=RUN):
+        return self.run_command("show", "--project", PROJECT, "--run", run)
+
+    def test_show_prints_the_summary_and_exits_by_result(self):
+        for reply, status, text in (
+            (finished(), 0, "Outcome: passed"),
+            (finished("regressed", ("fail", False)), 10, "Cases not passed: 1"),
+            ({"eval_run_id": RUN, "state": "running"}, 40, "State: running"),
+        ):
+            with self.subTest(status=status):
+                self.replies["GET", RUN_PATH] = [(200, reply)]
+                result, out, _ = self.show()
+                self.assertEqual(result, status)
+                self.assertIn(f"Run: {RUN}\n", out)
+                self.assertIn(text, out)
+                self.assert_logged_out()
+
+    def test_show_rejects_an_unknown_or_another_run(self):
+        result, _, err = self.show()
+        self.assertEqual(result, 1)
+        self.assertIn("not found", err)
+        self.replies["GET", RUN_PATH] = [(200, finished(eval_run_id=BASELINE))]
+        self.assertEqual(self.show()[0], 1)
+        self.requests.clear()
+        self.assertEqual(self.show("../session")[0], 1)
+        self.assertFalse(self.requests)
+
+    def test_failed_logout_is_reported(self):
+        self.replies["GET", RUN_PATH] = [(200, finished())]
+        request = evaluation.LocalApi.request
+
+        def fail_logout(api, method, *args, **kwargs):
+            if method == "DELETE":
+                raise evaluation.CommandError("synthetic")
+            return request(api, method, *args, **kwargs)
+
+        with patch.object(evaluation.LocalApi, "request", fail_logout):
+            result, _, err = self.show()
+        self.assertEqual(result, 1)
+        self.assertIn("logout", err)
+
+
 if __name__ == "__main__":
     unittest.main()
