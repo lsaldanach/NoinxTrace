@@ -95,6 +95,9 @@ These changes touch reviewed boundaries and came later. They have their own test
 | Rejection of spans dated more than 24 hours ahead, and expiry of stored ones | [Contracts](CONTRACTS.md), `db/test_retention_db.py` |
 | Zero-spend settlement of provider calls that cannot have been charged | [Failed calls](PROVIDERS.md#failed-calls), `db/test_replay_db.py`, `db/test_judge_db.py` |
 | SDK export configured from environment variables | [Export spans](../packages/sdk/noinxtrace/README.md#export-spans), `packages/sdk/tests/test_environment.py` |
+| Lists of datasets, revisions and evaluation runs, and the dashboard rule that refuses writes on the run list path | [Dataset and run lists](CONTRACTS.md#dataset-and-run-lists), `db/test_datasets_db.py`, `db/test_eval_runs_db.py`, `apps/web/tests/evaluation-review.test.mjs` |
+| Prompt and response search in the dashboard | [Dashboard routes](../apps/web/src/app/README.md), `apps/web/tests/trace-explorer.test.mjs` |
+| Host command for datasets and regression runs, and the session client it shares with the key command | [Evaluation command](../scripts/README.md#evaluation-command), `scripts/test_evaluation.py`, `scripts/test_local_api.py` |
 
 ## Not covered
 
