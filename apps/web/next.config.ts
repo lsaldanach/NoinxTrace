@@ -13,7 +13,7 @@ const config: NextConfig = {
   async rewrites() {
     if (!apiOrigin) return [];
     const existing = [
-      "/v1/session", "/v1/traces", "/v1/traces/:traceId", "/v1/metrics",
+      "/v1/session", "/v1/traces", "/v1/traces/search", "/v1/traces/:traceId", "/v1/metrics",
       "/v1/replay/preview", "/v1/replay", "/v1/replay/:replayId",
     ].map((source) => ({
       source,
