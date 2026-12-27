@@ -12,7 +12,7 @@ const traceB = "22222222-2222-2222-2222-222222222222";
 // Install before hydration. Deliberately ignore aborts to exercise stale completions.
 function installDouble(projectA, projectB, traceA, traceB) {
   const nativeFetch = window.fetch;
-  const api = window.api = { reads: [], deletes: [], sessionReads: 0, proof: "test-proof" };
+  const api = window.api = { reads: [], searches: [], deletes: [], sessionReads: 0, proof: "test-proof" };
   const memberships = [
     { project_id: projectA, name: "Alpha", role: "viewer" },
     { project_id: projectB, name: "Beta", role: "operator" },
@@ -49,6 +49,29 @@ function installDouble(projectA, projectB, traceA, traceB) {
     const project = params.get("project_id");
     if (![projectA, projectB].includes(project)) return failure(404);
     const trace_id = project === projectA ? traceA : traceB;
+    if (url.pathname === "/v1/traces/search") {
+      const body = JSON.parse(options.body);
+      api.searches.push({ path, body, method: options.method, proof: options.headers["X-CSRF-Token"] });
+      if (api.delay) {
+        api.delay = false;
+        await new Promise((resolve) => { api.release = resolve; });
+        api.aborted = options.signal.aborted;
+      }
+      if (api.status) {
+        const status = api.status;
+        api.status = 0;
+        return failure(status);
+      }
+      const hit = (span_id, snippet) => ({
+        trace_id, span_id, started_at: "2026-12-18T10:00:00.000000Z", matches: [{ field: "input", snippet }],
+      });
+      if (api.noHits) return Response.json({ hits: [], next_cursor: null });
+      // The second page holds a span that the first detail page does not.
+      if (body.cursor) return Response.json({ hits: [hit(projectB, "later snippet")], next_cursor: null });
+      return Response.json({
+        hits: [hit(trace_id, '<img src="x" onerror="window.pwned = 1">\u202eprivate-snippet')], next_cursor: "search-cursor",
+      });
+    }
     const summary = {
       trace_id, started_at: "2026-12-18T10:00:00.000000Z", span_count: 2, error_count: 1,
       input_tokens: 20, output_tokens: 12,
@@ -101,6 +124,10 @@ function installDouble(projectA, projectB, traceA, traceB) {
     document.querySelector("input").value = "fictional-user";
     document.querySelector("input[type=password]").value = password;
     document.querySelector("form").requestSubmit();
+  };
+  window.search = (terms) => {
+    document.querySelector("input[type=search]").value = terms;
+    document.querySelector("form[role=search]").requestSubmit();
   };
   window.clickButton = (label) => Array.from(document.querySelectorAll("button"))
     .find((button) => button.textContent === label).click();
@@ -222,6 +249,75 @@ test("scoped explorer in Chromium", {
   await waitFor("!location.search && document.querySelector('input[type=password]')");
   assert.equal(await evaluate(`hasText('${traceA}') || hasText('${traceB}')`), false);
   await noPrivateHistory();
+});
+
+test("prompt and response search in Chromium", {
+  skip: !browserPath && "Set CHROME_PATH to an installed Chromium browser",
+}, async (t) => {
+  const origin = await startProductionServer(t);
+  const { send, evaluate, waitFor, key } = await openBrowser(t);
+  await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(${installDouble})(...${JSON.stringify([projectA, projectB, traceA, traceB])})`,
+  });
+  await send("Emulation.setDeviceMetricsOverride", { width: 375, height: 860, deviceScaleFactor: 1, mobile: false });
+  const search = (terms = "private-term, second phrase") => evaluate(`search('${terms}')`);
+  const found = () => waitFor("hasText('private-snippet')");
+  const noPrivateState = async () => {
+    const state = await evaluate(`JSON.stringify([location.href, history.state, { ...sessionStorage }, { ...localStorage },
+      document.cookie, document.title])`);
+    assert.doesNotMatch(state, /private-term|second phrase|private-snippet|search-cursor|test-proof/);
+  };
+  const login = async () => {
+    await waitFor("document.querySelector('input[type=password]')");
+    await evaluate("login()");
+    await waitFor(`hasText('${traceA}')`);
+  };
+
+  await send("Page.navigate", { url: origin + "/traces" });
+  await login();
+  assert.equal(await evaluate("document.querySelector('input[type=search]').labels[0].textContent"),
+    "Search prompts and responses");
+  await search("q");
+  await waitFor("hasText('2 to 64 characters')");
+  assert.equal(await evaluate(`api.searches.length === 0
+    && document.querySelector('input[type=search]').getAttribute('aria-invalid') === 'true'`), true);
+
+  await search();
+  await found();
+  assert.deepEqual(await evaluate("api.searches"), [{
+    path: `/v1/traces/search?project_id=${projectA}`, body: { terms: ["private-term", "second phrase"] },
+    method: "POST", proof: "test-proof",
+  }]);
+  // Captured text stays text, and direction controls are labelled.
+  assert.equal(await evaluate(`hasText('<img src="x"') && !document.querySelector('.search-hits img')
+    && !window.pwned && Boolean(document.querySelector('.search-snippet .bidi-control'))`), true);
+  assert.equal(await evaluate("document.querySelector('.search-status').textContent"), "1 matching span shown");
+  assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
+  await noPrivateState();
+
+  await evaluate("clickButton('Load more')");
+  await waitFor("hasText('later snippet')");
+  assert.equal(await evaluate("api.searches.at(-1).body.cursor"), "search-cursor");
+  assert.equal(await evaluate("document.querySelectorAll('.search-hits li').length"), 2);
+  assert.equal(await evaluate(`document.activeElement === document.querySelectorAll('.search-hits button')[1]`), true);
+  assert.equal(await evaluate("hasText('Load more')"), false);
+
+  await key("Enter", 13);
+  await waitFor("hasText('not on this page')");
+  await key("Escape", 27);
+  await waitFor("!document.querySelector('dialog') && document.activeElement.closest('.search-hits')");
+  await evaluate("document.querySelector('.search-hits button').click()");
+  await waitFor("document.querySelector('.span-inspector')");
+  assert.equal(await evaluate("hasText('not on this page')"), false);
+  await noPrivateState();
+  await key("Escape", 27);
+  await waitFor("!document.querySelector('dialog')");
+
+  await evaluate(`choose('[aria-label="Time range"]', '7')`);
+  await waitFor("api.searches.at(-1).body.started_from");
+  await found();
+  assert.deepEqual(await evaluate("Object.keys(api.searches.at(-1).body).sort()"),
+    ["started_before", "started_from", "terms"]);
 });
 
 test("pending sign-out protects both tabs until a successful retry", {
