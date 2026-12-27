@@ -20,6 +20,7 @@ from app.core.sessions import csrf_token, session_digest
 from app.db.models import (
     BrowserSession,
     DatasetCaptureContent,
+    DatasetRevision,
     EvalResult,
     EvalRun,
     EvalRunOutput,
@@ -29,6 +30,7 @@ from app.db.models import (
     Principal,
     Project,
     ProjectJobBudget,
+    TraceDeletion,
 )
 from app.db.session import create_session_factory
 from app.evaluation import cli, runs
@@ -1225,5 +1227,158 @@ def test_offline_command_exit_statuses(
                 argparse.Namespace(project_id="nope", run_id=str(uuid4())),
             )
             assert malformed == 1
+
+    asyncio.run(exercise())
+
+
+async def run_list(env, project, *, client=None, **params):
+    return await (client or env.client).get(ROOT, params=scope(project) | params)
+
+
+def test_run_list_pages_newest_first_with_stored_verdicts(
+    migrated_database, auth_settings, peppers
+):
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as env:
+            home, other = env.projects["home"], env.projects["other"]
+            empty = await run_list(env, home)
+            assert empty.status_code == 200, empty.text
+            assert empty.json() == {"runs": [], "next_cursor": None}
+
+            dataset, revision = await make_revision(env, home, synthetic("a"))
+            payload = body(dataset, revision, {1: "a"})
+            done = await run_one(env, home, payload, "list-done")
+            cancelled = await submit(env, home, payload, "list-cancelled")
+            cancelled_id = cancelled.json()["eval_run_id"]
+            response = await env.client.post(
+                f"{ROOT}/{cancelled_id}/cancel",
+                params=scope(home),
+                headers=headers(),
+            )
+            assert response.status_code == 200, response.text
+            queued = await submit(env, home, payload, "list-queued")
+            queued_id = queued.json()["eval_run_id"]
+            foreign_dataset, foreign_revision = await make_revision(
+                env, other, synthetic("a")
+            )
+            foreign = await submit(
+                env,
+                other,
+                body(foreign_dataset, foreign_revision, {1: "a"}),
+                "list-other",
+            )
+            assert foreign.status_code == 202, foreign.text
+
+            full = (await run_list(env, home)).json()
+            assert full["next_cursor"] is None
+            rows = full["runs"]
+            assert [row["eval_run_id"] for row in rows] == [
+                queued_id,
+                cancelled_id,
+                done["eval_run_id"],
+            ]
+            assert [(row["state"], row["outcome"]) for row in rows] == [
+                ("queued", None),
+                ("cancelled", "cancelled"),
+                ("completed", "passed"),
+            ]
+            assert [row["counts"] for row in rows] == [None, None, done["counts"]]
+            # Each row repeats the fields of the run itself, and nothing else.
+            shared = {
+                "eval_run_id",
+                "dataset_id",
+                "revision_id",
+                "label",
+                "created_at",
+                "state",
+                "outcome",
+                "expected_cases",
+                "counts",
+                "baseline_run_id",
+            }
+            assert all(set(row) == shared for row in rows)
+            assert rows[2] == {key: done[key] for key in shared}
+
+            seen, cursor = [], {}
+            for _ in range(3):
+                page = (await run_list(env, home, limit=1, **cursor)).json()
+                seen += page["runs"]
+                cursor = {"cursor": page["next_cursor"]}
+            assert seen == rows
+            assert cursor == {"cursor": None}
+
+            token = (await run_list(env, home, limit=1)).json()["next_cursor"]
+            tampered = token[:-2] + ("AA" if token[-2:] != "AA" else "BB")
+            for project, params in (
+                (home, {"cursor": tampered}),
+                (other, {"cursor": token}),
+                (home, {"limit": "0"}),
+                (home, {"limit": "101"}),
+                (home, {"after": "1"}),
+                (home, {"limit": ["1", "2"]}),
+            ):
+                refused = await run_list(env, project, **params)
+                assert refused.status_code == 400, params
+                assert refused.json()["code"] == "malformed_json"
+
+            viewed = await run_list(env, env.projects["viewer"])
+            assert viewed.status_code == 200
+            assert viewed.json()["runs"] == []
+            for project in (env.projects["foreign"], uuid4()):
+                refused = await run_list(env, project)
+                assert (refused.status_code, refused.json()["code"]) == (
+                    404,
+                    "forbidden",
+                )
+            env.client.cookies.clear()
+            assert (await run_list(env, home)).status_code == 401
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("hidden_by", ["expiry", "deletion"])
+def test_run_list_hides_what_the_run_read_hides(
+    migrated_database, auth_settings, peppers, hidden_by
+):
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as env:
+            home = env.projects["home"]
+            case = await capture_case(env, home)
+            dataset, revision = await make_revision(env, home, case)
+            hidden = await run_one(
+                env,
+                home,
+                body(dataset, revision, {1: "captured answer"}),
+                "list-hidden",
+            )
+            kept_dataset, kept_revision = await make_revision(env, home, synthetic("a"))
+            async with env.owner.begin() as db:
+                if hidden_by == "expiry":
+                    await db.execute(
+                        sa.update(Project)
+                        .where(Project.id == home)
+                        .values(
+                            dataset_before=sa.select(DatasetRevision.created_at)
+                            .where(DatasetRevision.id == UUID(kept_revision))
+                            .scalar_subquery()
+                        )
+                    )
+                else:
+                    db.add(
+                        TraceDeletion(
+                            project_id=home,
+                            trace_id=UUID(case["source_trace_id"]),
+                            actor_id=env.ids["admin"],
+                            reason="request",
+                        )
+                    )
+            kept = await run_one(
+                env, home, body(kept_dataset, kept_revision, {1: "a"}), "list-kept"
+            )
+
+            read = await status(env, home, hidden["eval_run_id"])
+            assert read.status_code == 404
+            rows = (await run_list(env, home)).json()["runs"]
+            assert [row["eval_run_id"] for row in rows] == [kept["eval_run_id"]]
 
     asyncio.run(exercise())
