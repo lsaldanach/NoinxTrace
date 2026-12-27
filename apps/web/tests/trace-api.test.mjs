@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  currentSession, getTraceMetrics, inspectTrace, listTraces, signIn, signOut,
+  currentSession, getTraceMetrics, inspectTrace, listTraces, searchTermsProblem, searchTraces, signIn, signOut,
 } from "../src/lib/trace-api.ts";
 
 const project = "11111111-1111-1111-1111-111111111111";
@@ -128,5 +128,63 @@ test("trace metrics use project and trace scope and preserve decimal amounts and
   ]) {
     body = { ...metrics, ...invalid };
     await assert.rejects(getTraceMetrics(project, trace, signal), { status: 502 });
+  }
+});
+
+test("search terms travel only in a CSRF-protected body, with the window the filters allow", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    calls.push({ path, options });
+    return Response.json({ hits: [], next_cursor: null });
+  });
+  const anchor = Date.parse("2026-12-20T00:00Z");
+  await searchTraces(project, "fixture-proof", { terms: ["private term"], days: 31, anchor }, null, signal);
+  await searchTraces(project, "fixture-proof", { terms: ["private term"], days: 7, anchor }, "opaque+/=", signal);
+  for (const { path, options } of calls) {
+    assert.equal(path, `/v1/traces/search?project_id=${project}`);
+    assert.equal(options.method, "POST");
+    assert.deepEqual(options.headers, { "Content-Type": "application/json", "X-CSRF-Token": "fixture-proof" });
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.mode, "same-origin");
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.redirect, "error");
+  }
+  assert.deepEqual(JSON.parse(calls[0].options.body), { terms: ["private term"] });
+  assert.deepEqual(JSON.parse(calls[1].options.body), {
+    terms: ["private term"], started_from: "2026-12-13T00:00:00.000Z",
+    started_before: "2026-12-20T00:00:00.000Z", cursor: "opaque+/=",
+  });
+});
+
+test("search hits keep only documented members and malformed pages fail closed", async (t) => {
+  const match = { field: "input", snippet: `…${"\u{1f600}".repeat(200)}…` };
+  const hit = { trace_id: trace, span_id: project, started_at: "2026-12-20T00:00:00.000000Z", matches: [match] };
+  let body = { hits: [{ ...hit, body: "unexpected-body", matches: [{ ...match, body: "unexpected-body" }] }], next_cursor: "opaque" };
+  t.mock.method(globalThis, "fetch", async () => Response.json(body));
+  const query = { terms: ["ab"], days: 31, anchor: 0 };
+  const page = await searchTraces(project, "fixture-proof", query, null, signal);
+  assert.deepEqual(page, { hits: [hit], next_cursor: "opaque" });
+  for (const invalid of [
+    { hits: null }, { next_cursor: 1 }, { next_cursor: "" }, { next_cursor: "a".repeat(257) },
+    { hits: [{ ...hit, trace_id: "../" }] }, { hits: [{ ...hit, span_id: 1 }] }, { hits: [{ ...hit, started_at: "soon" }] },
+    { hits: [hit, hit] }, { hits: Array(51).fill(hit) },
+    { hits: [{ ...hit, matches: [{ ...match, field: "name" }] }] }, { hits: [{ ...hit, matches: [match, match] }] },
+    { hits: [{ ...hit, matches: [{ ...match, snippet: "a".repeat(203) }] }] },
+  ]) {
+    body = { hits: [hit], next_cursor: null, ...invalid };
+    await assert.rejects(searchTraces(project, "fixture-proof", query, null, signal), { status: 502 });
+  }
+});
+
+test("term problems follow the server rules and never repeat the term", () => {
+  for (const terms of [["ab"], ["refund policy", "timeout"], ["\u{1f600}".repeat(63) + "a"], Array(8).fill("42")]) {
+    assert.equal(searchTermsProblem(terms), null);
+  }
+  for (const terms of [
+    [], Array(9).fill("ab"), ["q"], ["z".repeat(65)], ["zz\u0000"], ["zz\ufffd"], ["zz\ud800"], ["!!??"], ["__"],
+  ]) {
+    const problem = searchTermsProblem(terms);
+    assert.equal(typeof problem, "string");
+    for (const term of terms) assert.equal(problem.includes(term), false);
   }
 });
