@@ -72,6 +72,13 @@ errors and shows `DemoToolError`. The SDK masks a synthetic token in the model
 span's input and output before sending. The default project policy stores the
 capture states without the text.
 
+### Run a regression
+
+[`evaluation/`](evaluation/) holds three synthetic cases (`cases.json`) and the
+answers to score (`run.json`), checked with exact match, JSON validity and a
+regular expression. Follow
+[Run a regression evaluation](../docs/GETTING-STARTED.md#run-a-regression-evaluation).
+
 ### Seed two synthetic projects
 
 ```sh
