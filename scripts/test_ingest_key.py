@@ -132,7 +132,7 @@ class KeyCommandsTest(unittest.TestCase):
             patch.object(out, "isatty", return_value=terminal),
             patch.object(err, "isatty", return_value=terminal),
             patch("builtins.input", side_effect=answers),
-            patch.object(ingest_key.getpass, "getpass", return_value=PASSWORD),
+            patch("getpass.getpass", return_value=PASSWORD),
         ):
             result = ingest_key.main([*args, "--api-url", url or self.api_url])
         stdout, stderr = out.getvalue(), err.getvalue()
