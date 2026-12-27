@@ -6,11 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Card, Input } from "@/components/ui/fields";
 import {
   evaluationPageSize, isEvaluationId, readDatasetRevision, readEvaluationPage,
-  type DatasetCase, type EvaluationPage, type EvaluationTarget,
+  type DatasetCase, type EvaluationPage, type EvaluationRun, type EvaluationTarget,
 } from "@/lib/evaluation-api";
 import { ApiError, type ProjectMembership } from "@/lib/trace-api";
 
 import { CaseComparison, RunTotals } from "./evaluation-results";
+import { RecentRuns } from "./recent-runs";
 
 export type ReviewAccess = {
   signal: AbortSignal;
@@ -169,6 +170,11 @@ export function EvaluationReview({ access, projectId, projects, selectProject }:
     void read();
   }
 
+  function open({ datasetId, revisionId, runId }: EvaluationRun) {
+    setMessage("");
+    load({ target: { projectId, datasetId, revisionId, runId }, after: 0, compare: false });
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const { datasetId, revisionId, runId } = Object.fromEntries(
@@ -186,36 +192,41 @@ export function EvaluationReview({ access, projectId, projects, selectProject }:
     <div className="review-layout">
       <Card className="replay-card">
         <h2>Open a run</h2>
-        <p>Use the IDs from your evaluation run to open its immutable dataset revision.</p>
-        <form className="replay-form" onSubmit={submit}>
-          <label className="project-field">
-            Project
-            <select aria-label="Project" value={projectId} onChange={(event) => {
-              const id = event.target.value;
-              if (access.active() && projects.some((project) => project.project_id === id)) {
-                clearResult();
-                setIds(emptyIds);
-                selectProject(id);
-              }
-            }}>
-              {projects.map(({ project_id, name }) => (
-                <option key={project_id} value={project_id} dir="auto">{name}</option>
-              ))}
-            </select>
-          </label>
-          <div className="review-ids">
-            {fields.map(([name, label]) => (
-              <label key={name}>{label}
-                <Input required maxLength={36} autoComplete="off" spellCheck={false} value={ids[name]} onChange={(event) => {
-                  clearResult();
-                  setIds({ ...ids, [name]: event.target.value });
-                }} />
-              </label>
+        <label className="project-field">
+          Project
+          <select aria-label="Project" value={projectId} onChange={(event) => {
+            const id = event.target.value;
+            if (access.active() && projects.some((project) => project.project_id === id)) {
+              clearResult();
+              setIds(emptyIds);
+              selectProject(id);
+            }
+          }}>
+            {projects.map(({ project_id, name }) => (
+              <option key={project_id} value={project_id} dir="auto">{name}</option>
             ))}
-          </div>
-          {message && <p role="alert" className="replay-notice error">{message}</p>}
-          <div><Button type="submit" disabled={result?.kind === "loading"}>Review run</Button></div>
-        </form>
+          </select>
+        </label>
+        <RecentRuns key={projectId} access={access} projectId={projectId}
+          selected={result?.selection.target.runId ?? null} onOpen={open} />
+        <details className="review-manual">
+          <summary>Open by ID</summary>
+          <p>Use the IDs from your evaluation run to open its immutable dataset revision.</p>
+          <form className="replay-form" onSubmit={submit}>
+            <div className="review-ids">
+              {fields.map(([name, label]) => (
+                <label key={name}>{label}
+                  <Input required maxLength={36} autoComplete="off" spellCheck={false} value={ids[name]} onChange={(event) => {
+                    clearResult();
+                    setIds({ ...ids, [name]: event.target.value });
+                  }} />
+                </label>
+              ))}
+            </div>
+            {message && <p role="alert" className="replay-notice error">{message}</p>}
+            <div><Button type="submit" disabled={result?.kind === "loading"}>Review run</Button></div>
+          </form>
+        </details>
       </Card>
       {result && (
         <Card className="replay-card" aria-labelledby="review-results">

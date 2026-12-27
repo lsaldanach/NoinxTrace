@@ -58,6 +58,35 @@ function mockApi(ids, literal) {
     });
     if (api.expired) return failure(401);
     if (url.searchParams.get("project_id") !== ids.project) return failure(404);
+    if (url.pathname === "/v1/eval-runs") {
+      const cursor = url.searchParams.get("cursor");
+      if (url.searchParams.get("limit") !== "20" || (cursor !== null && cursor !== "next-page")) {
+        api.unexpected.push(url.search);
+        return failure(400);
+      }
+      if (api.listFails) return failure(503);
+      if (api.holdList) await new Promise((resolve) => { api.releaseList = resolve; });
+      const summary = (runId, label, state, extra = {}) => ({
+        eval_run_id: runId, dataset_id: ids.dataset, revision_id: ids.revision, label, state, outcome: null,
+        created_at: "2026-01-02T03:04:05.000006Z", expected_cases: caseCount, counts: null, baseline_run_id: null,
+        private_value: "discard-list-value", ...extra,
+      });
+      if (api.listEmpty) return Response.json({ runs: [], next_cursor: null });
+      if (cursor) return Response.json({
+        runs: [summary(ids.standalone, "older run", "cancelled", { outcome: "cancelled" })], next_cursor: null,
+      });
+      return Response.json({
+        runs: [
+          summary(ids.candidate, literal, "completed", {
+            outcome: "regressed", baseline_run_id: ids.baseline,
+            counts: { pass: 8, fail: 2, skipped: 1, error: 1, regressed: 3 },
+            ...(api.badList ? { counts: null } : {}),
+          }),
+          summary(ids.baseline, "baseline run", "queued"),
+        ],
+        next_cursor: "next-page",
+      });
+    }
     const runId = url.pathname.split("/").at(-1);
     if (url.pathname === `/v1/datasets/${ids.dataset}/revisions/${ids.revision}`) {
       if (api.holdRevision) await new Promise((resolve, reject) => {
@@ -148,6 +177,9 @@ test("evaluation review uses scoped pages and supports keyboard-only comparison"
     await evaluate("window.stale = true");
     await send("Page.navigate", { url: `${origin}/traces/evaluations` });
     await waitFor("!window.stale && document.querySelectorAll('form input').length === 3");
+    await tabTo("document.activeElement.matches('.review-manual summary')");
+    await enter();
+    await waitFor("document.querySelector('.review-manual').open");
   };
   const submit = async (runId) => {
     for (const [index, value] of [ids.dataset, ids.revision, runId].entries()) {
@@ -178,8 +210,8 @@ test("evaluation review uses scoped pages and supports keyboard-only comparison"
   await enter();
   await findText("Passed 11/12");
   assert.equal(await evaluate("document.activeElement.id"), "review-results");
-  assert.match(await evaluate("document.querySelectorAll('summary')[2].innerText"), /Passed → Skipped · Regression/);
-  assert.match(await evaluate("document.querySelectorAll('summary')[3].innerText"), /Passed → Errored · Regression/);
+  assert.match(await evaluate("document.querySelectorAll('.review-case summary')[2].innerText"), /Passed → Skipped · Regression/);
+  assert.match(await evaluate("document.querySelectorAll('.review-case summary')[3].innerText"), /Passed → Errored · Regression/);
   await summary(0);
   assert.equal((await evaluate("Array.from(document.querySelectorAll('details[open] pre'), (node) => node.textContent)")).some((text) => text.includes(literal)), true);
   await findText("[REDACTED]");
@@ -187,7 +219,7 @@ test("evaluation review uses scoped pages and supports keyboard-only comparison"
   await summary(1);
   await findText("invalid_json");
   await findText("Changed");
-  assert.match(await evaluate("document.querySelectorAll('details')[1].innerText"), /Failed → Failed/);
+  assert.match(await evaluate("document.querySelectorAll('.review-case')[1].innerText"), /Failed → Failed/);
   await summary(2);
   await findText("Captured values unavailable under the current content policy.");
   await findText("content_unavailable");
@@ -286,4 +318,66 @@ test("evaluation review clears protected state on scope changes, expiry and pend
   await open();
   await waitFor("hasText('Sign-out is pending.')");
   assert.deepEqual(await evaluate("api.reads"), []);
+});
+
+test("evaluation review lists recent runs and opens one from the keyboard", {
+  skip: !browserPath && "Set CHROME_PATH to an installed Chromium browser",
+}, async (t) => {
+  const origin = await startProductionServer(t);
+  const { send, evaluate, waitFor, key } = await openBrowser(t);
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `(${mockApi})(${JSON.stringify(ids)},${JSON.stringify(literal)})` });
+  const route = `${origin}/traces/evaluations`;
+  const rows = "document.querySelectorAll('.review-runs li button')";
+  const press = (label) => evaluate(`[...document.querySelectorAll('button')].find((item) => item.innerText === ${JSON.stringify(label)}).focus()`)
+    .then(() => key("Enter", 13));
+  const open = async () => {
+    await evaluate("window.stale = true");
+    await send("Page.navigate", { url: route });
+    await waitFor("!window.stale && window.hasText && document.querySelector('.review-runs')");
+  };
+
+  await send("Emulation.setDeviceMetricsOverride", { width: 375, height: 800, deviceScaleFactor: 1, mobile: false });
+  await open();
+  await waitFor(`${rows}.length === 2`);
+  assert.equal(await evaluate("hasText('Regressed · 8/12 passed') && hasText('Queued') && !document.querySelector('.review-manual').open"), true);
+  assert.equal(await evaluate("document.querySelector('.review-runs img, .review-runs a') === null"), true);
+  assert.equal(await evaluate("!document.querySelector('main').textContent.includes('discard-')"), true);
+  assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+
+  await evaluate("api.listFails = true");
+  await press("Load more runs");
+  await waitFor("hasText(\"Couldn't read recent runs.\")");
+  assert.equal(await evaluate(`${rows}.length`), 2);
+  await evaluate("api.listFails = false");
+  await press("Retry list");
+  await waitFor(`${rows}.length === 3`);
+  assert.equal(await evaluate("api.reads.at(-1).query.cursor"), "next-page");
+  assert.equal(await evaluate("hasText('Cancelled') && !hasText('Load more runs')"), true);
+
+  for (let n = 0; n < 30 && !await evaluate(`document.activeElement === ${rows}[0]`); n++) await key("Tab", 9);
+  await key("Enter", 13);
+  await waitFor("document.querySelectorAll('.review-case').length === 10 || hasText('Pending (queued)')");
+  assert.equal(await evaluate("document.activeElement.id"), "review-results");
+  assert.equal(await evaluate(`${rows}[0].getAttribute('aria-current')`), "true");
+  assert.equal(await evaluate("api.reads.some((read) => read.path.endsWith('/' + " + JSON.stringify(ids.candidate) + "))"), true);
+  assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+
+  await evaluate("api.badList = true");
+  await press("Refresh list");
+  await waitFor("hasText(\"Couldn't read recent runs.\")");
+  assert.equal(await evaluate(`${rows}.length`), 0);
+  await evaluate("api.badList = false; api.listEmpty = true");
+  await press("Retry list");
+  await waitFor("hasText('No evaluation runs in this project yet.')");
+
+  await evaluate("api.listEmpty = false; api.holdList = true");
+  await press("Refresh list");
+  await waitFor("hasText('Loading runs…') && typeof api.releaseList === 'function'");
+  await evaluate(`api.holdList = false; const picker = document.querySelector('select'); picker.value = '${ids.otherProject}'; picker.dispatchEvent(new Event('change', { bubbles: true }));`);
+  await waitFor("hasText('Recent runs are unavailable for this project.')");
+  await evaluate("api.releaseList()");
+  assert.equal(await evaluate(`${rows}.length === 0 && document.querySelectorAll('.review-case').length === 0`), true);
+  assert.equal(await evaluate("api.reads.at(-1).query.project_id"), ids.otherProject);
+  assert.deepEqual(await evaluate("api.violations"), []);
+  assert.deepEqual(await evaluate("api.unexpected"), []);
 });

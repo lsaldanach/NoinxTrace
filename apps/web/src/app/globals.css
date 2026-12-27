@@ -254,6 +254,17 @@
 
 .review-layout { display: grid; gap: 16px; max-width: 1050px; }
 .review-layout .replay-card { min-width: 0; }
+.review-layout .project-field { margin-bottom: 0; }
+.review-runs { display: grid; gap: 8px; min-width: 0; }
+.review-runs-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.review-runs ul { display: grid; gap: 6px; padding: 0; min-width: 0; }
+.review-runs li { min-width: 0; }
+.review-runs li button { display: grid; gap: 2px; width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; text-align: start; cursor: pointer; }
+.review-runs li button:hover { background: var(--muted); }
+.review-runs li button[aria-current="true"] { border-color: var(--primary); box-shadow: inset 3px 0 0 var(--primary); }
+.review-run-meta { color: var(--muted-foreground); font-size: 13px; }
+.review-manual summary { cursor: pointer; min-height: 40px; align-content: center; font-weight: 650; }
+.review-manual > p { margin-bottom: 12px; }
 .review-ids { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; }
 .review-layout .project-field { max-width: 360px; }
 .review-baseline, .review-totals, .review-values { display: grid; gap: 6px; }
