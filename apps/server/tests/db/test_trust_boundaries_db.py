@@ -233,6 +233,7 @@ CASES = [
         lambda x: query(x) | {"json": {"terms": ["synthetic"]}},
     ),
     ("GET", "/v1/metrics", MEMBERS, query),
+    ("GET", "/v1/datasets", MEMBERS, query),
     (
         "POST",
         "/v1/datasets",

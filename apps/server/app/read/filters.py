@@ -59,14 +59,16 @@ class TraceFilters:
         )
 
 
-def page_args(query: QueryParams, *, listing: bool) -> tuple[int, str | None]:
+def page_args(
+    query: QueryParams, *, listing: bool, default: int = _DEFAULT_PAGE_SIZE
+) -> tuple[int, str | None]:
     allowed = _PAGE_KEYS | _FILTER_KEYS if listing else _PAGE_KEYS
     pairs = query.multi_items()
     if len(pairs) != len(query) or query.keys() - allowed:
         raise ValueError("invalid query parameters")
     raw_limit = query.get("limit")
     if raw_limit is None:
-        return _DEFAULT_PAGE_SIZE, query.get("cursor")
+        return default, query.get("cursor")
     if not _PAGE_SIZE.fullmatch(raw_limit) or int(raw_limit) > MAX_PAGE_SIZE:
         raise ValueError("invalid page size")
     return int(raw_limit), query.get("cursor")
