@@ -194,7 +194,7 @@ export function EvaluationReview({ access, projectId, projects, selectProject }:
         <h2>Open a run</h2>
         <label className="project-field">
           Project
-          <select aria-label="Project" value={projectId} onChange={(event) => {
+          <select className="state-select" aria-label="Project" value={projectId} onChange={(event) => {
             const id = event.target.value;
             if (access.active() && projects.some((project) => project.project_id === id)) {
               clearResult();
