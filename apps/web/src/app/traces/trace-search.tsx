@@ -57,6 +57,7 @@ export function SearchForm({ searching, onSearch, onClear }: {
 }
 
 type Results = { hits: SearchHit[]; next: string | null };
+type Problem = "unavailable" | "busy" | "rejected" | "failed";
 
 export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, onRead, onExpired, onDenied, onOpen }: {
   projectId: string;
@@ -72,7 +73,7 @@ export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, 
   const [query] = useState<SearchQuery>(() => ({ terms, days, anchor: Date.now() }));
   const [wanted, setWanted] = useState<{ cursor: string | null }>({ cursor: null });
   const [results, setResults] = useState<Results>();
-  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  const [state, setState] = useState<"loading" | "ready" | Problem>("loading");
 
   const list = useRef<HTMLUListElement>(null);
   // Index of the first hit that "Load more" will add. Focus moves to it.
@@ -95,7 +96,11 @@ export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, 
       const status = error instanceof ApiError ? error.status : 0;
       if (status === 401) onExpired();
       else if (status === 403) onDenied();
-      else setState("failed");
+      else if (status === 404) {
+        // Search may have been turned off, which also removes the searchable text.
+        setResults(undefined);
+        setState("unavailable");
+      } else setState(status === 429 ? "busy" : status === 400 ? "rejected" : "failed");
     }
   });
 
@@ -119,7 +124,8 @@ export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, 
   }
 
   const count = results?.hits.length ?? 0;
-  const announcement = state === "loading" ? "Searching…" : state === "failed" ? ""
+  const problem = state === "loading" || state === "ready" ? null : state;
+  const announcement = state === "loading" ? "Searching…" : problem ? ""
     : count === 0 ? "No results" : `${count} matching ${count === 1 ? "span" : "spans"} shown`;
 
   return (
@@ -150,16 +156,29 @@ export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, 
           ))}
         </ul>
       )}
-      {results?.next && state !== "failed" && (
+      {results?.next && !problem && (
         <div className="trace-pagination">
           <Button variant="outline" aria-disabled={state === "loading"}
             onClick={() => loadMore(results.next!)}>Load more</Button>
         </div>
       )}
-      {state === "failed" && (
+      {problem && (
         <div className="result-state">
-          <p role="alert">Couldn't search.</p>
-          <Button onClick={() => { setState("loading"); setWanted({ ...wanted }); }}>Retry</Button>
+          {problem === "unavailable" ? (
+            <>
+              <p role="alert">Search is not available here. It needs an operator or administrator role and a project where an
+                administrator has enabled search, on the API host, with this command:</p>
+              <code className="search-command">python -m app.cli set-search --project-id {projectId} --enable</code>
+            </>
+          ) : (
+            <p role="alert">{problem === "busy" ? "Search is busy for this project. Try again shortly."
+              : problem === "failed" ? "Couldn't search."
+              : wanted.cursor === null ? "The search was not accepted. Use words made of letters or digits."
+              : "This page is no longer available. Search again."}</p>
+          )}
+          {(problem === "busy" || problem === "failed") && (
+            <Button onClick={() => { setState("loading"); setWanted({ ...wanted }); }}>Retry</Button>
+          )}
         </div>
       )}
     </>
