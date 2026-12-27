@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import re
+import secrets
 import stat
 import sys
 from collections.abc import Sequence
@@ -20,6 +22,8 @@ from local_api import (
 OK, FAILED, UNKNOWN = 0, 1, 50
 # The request body limit of the dataset and run routes.
 MAX_FILE = 256 * 1024
+IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9._~-]{8,128}")
+STATES = ("queued", "running", "completed", "error", "cancelled")
 
 
 class UnknownOutcome(CommandError):
@@ -168,6 +172,84 @@ def add_revision(api: LocalApi, args: argparse.Namespace) -> int:
     return OK
 
 
+def run_body(args: argparse.Namespace) -> bytes:
+    """Fill the run file with the IDs given as flags."""
+    _, body = read_json(args.file)
+    for flag, field in (
+        ("dataset", "dataset_id"),
+        ("revision", "revision_id"),
+        ("baseline", "baseline_run_id"),
+    ):
+        value = getattr(args, flag)
+        if value is not None:
+            body[field] = parse_id(value, f"--{flag}")
+        if flag != "baseline" and field not in body:
+            raise CommandError(f"Add --{flag}, or {field} to the run file.")
+    try:
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+    except (ValueError, RecursionError):
+        raise CommandError("The file is not strict UTF-8 JSON.") from None
+
+
+def run_state(payload: dict) -> str:
+    state = payload.get("state")
+    if state not in STATES:
+        raise CommandError("The API did not return a usable run.")
+    return state
+
+
+def conflict_causes(args: argparse.Namespace) -> str:
+    # The API answers every conflict alike, so name what this request allows.
+    causes = ["the project has no USD job budget (see set-budget)"]
+    if b'"baseline_run_id"' in args.body:
+        causes.append(
+            "the baseline is not a passed run of this revision with these evaluators"
+        )
+    if args.idempotency_key is not None:
+        causes.append("the idempotency key was used with a different request")
+    return f"Possible causes: {'; '.join(causes)}."
+
+
+def submit_run(api: LocalApi, args: argparse.Namespace) -> int:
+    key = args.idempotency_key or secrets.token_hex(16)
+    unknown = (
+        "The run submission outcome is unknown. Repeat the same command and file "
+        f"with --idempotency-key {key} to get the same run without a duplicate."
+    )
+    try:
+        run = write(
+            api,
+            f"/v1/eval-runs?project_id={args.project}",
+            202,
+            args.body,
+            unknown=unknown,
+            headers={"Idempotency-Key": key},
+        )
+    except ApiError as error:
+        raise CommandError(
+            explain(
+                error,
+                {
+                    400: (
+                        "Check the evaluators, the output positions and that no "
+                        "output looks like a credential."
+                    ),
+                    404: NO_ACCESS,
+                    409: conflict_causes(args),
+                    413: "The run is too large.",
+                    429: "Runs are at a limit or busy. Wait and try again.",
+                },
+            )
+        ) from None
+    try:
+        run_id = response_id(run, "eval_run_id")
+        state = run_state(run)
+    except CommandError:
+        raise UnknownOutcome(unknown) from None
+    print(f"Run: {run_id}\nState: {state}")
+    return OK
+
+
 def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(
         description=(
@@ -180,6 +262,7 @@ def parser() -> argparse.ArgumentParser:
     for command, summary in (
         ("create-dataset", "create an empty dataset"),
         ("add-revision", "store the cases of a dataset version"),
+        ("run", "submit an offline regression run"),
     ):
         sub = subs[command] = commands.add_parser(command, help=summary)
         sub.add_argument(
@@ -191,6 +274,19 @@ def parser() -> argparse.ArgumentParser:
     revision.add_argument("--dataset", required=True, help="dataset UUID")
     revision.add_argument(
         "--file", required=True, type=Path, help="JSON file with version and cases"
+    )
+    run = subs["run"]
+    run.add_argument(
+        "--file",
+        required=True,
+        type=Path,
+        help="JSON file with candidate, evaluators and optional thresholds",
+    )
+    run.add_argument("--dataset", help="dataset UUID")
+    run.add_argument("--revision", help="revision UUID")
+    run.add_argument("--baseline", help="passed run UUID to compare with")
+    run.add_argument(
+        "--idempotency-key", help="key of an earlier submission with an unknown outcome"
     )
     return cli
 
@@ -204,9 +300,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "add-revision":
             args.dataset = parse_id(args.dataset, "--dataset")
             args.body, _ = read_json(args.file)
-        run = {"create-dataset": create_dataset, "add-revision": add_revision}
+        if args.command == "run":
+            key = args.idempotency_key
+            if key is not None and not IDEMPOTENCY_KEY.fullmatch(key):
+                raise CommandError("Use an idempotency key printed by this command.")
+            args.body = run_body(args)
+        action = {
+            "create-dataset": create_dataset,
+            "add-revision": add_revision,
+            "run": submit_run,
+        }[args.command]
         with signed_in(api):
-            return run[args.command](api, args)
+            return action(api, args)
     except UnknownOutcome as error:
         print(error, file=sys.stderr)
         return UNKNOWN
