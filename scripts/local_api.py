@@ -148,6 +148,19 @@ def credentials() -> dict[str, str]:
     return {"username": username, "password": password}
 
 
+def sign_in(api: LocalApi) -> dict:
+    try:
+        return api.request("POST", SESSION, 200, credentials())
+    except ApiError as error:
+        reason = {
+            401: "The username or password was incorrect.",
+            429: "Too many sign-in attempts. Try again later.",
+        }.get(error.status)
+        if reason is None:
+            raise
+        raise CommandError(f"{error} {reason}") from None
+
+
 @contextmanager
 def signed_in(api: LocalApi) -> Iterator[dict]:
     """Sign in at the prompts and always end the session.
@@ -157,7 +170,7 @@ def signed_in(api: LocalApi) -> Iterator[dict]:
     """
     failed = False
     try:
-        session = api.request("POST", SESSION, 200, credentials())
+        session = sign_in(api)
         api.set_csrf(session)
         yield session
     except (CommandError, EOFError, KeyboardInterrupt):
