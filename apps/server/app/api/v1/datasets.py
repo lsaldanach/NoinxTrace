@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import datasets
 from app.api.http import ApiError, outcome_unknown, read_json_bytes
 from app.api.v1.deps import ProjectAccess, get_context
+from app.api.v1.listing import list_position, next_cursor
 from app.api.v1.read_access import (
     content_access,
     not_found,
@@ -113,6 +114,17 @@ async def _write_transaction(
         }:
             raise not_found() from None
         raise
+
+
+@router.get("")
+async def list_datasets(request: Request, access: SummaryAccess) -> JSONResponse:
+    scope = f"datasets:{access.project_id}"
+    limit, after = list_position(request, scope)
+    async with read_transaction(get_context(request)) as db:
+        rows, last = await datasets.list_datasets(db, access.project_id, after, limit)
+    return JSONResponse(
+        {"datasets": rows, "next_cursor": next_cursor(request, scope, last)}
+    )
 
 
 @router.post("")

@@ -22,7 +22,7 @@ from app.db.models import (
 )
 from app.ingest.search_text import lock_search_project, redact_projected_text
 from app.lifecycle_scope import revision_in_window, trace_is_live
-from app.read.cursors import utc_text
+from app.read.cursors import Position, utc_text
 from app.read.search import search_enabled
 
 MAX_DATASETS_PER_PROJECT = 100
@@ -55,6 +55,75 @@ async def create_dataset(db: AsyncSession, project_id: UUID, name: str) -> UUID:
     db.add(Dataset(id=dataset_id, project_id=project_id, name=name))
     await db.flush()
     return dataset_id
+
+
+def _revision_summary(revision_id, version, created_at) -> dict:
+    return {
+        "revision_id": str(revision_id),
+        "version": version,
+        "created_at": utc_text(created_at),
+    }
+
+
+async def list_datasets(
+    db: AsyncSession, project_id: UUID, after: Position | None, limit: int
+) -> tuple[list[dict], Position | None]:
+    """Return one newest-first page of datasets and where the next one starts.
+
+    A dataset older than the expiry boundary is listed only while it still has a
+    revision inside it; retention deletes the others.
+    """
+    in_window = (
+        DatasetRevision.project_id == project_id,
+        DatasetRevision.dataset_id == Dataset.id,
+        revision_in_window(DatasetRevision.project_id, DatasetRevision.created_at),
+    )
+    latest = (
+        sa.select(
+            DatasetRevision.id.label("revision_id"),
+            DatasetRevision.version.label("revision_version"),
+            DatasetRevision.created_at.label("revision_created_at"),
+        )
+        .where(*in_window)
+        .order_by(DatasetRevision.created_at.desc(), DatasetRevision.id.desc())
+        .limit(1)
+        .lateral("latest_revision")
+    )
+    query = (
+        sa.select(Dataset.id, Dataset.name, Dataset.created_at, latest)
+        .outerjoin(latest, sa.true())
+        .where(
+            Dataset.project_id == project_id,
+            sa.or_(
+                revision_in_window(Dataset.project_id, Dataset.created_at),
+                latest.c.revision_id.is_not(None),
+            ),
+        )
+        .order_by(Dataset.created_at.desc(), Dataset.id.desc())
+        .limit(limit + 1)
+    )
+    if after is not None:
+        query = query.where(
+            sa.tuple_(Dataset.created_at, Dataset.id)
+            < sa.tuple_(after.started_at, after.id)
+        )
+    rows = (await db.execute(query)).all()
+    page = rows[:limit]
+    items = [
+        {
+            "dataset_id": str(row.id),
+            "name": row.name,
+            "created_at": utc_text(row.created_at),
+            "latest_revision": None
+            if row.revision_id is None
+            else _revision_summary(
+                row.revision_id, row.revision_version, row.revision_created_at
+            ),
+        }
+        for row in page
+    ]
+    last = Position(page[-1].created_at, page[-1].id) if len(rows) > limit else None
+    return items, last
 
 
 async def _capture_texts(

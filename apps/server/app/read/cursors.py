@@ -1,4 +1,4 @@
-"""Authenticated keyset positions for the trace read routes."""
+"""Authenticated keyset positions for the read routes."""
 
 import base64
 import hmac
