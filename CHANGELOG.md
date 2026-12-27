@@ -8,6 +8,7 @@ There are no releases yet. Everything below is unreleased.
 
 ### Added
 
+- `scripts/evaluation.py` and `make dataset`, `make revision`, `make eval` and `make budget` to create datasets and run regressions from the host, with a synthetic example and documented exit statuses.
 - Host commands to create projects and accounts, set and remove roles, disable and enable accounts, and list them. The last enabled administrator of a project cannot be removed, demoted or disabled.
 - `make admin`, `make ps`, `make test-server`, `make help` and a `KEY_FILE` option for `make key`, with a shorter path from clone to first trace in the guides.
 - `noinxtrace.init_from_env()` configures export from `NOINXTRACE_ENDPOINT` and `NOINXTRACE_INGEST_KEY` or `NOINXTRACE_INGEST_KEY_FILE`.
