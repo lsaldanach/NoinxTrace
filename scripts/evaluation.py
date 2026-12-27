@@ -6,6 +6,7 @@ import re
 import secrets
 import stat
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID
@@ -19,11 +20,37 @@ from local_api import (
     signed_in,
 )
 
-OK, FAILED, UNKNOWN = 0, 1, 50
+# Exit statuses. They match ``python -m app.cli regress``; 2 is a usage error.
+OK, FAILED, REGRESSED, INFRASTRUCTURE, CANCELLED, PENDING, UNKNOWN = (
+    0,
+    1,
+    10,
+    20,
+    30,
+    40,
+    50,
+)
+EXIT_STATUS = """exit status:
+  0   done; with a result, the run passed
+  1   the command could not complete
+  2   invalid arguments
+  10  the run regressed or missed its thresholds
+  20  the run could not be scored
+  30  the run was cancelled
+  40  the run is still queued or running
+  50  unknown outcome: a write may have happened
+"""
+DEFAULT_TIMEOUT = 120
+MAX_TIMEOUT = 3600
+# Seconds between polls: doubled from the first to the last.
+FIRST_DELAY, LAST_DELAY = 0.5, 5.0
 # The request body limit of the dataset and run routes.
 MAX_FILE = 256 * 1024
 IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9._~-]{8,128}")
 STATES = ("queued", "running", "completed", "error", "cancelled")
+ACTIVE = ("queued", "running")
+CASE_OUTCOMES = ("pass", "fail", "error", "skipped")
+REASONS = ("incomplete", "evaluator_error", "regressed_cases", "below_threshold")
 
 
 class UnknownOutcome(CommandError):
@@ -198,6 +225,113 @@ def run_state(payload: dict) -> str:
     return state
 
 
+def _count(value: object) -> int:
+    if type(value) is not int or not 0 <= value <= 10_000:
+        raise CommandError("The API did not return a usable run.")
+    return value
+
+
+def _positions(positions: list[int]) -> str:
+    return ", ".join(map(str, positions))
+
+
+def summary(run: dict) -> tuple[list[str], int]:
+    """Describe a run with validated values only, and give its exit status."""
+    state = run_state(run)
+    lines = [f"State: {state}"]
+    if state in ACTIVE:
+        return lines, PENDING
+    if state == "error":
+        return [*lines, "Outcome: infrastructure_error"], INFRASTRUCTURE
+    if state == "cancelled":
+        return [*lines, "Outcome: cancelled"], CANCELLED
+    invalid = CommandError("The API did not return a usable run.")
+    outcome, counts = run.get("outcome"), run.get("counts")
+    reasons, cases = run.get("reasons"), run.get("cases")
+    if (
+        outcome not in ("passed", "regressed")
+        or not isinstance(counts, dict)
+        or not isinstance(reasons, list)
+        or any(reason not in REASONS for reason in reasons)
+        or not isinstance(cases, list)
+    ):
+        raise invalid
+    passed, failed, errors, skipped, regressed = (
+        _count(counts.get(name))
+        for name in ("pass", "fail", "error", "skipped", "regressed")
+    )
+    total = _count(run.get("expected_cases"))
+    lines.append(f"Outcome: {outcome}")
+    lines.append(
+        f"Cases: {passed} passed, {failed} failed, {errors} errors, "
+        f"{skipped} skipped of {total}"
+    )
+    if run.get("baseline_run_id") is None:
+        lines.append("Regressions: not compared (no baseline)")
+    else:
+        lines.append(
+            f"Regressions: {regressed} against baseline "
+            f"{response_id(run, 'baseline_run_id')}, which had "
+            f"{_count(run.get('baseline_failed_cases'))} failed cases"
+        )
+    if reasons:
+        lines.append(f"Reasons: {', '.join(reasons)}")
+    not_passed, worse = [], []
+    for case in cases:
+        if not isinstance(case, dict) or case.get("outcome") not in CASE_OUTCOMES:
+            raise invalid
+        position = _count(case.get("position"))
+        if case["outcome"] != "pass":
+            not_passed.append(position)
+        if case.get("regressed") is True:
+            worse.append(position)
+    if not_passed:
+        lines.append(f"Cases not passed: {_positions(not_passed)}")
+    if worse:
+        lines.append(f"Regressed cases: {_positions(worse)}")
+    return lines, OK if outcome == "passed" else REGRESSED
+
+
+def read_run(api: LocalApi, project: str, run_id: str) -> dict:
+    run = api.request("GET", f"/v1/eval-runs/{run_id}?project_id={project}", 200)
+    if run.get("eval_run_id") != run_id:
+        raise CommandError("The API did not return a usable run.")
+    return run
+
+
+def wait_for(api: LocalApi, project: str, run: dict, timeout: int) -> dict:
+    """Poll until the run ends or the time is up, and return the last answer."""
+    deadline = time.monotonic() + timeout
+    delay = FIRST_DELAY
+    try:
+        while run_state(run) in ACTIVE and (left := deadline - time.monotonic()) > 0:
+            time.sleep(min(delay, left))
+            delay = min(delay * 2, LAST_DELAY)
+            try:
+                run = read_run(api, project, run["eval_run_id"])
+            except ApiError as error:
+                # A busy or restarting API may answer later.
+                if error.status != 429 and error.status < 500:
+                    raise
+            except CommandError:
+                pass
+    except KeyboardInterrupt:
+        print("Stopped waiting. The run continues.", file=sys.stderr)
+    return run
+
+
+def report(run: dict, project: str) -> int:
+    lines, status = summary(run)
+    print("\n".join(lines))
+    if status == PENDING:
+        print(
+            "Still pending. Check it with: evaluation.py show "
+            f"--project {project} --run {run['eval_run_id']}",
+            file=sys.stderr,
+        )
+    return status
+
+
 def conflict_causes(args: argparse.Namespace) -> str:
     # The API answers every conflict alike, so name what this request allows.
     causes = ["the project has no USD job budget (see set-budget)"]
@@ -246,8 +380,19 @@ def submit_run(api: LocalApi, args: argparse.Namespace) -> int:
         state = run_state(run)
     except CommandError:
         raise UnknownOutcome(unknown) from None
-    print(f"Run: {run_id}\nState: {state}")
-    return OK
+    # Printed first, so the ID survives a failure or an interrupt while waiting.
+    print(f"Run: {run_id}", flush=True)
+    if not args.wait:
+        print(f"State: {state}")
+        return OK
+    return report(wait_for(api, args.project, run, args.timeout), args.project)
+
+
+def _timeout(value: str) -> int:
+    decimal = value.isascii() and value.isdecimal() and len(value) <= 4
+    if decimal and 1 <= int(value) <= MAX_TIMEOUT:
+        return int(value)
+    raise argparse.ArgumentTypeError(f"use 1 to {MAX_TIMEOUT} seconds")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -255,16 +400,23 @@ def parser() -> argparse.ArgumentParser:
         description=(
             "Create datasets and run offline regressions on the local stack. "
             "Requires an interactive terminal."
-        )
+        ),
+        epilog=EXIT_STATUS,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     commands = cli.add_subparsers(dest="command", required=True)
     subs = {}
-    for command, summary in (
+    for command, text in (
         ("create-dataset", "create an empty dataset"),
         ("add-revision", "store the cases of a dataset version"),
         ("run", "submit an offline regression run"),
     ):
-        sub = subs[command] = commands.add_parser(command, help=summary)
+        sub = subs[command] = commands.add_parser(
+            command,
+            help=text,
+            epilog=EXIT_STATUS,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+        )
         sub.add_argument(
             "--api-url", default=DEFAULT_URL, help=f"local API (default: {DEFAULT_URL})"
         )
@@ -285,6 +437,13 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--dataset", help="dataset UUID")
     run.add_argument("--revision", help="revision UUID")
     run.add_argument("--baseline", help="passed run UUID to compare with")
+    run.add_argument("--wait", action="store_true", help="wait for the result")
+    run.add_argument(
+        "--timeout",
+        type=_timeout,
+        default=DEFAULT_TIMEOUT,
+        help=f"seconds to wait with --wait (default: {DEFAULT_TIMEOUT})",
+    )
     run.add_argument(
         "--idempotency-key", help="key of an earlier submission with an unknown outcome"
     )
