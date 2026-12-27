@@ -347,7 +347,7 @@ export function TraceWorkspace() {
               ))}
             </select>
           </label>
-          <TraceExplorer key={scope.projectId} projectId={scope.projectId}
+          <TraceExplorer key={scope.projectId} projectId={scope.projectId} csrfToken={scope.session.csrf_token}
             initialFilters={scope.filters} onFilters={saveFilters}
             scopeSignal={scope.controller.signal} onExpired={() => expire(scope)}
             onRead={(startedAt) => acceptRead(scope, startedAt)}
