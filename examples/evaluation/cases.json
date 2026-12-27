@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "provenance": "synthetic",
+      "input": {"question": "When does the harbor library open?"},
+      "expected_output": "{\"answer\":\"09:00\"}"
+    },
+    {
+      "provenance": "synthetic",
+      "input": {"question": "When does the harbor library close?"},
+      "expected_output": "{\"answer\":\"18:00\"}"
+    },
+    {
+      "provenance": "synthetic",
+      "input": {"question": "Which floor holds the maps?"},
+      "expected_output": "{\"answer\":\"second\"}"
+    }
+  ]
+}
