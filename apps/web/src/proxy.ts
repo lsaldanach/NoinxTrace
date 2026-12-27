@@ -3,7 +3,15 @@ import { NextResponse, type NextRequest } from "next/server";
 // Next.js 16.5.3 renders its built-in 404 stylesheet without a nonce.
 const notFoundStyleHash = "'sha256-Z5XTK23DFuEMs0PwnyZDO9SWxemQ5HxcpVaBNuUJyWY='";
 
+// The evaluation run list shares its path with run submission, which the
+// dashboard never forwards. Rewrites ignore the method and the case of the path.
+function refusesWrite({ method, nextUrl }: NextRequest) {
+  return nextUrl.pathname.toLowerCase() === "/v1/eval-runs" && method !== "GET" && method !== "HEAD";
+}
+
 export function proxy(request: NextRequest) {
+  if (refusesWrite(request)) return new NextResponse(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const policy = [
     "default-src 'self'",
