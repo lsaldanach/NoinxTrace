@@ -284,6 +284,63 @@ export async function inspectTrace(
   };
 }
 
+export type SearchMatch = { field: "input" | "output"; snippet: string };
+export type SearchHit = { trace_id: string; span_id: string; started_at: string; matches: SearchMatch[] };
+type SearchPage = { hits: SearchHit[]; next_cursor: string | null };
+/** Fixed for one search, so every page of it uses the same terms and window. */
+export type SearchQuery = { terms: string[]; days: TraceFilters["days"]; anchor: number };
+
+/** The server's rules for terms. The messages never repeat what was typed. */
+export function searchTermsProblem(terms: string[]): string | null {
+  if (!terms.length) return "Enter a search term.";
+  if (terms.length > 8) return "Enter at most 8 terms.";
+  for (const term of terms) {
+    const characters = [...term].length;
+    if (characters < 2 || characters > 64) return "Each term needs 2 to 64 characters.";
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u001f\u007f\ufffd]/.test(term) || loneSurrogate.test(term)) return "A term contains an invalid character.";
+    if (!/[\p{L}\p{N}]/u.test(term)) return "Each term needs a letter or a digit.";
+  }
+  return null;
+}
+
+function searchMatch(value: unknown): value is SearchMatch {
+  // A snippet is at most 200 characters plus an ellipsis at each end.
+  return record(value) && (value.field === "input" || value.field === "output")
+    && typeof value.snippet === "string" && [...value.snippet].length <= 202;
+}
+
+function searchHit(value: unknown): value is SearchHit {
+  return record(value) && uuid(value.trace_id) && uuid(value.span_id) && timestamp(value.started_at)
+    && Array.isArray(value.matches) && value.matches.length <= 2 && value.matches.every(searchMatch)
+    && new Set(value.matches.map((match) => match.field)).size === value.matches.length;
+}
+
+/** Terms travel only in the POST body. The query string carries the project alone. */
+export async function searchTraces(
+  projectId: string, csrfToken: string, query: SearchQuery, cursor: string | null, signal: AbortSignal,
+): Promise<SearchPage> {
+  const window = query.days === defaultFilters.days ? {} : {
+    started_from: new Date(query.anchor - query.days * 86_400_000).toISOString(),
+    started_before: new Date(query.anchor).toISOString(),
+  };
+  const response = await request(`/v1/traces/search?${new URLSearchParams({ project_id: projectId })}`, signal,
+    writeOptions(csrfToken, { terms: query.terms, ...window, ...(cursor === null ? {} : { cursor }) }));
+  if (response.status !== 200) throw new ApiError(502);
+  const body = await json(response);
+  if (!pageBody(body) || (body.next_cursor !== null && (!body.next_cursor || body.next_cursor.length > 256))
+    || !Array.isArray(body.hits) || body.hits.length > 50 || !body.hits.every(searchHit)
+    || new Set(body.hits.map((hit) => hit.span_id)).size !== body.hits.length) {
+    throw new ApiError(502);
+  }
+  return {
+    hits: body.hits.map(({ trace_id, span_id, started_at, matches }) => ({
+      trace_id, span_id, started_at, matches: matches.map(({ field, snippet }) => ({ field, snippet })),
+    })),
+    next_cursor: body.next_cursor,
+  };
+}
+
 function spendBucket(value: unknown): value is SpendBucket {
   return record(value) && typeof value.currency === "string" && /^[A-Z]{3}$/.test(value.currency)
     && typeof value.price_version === "string" && typeof value.provider === "string" && typeof value.model === "string"
