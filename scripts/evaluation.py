@@ -110,6 +110,14 @@ def response_id(payload: dict, field: str) -> str:
         raise CommandError("The API did not return a usable identifier.") from None
 
 
+def written_id(payload: dict, field: str, unknown: str) -> str:
+    """Read the ID of an accepted write, which may exist without a usable one."""
+    try:
+        return response_id(payload, field)
+    except CommandError:
+        raise UnknownOutcome(unknown) from None
+
+
 def write(
     api: LocalApi,
     path: str,
@@ -143,16 +151,17 @@ NO_ACCESS = (
 
 
 def create_dataset(api: LocalApi, args: argparse.Namespace) -> int:
+    unknown = (
+        "Dataset creation outcome is unknown. Running the command again "
+        "may create a second dataset."
+    )
     try:
         created = write(
             api,
             f"/v1/datasets?project_id={args.project}",
             201,
             {"name": args.name},
-            unknown=(
-                "Dataset creation outcome is unknown. Running the command again "
-                "may create a second dataset."
-            ),
+            unknown=unknown,
         )
     except ApiError as error:
         raise CommandError(
@@ -165,22 +174,23 @@ def create_dataset(api: LocalApi, args: argparse.Namespace) -> int:
                 },
             )
         ) from None
-    print(f"Dataset: {response_id(created, 'dataset_id')}")
+    print(f"Dataset: {written_id(created, 'dataset_id', unknown)}")
     return OK
 
 
 def add_revision(api: LocalApi, args: argparse.Namespace) -> int:
+    unknown = (
+        "Revision creation outcome is unknown. A repeat that returns HTTP "
+        "409 means the version was stored. Set a higher version to get a "
+        "revision ID."
+    )
     try:
         created = write(
             api,
             f"/v1/datasets/{args.dataset}/revisions?project_id={args.project}",
             201,
             args.body,
-            unknown=(
-                "Revision creation outcome is unknown. A repeat that returns HTTP "
-                "409 means the version was stored. Set a higher version to get a "
-                "revision ID."
-            ),
+            unknown=unknown,
         )
     except ApiError as error:
         raise CommandError(
@@ -195,7 +205,7 @@ def add_revision(api: LocalApi, args: argparse.Namespace) -> int:
                 },
             )
         ) from None
-    print(f"Revision: {response_id(created, 'revision_id')}")
+    print(f"Revision: {written_id(created, 'revision_id', unknown)}")
     return OK
 
 

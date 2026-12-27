@@ -196,8 +196,8 @@ class DatasetTest(EvaluationCase):
             with self.subTest(reply=reply):
                 self.replies["POST", DATASETS] = [reply]
                 result, out, err = self.create()
-                expected = 1 if reply[0] == 201 else 50
-                self.assertEqual(result, expected)
+                self.assertEqual(result, 50)
+                self.assertIn("unknown", err)
                 self.assertNotIn("\x1b", out + err)
                 self.assert_logged_out()
 
@@ -229,6 +229,13 @@ class RevisionTest(EvaluationCase):
         result = self.add(self.file(b"\xef\xbb\xbf" + content))
         self.assertEqual(result, (0, f"Revision: {REVISION}\n", ""))
         self.assertEqual(self.bodies[0], content)
+        self.assert_logged_out()
+
+    def test_unusable_revision_id_has_an_unknown_outcome(self):
+        self.replies["POST", REVISIONS] = [(201, {"revision_id": None})]
+        result, _, err = self.add(self.file(REVISION_BODY))
+        self.assertEqual(result, 50)
+        self.assertIn("409", err)
         self.assert_logged_out()
 
     def test_bad_files_fail_before_sign_in(self):
