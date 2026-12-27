@@ -65,9 +65,10 @@ The stack has no TLS of its own. A reverse proxy on the same host terminates TLS
 | `POST /v1/ingest` | Yes, to `127.0.0.1:8000` | SDK traffic with a bearer ingest key. The dashboard does not rewrite it. |
 | `POST /otlp/v1/traces` | Only with `NOINXTRACE_OTLP_ENABLED=true` | Off by default. Same ingest key and quotas. |
 | `/v1/datasets/{dataset_id}/revisions/{revision_id}`, `/v1/eval-runs/{run_id}` | Yes, through the dashboard | Reads for evaluation review, forwarded only for UUID identifiers. They need a session cookie. |
+| `GET /v1/eval-runs` | Yes, through the dashboard | The run list of the evaluation page. It needs a session cookie. The dashboard answers any method but `GET` and `HEAD` on this path with `405`, so run submission is not forwarded (`apps/web/src/proxy.ts`). |
 | `/v1/replay/preview`, `/v1/replay`, `/v1/replay/{replay_id}` | Yes, through the dashboard | Model replay. It needs an operator or administrator session, a project that opted in to search and replay, and a configured provider. The stack ships with no provider, so it answers `404`. The proxy example limits its `POST` requests. |
 | `/v1/projects/{project_id}` and its ingest-key and trace-deletion routes | **Never** through the proxy | Administrator routes the dashboard does not forward. Use them on the loopback API port from the host (section 2). |
-| `POST /v1/datasets`, `/v1/datasets/{dataset_id}/revisions`, `POST /v1/eval-runs`, `/v1/eval-runs/{run_id}/cancel`, `/v1/eval-runs/{run_id}/judgements` | **Never** through the proxy | Dataset writes, run submission, cancellation and the model judge. The dashboard does not forward them. Use the loopback API port. |
+| `POST /v1/datasets`, `/v1/datasets/{dataset_id}/revisions`, `POST /v1/eval-runs`, `/v1/eval-runs/{run_id}/cancel`, `/v1/eval-runs/{run_id}/judgements` | **Never** through the proxy | Dataset writes, run submission, cancellation and the model judge. The dashboard does not forward them. Use the loopback API port. The dataset and revision lists are not forwarded either. |
 | `/healthz`, `/readyz` | **Never** | Probes for the host. They answer anonymously. |
 | The operator `GET /metrics` listener | **Never** | Plain HTTP, no authentication, bound to loopback or a private address. |
 | PostgreSQL on `5432` | **Never** | No port is published. Do not add one. |

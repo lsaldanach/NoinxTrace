@@ -472,6 +472,7 @@ class GuideMatchesCodeTests(unittest.TestCase):
             "/v1/replay/preview",
             "/v1/replay",
             "/v1/replay/:replayId",
+            "/v1/eval-runs",
         ):
             self.assertIn(f'"{source}"', config)
         for prefix in (
@@ -480,7 +481,10 @@ class GuideMatchesCodeTests(unittest.TestCase):
         ):
             self.assertIn(f"`{prefix}`", config)
         # A new rewrite fails here until the guide describes it.
-        self.assertEqual(len(re.findall(r'"/v1/|`/v1/', config)), 10)
+        self.assertEqual(len(re.findall(r'"/v1/|`/v1/', config)), 11)
+        # The run list shares its path with submission, which stays private.
+        proxy = read(ROOT / "apps" / "web" / "src" / "proxy.ts")
+        self.assertIn('"/v1/eval-runs"', proxy)
         self.assertNotIn("/v1/ingest", config)
         self.assertNotIn("/otlp", config)
 
