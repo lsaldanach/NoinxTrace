@@ -116,9 +116,8 @@
 .search-status, .search-note { border-top: 1px solid var(--border); padding: 12px 18px; font-size: 14px; }
 .search-note { border-top: 0; padding-top: 0; color: var(--muted-foreground); }
 .search-hits li { display: grid; gap: 6px; border-top: 1px solid var(--border); padding: 12px 18px; min-width: 0; }
-.search-hit-title, .search-hit-title strong, .search-hit-title small { display: block; overflow-wrap: anywhere; }
-.search-hit-title strong { font-size: 13px; font-weight: 650; }
-.search-hit-title small, .search-field { color: var(--muted-foreground); font-size: 11px; }
+.search-hit-title { justify-self: start; }
+.search-field { color: var(--muted-foreground); font-size: 11px; }
 .search-snippet { background: var(--muted); border-radius: 6px; padding: 6px 8px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .result-state { border-top: 1px solid var(--border); min-height: 210px; padding: 24px 16px; display: grid; justify-items: center; align-content: center; gap: 8px; text-align: center; }

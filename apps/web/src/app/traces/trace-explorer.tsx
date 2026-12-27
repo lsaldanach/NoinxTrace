@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/fields";
 import {
   ApiError, defaultFilters, getTraceMetrics, inspectTrace, isTraceStatus, listTraces, traceStatuses,
-  type TraceDetail, type TraceFilters,
+  type SearchHit, type TraceDetail, type TraceFilters,
 } from "@/lib/trace-api";
 
 import { SearchForm, SearchResults } from "./trace-search";
@@ -112,11 +112,12 @@ function usePage<T extends { next_cursor: string | null }>(
   return { page, pagination, failure, refresh: () => go([...cursors]) };
 }
 
-function TraceSpans({ projectId, data, observedMissing, selectedId, onSelect, metrics, onRetryMetrics }: {
+function TraceSpans({ projectId, data, observedMissing, selectedId, wantedId, onSelect, metrics, onRetryMetrics }: {
   projectId: string;
   data: TraceDetail;
   observedMissing: ReadonlyMap<string, string>;
   selectedId: string | undefined;
+  wantedId: string | undefined;
   onSelect: (spanId: string) => void;
   metrics: MetricsState;
   onRetryMetrics: () => void;
@@ -132,6 +133,8 @@ function TraceSpans({ projectId, data, observedMissing, selectedId, onSelect, me
     <>
       {!trace.graph_checked ? <p className="waterfall-caption">Span relationships were not checked for this trace.</p>
         : trace.partial && <p className="waterfall-note">Some span relationships are incomplete.</p>}
+      {selected && wantedId && selectedId === wantedId && selected.span_id !== wantedId
+        && <p className="waterfall-note">The matching span is not on this page. Use Next or Previous to find it.</p>}
       {selected ? (
         <div className="trace-detail-grid">
           <TraceTimeline spans={spans} startedAt={trace.started_at} selectedId={selected.span_id}
@@ -150,10 +153,12 @@ function TraceSpans({ projectId, data, observedMissing, selectedId, onSelect, me
   );
 }
 
-function TraceDialog({ access, traceId, close }: { access: Access; traceId: string; close: () => void }) {
+function TraceDialog({ access, traceId, spanId, close }: {
+  access: Access; traceId: string; spanId?: string; close: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedId, setSelectedId] = useState(spanId);
   const [observedMissing, setObservedMissing] = useState<ReadonlyMap<string, string>>(() => new Map());
   const { page, pagination, failure, refresh } = usePage(access, (cursor, signal) =>
     inspectTrace(access.projectId, traceId, cursor, signal), rememberMissing);
@@ -208,7 +213,7 @@ function TraceDialog({ access, traceId, close }: { access: Access; traceId: stri
               <p>{page.data.trace.span_count} spans · {page.data.trace.error_count} errors</p>
               <Button variant="outline" onClick={() => { refresh(); refreshMetrics(); }}>Refresh spans</Button>
             </div>
-            <TraceSpans projectId={access.projectId} data={page.data} observedMissing={observedMissing} selectedId={selectedId} onSelect={setSelectedId}
+            <TraceSpans projectId={access.projectId} data={page.data} observedMissing={observedMissing} selectedId={selectedId} wantedId={spanId} onSelect={setSelectedId}
               metrics={metrics.kind === "ready" ? metrics : { kind: metrics.kind === "loading" ? "loading" : "failed" }}
               onRetryMetrics={refreshMetrics} />
             {pagination}
@@ -280,6 +285,7 @@ export function TraceExplorer({ csrfToken, initialFilters, onFilters, onReloadSe
   const denyAccess = useCallback(() => setDenied(true), []);
   // Private terms live only here, in memory, until cleared or this scope unmounts.
   const [search, setSearch] = useState<{ terms: string[]; submission: number }>();
+  const [hit, setHit] = useState<SearchHit>();
 
   function apply(next: TraceFilters) {
     onFilters(next);
@@ -321,11 +327,13 @@ export function TraceExplorer({ csrfToken, initialFilters, onFilters, onReloadSe
         onSearch={(terms) => setSearch((previous) => ({ terms, submission: (previous?.submission ?? 0) + 1 }))} />
       {search ? (
         <SearchResults key={`${search.submission}-${filters.days}`} {...scope} csrfToken={csrfToken}
-          terms={search.terms} days={filters.days} onDenied={denyAccess} />
+          terms={search.terms} days={filters.days} onDenied={denyAccess} onOpen={setHit} />
       ) : (
         <TraceList key={`${filters.status}-${filters.days}`} access={{ ...scope, onDenied: denyAccess }}
           filters={filters} reset={() => apply(defaultFilters)} />
       )}
+      {search && hit && <TraceDialog access={{ ...scope, onDenied: denyAccess }} traceId={hit.trace_id}
+        spanId={hit.span_id} close={() => setHit(undefined)} />}
     </Card>
   );
 }

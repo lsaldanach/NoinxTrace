@@ -1,5 +1,6 @@
 "use client";
 
+import { Activity, ArrowUpRight } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 
 import { VisibleBidi } from "@/components/VisibleBidi";
@@ -57,7 +58,7 @@ export function SearchForm({ searching, onSearch, onClear }: {
 
 type Results = { hits: SearchHit[]; next: string | null };
 
-export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, onRead, onExpired, onDenied }: {
+export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, onRead, onExpired, onDenied, onOpen }: {
   projectId: string;
   csrfToken: string;
   terms: string[];
@@ -66,6 +67,7 @@ export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, 
   onRead: (startedAt: number) => boolean;
   onExpired: () => void;
   onDenied: () => void;
+  onOpen: (hit: SearchHit) => void;
 }) {
   const [query] = useState<SearchQuery>(() => ({ terms, days, anchor: Date.now() }));
   const [wanted, setWanted] = useState<{ cursor: string | null }>({ cursor: null });
@@ -108,10 +110,14 @@ export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, 
         <ul className="search-hits">
           {results?.hits.map((hit) => (
             <li key={hit.span_id}>
-              <p className="search-hit-title">
-                <strong className="font-mono">{hit.trace_id}</strong>
-                <small><time dateTime={hit.started_at}>{hit.started_at.slice(0, 19).replace("T", " ")}</time> UTC · span {hit.span_id}</small>
-              </p>
+              <button className="trace-open search-hit-title" type="button" onClick={() => onOpen(hit)}>
+                <span className="trace-operation-icon"><Activity size={16} aria-hidden="true" /></span>
+                <span>
+                  <strong className="font-mono">{hit.trace_id}</strong>
+                  <small><time dateTime={hit.started_at}>{hit.started_at.slice(0, 19).replace("T", " ")}</time> UTC · span {hit.span_id}</small>
+                </span>
+                <ArrowUpRight size={14} className="trace-arrow" aria-hidden="true" />
+              </button>
               {hit.matches.map(({ field, snippet }) => (
                 <div key={field}>
                   <p className="search-field">{fieldLabels[field]}</p>
