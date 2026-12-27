@@ -26,6 +26,7 @@ CASE_MARKER = "synthetic case marker"
 RUNS = "/v1/eval-runs"
 RUN = "40000000-0000-4000-8000-000000000001"
 BASELINE = "40000000-0000-4000-8000-000000000002"
+RUN_PATH = f"{RUNS}/{RUN}"
 RUN_FILE = {
     "candidate": {
         "label": "synthetic",
@@ -352,6 +353,134 @@ class SubmitTest(RunCase):
         self.assertIn("baseline", err)
         self.assertIn("idempotency key", err)
         self.assertNotIn(CASE_MARKER, err)
+
+
+def finished(outcome="passed", *cases, baseline=None, **changes):
+    """A completed run whose cases are (outcome, regressed) pairs."""
+    cases = cases or (("pass", False),)
+    statuses = [status for status, _ in cases]
+    return {
+        "eval_run_id": RUN,
+        "state": "completed",
+        "outcome": outcome,
+        "expected_cases": len(cases),
+        "baseline_run_id": baseline,
+        "baseline_failed_cases": None if baseline is None else 0,
+        "counts": {
+            **{name: statuses.count(name) for name in ("pass", "fail", "error")},
+            "skipped": statuses.count("skipped"),
+            "regressed": sum(worse for _, worse in cases),
+        },
+        "reasons": [] if outcome == "passed" else ["below_threshold"],
+        "cases": [
+            {"position": position, "outcome": status, "regressed": worse}
+            for position, (status, worse) in enumerate(cases, 1)
+        ],
+        **changes,
+    }
+
+
+class WaitTest(RunCase):
+    def setUp(self):
+        super().setUp()
+        self.clock = 0.0
+        self.delays = []
+
+        def sleep(seconds):
+            self.delays.append(seconds)
+            self.clock += seconds
+
+        for name, replacement in (
+            ("sleep", sleep),
+            ("monotonic", lambda: self.clock),
+        ):
+            patcher = patch.object(evaluation.time, name, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def reply(self, *replies):
+        self.replies["GET", RUN_PATH] = list(replies)
+
+    def test_polls_with_bounded_backoff_until_passed(self):
+        running = {"eval_run_id": RUN, "state": "running"}
+        self.reply(*[(200, running)] * 6, (200, finished()))
+        result, out, err = self.submit("--wait")
+        self.assertEqual((result, err), (0, ""))
+        self.assertEqual(
+            out,
+            f"Run: {RUN}\nState: completed\nOutcome: passed\n"
+            "Cases: 1 passed, 0 failed, 0 errors, 0 skipped of 1\n"
+            "Regressions: not compared (no baseline)\n",
+        )
+        self.assertEqual(self.delays, [0.5, 1, 2, 4, 5, 5, 5])
+        self.assert_logged_out()
+
+    def test_regressed_run_names_the_cases_and_exits_10(self):
+        cases = (("pass", False), ("fail", True), ("skipped", False))
+        self.reply((200, finished("regressed", *cases, baseline=BASELINE)))
+        result, out, _ = self.submit("--wait", "--baseline", BASELINE)
+        self.assertEqual(result, 10)
+        self.assertIn("1 passed, 1 failed, 0 errors, 1 skipped of 3", out)
+        self.assertIn(f"Regressions: 1 against baseline {BASELINE}", out)
+        self.assertIn("Reasons: below_threshold", out)
+        self.assertIn("Cases not passed: 2, 3", out)
+        self.assertIn("Regressed cases: 2", out)
+
+    def test_each_end_state_has_its_own_status(self):
+        for state, status in (("error", 20), ("cancelled", 30)):
+            with self.subTest(state=state):
+                self.reply((200, {"eval_run_id": RUN, "state": state}))
+                self.assertEqual(self.submit("--wait")[0], status)
+
+    def test_gives_up_at_the_timeout_with_the_run_id(self):
+        self.reply((200, {"eval_run_id": RUN, "state": "queued"}))
+        result, out, err = self.submit("--wait", "--timeout", "3")
+        self.assertEqual(result, 40)
+        self.assertIn(f"Run: {RUN}\nState: queued", out)
+        self.assertIn(f"show --project {PROJECT} --run {RUN}", err)
+        self.assertEqual(sum(self.delays), 3)
+        self.assert_logged_out()
+
+    def test_keeps_polling_through_transient_errors(self):
+        self.reply((503,), (429,), (None,), (200, finished()))
+        self.assertEqual(self.submit("--wait")[0], 0)
+
+    def test_lost_access_stops_the_wait(self):
+        self.reply((404,))
+        result, out, err = self.submit("--wait")
+        self.assertEqual(result, 1)
+        self.assertIn(RUN, out)
+        self.assertIn("HTTP 404", err)
+        self.assert_logged_out()
+
+    def test_interrupt_leaves_the_run_pending(self):
+        with patch.object(evaluation.time, "sleep", side_effect=KeyboardInterrupt):
+            result, _, err = self.submit("--wait")
+        self.assertEqual(result, 40)
+        self.assertIn("run continues", err)
+        self.assert_logged_out()
+
+    def test_unexpected_values_are_never_printed(self):
+        control = "\x1b]0;synthetic\x07"
+        for changes in (
+            {"outcome": control},
+            {"reasons": [control]},
+            {"counts": {"pass": control}},
+            {"cases": [{"position": control, "outcome": "fail"}]},
+            {"baseline_run_id": control},
+        ):
+            with self.subTest(changes=changes):
+                self.reply((200, finished(**changes)))
+                result, out, err = self.submit("--wait")
+                self.assertEqual(result, 1)
+                self.assertNotIn("\x1b", out + err)
+
+    def test_timeout_is_bounded(self):
+        for value in ("0", "3601", "-1", "1.5"):
+            with self.subTest(value=value), self.assertRaises(SystemExit) as raised:
+                self.submit("--wait", "--timeout", value)
+            self.assertEqual(raised.exception.code, 2)
+        self.assertFalse(self.requests)
 
 
 if __name__ == "__main__":
