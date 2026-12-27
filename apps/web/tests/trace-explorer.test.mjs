@@ -126,7 +126,7 @@ test("scoped explorer in Chromium", {
     width, height: 860, deviceScaleFactor: 1, mobile: false,
   });
   const login = async () => {
-    await waitFor("document.querySelector('form')");
+    await waitFor("document.querySelector('input[type=password]')");
     await evaluate("login()");
     await waitFor(`hasText('${traceA}')`);
   };
@@ -139,7 +139,7 @@ test("scoped explorer in Chromium", {
 
   await resize(390);
   await send("Page.navigate", { url: origin + "/traces" });
-  await waitFor("document.querySelector('form')");
+  await waitFor("document.querySelector('input[type=password]')");
   await evaluate("login('wrong')");
   await waitFor("hasText('incorrect')");
   assert.equal(await evaluate("document.querySelector('input[type=password]').value"), "");
@@ -197,7 +197,7 @@ test("scoped explorer in Chromium", {
   await evaluate("api.noAccess = true; login()");
   await waitFor("hasText('No project access')");
   await evaluate("clickButton('Sign out')");
-  await waitFor("document.querySelector('form')");
+  await waitFor("document.querySelector('input[type=password]')");
   await evaluate("api.noAccess = false; api.lifetime = 1000");
   await login();
   await waitFor("hasText('session expired')");
@@ -216,10 +216,10 @@ test("scoped explorer in Chromium", {
   await send("Page.navigate", { url: origin + "/traces?visit=second" });
   await waitFor(`location.search && window.hasText?.('${traceA}')`);
   await evaluate("clickButton('Sign out')");
-  await waitFor("document.querySelector('form')");
+  await waitFor("document.querySelector('input[type=password]')");
   assert.deepEqual(await evaluate("api.deletes"), ["test-proof"]);
   await evaluate("history.back()");
-  await waitFor("!location.search && document.querySelector('form')");
+  await waitFor("!location.search && document.querySelector('input[type=password]')");
   assert.equal(await evaluate(`hasText('${traceA}') || hasText('${traceB}')`), false);
   await noPrivateHistory();
 });
@@ -236,7 +236,7 @@ test("pending sign-out protects both tabs until a successful retry", {
     });
   }
   await first.send("Page.navigate", { url: origin + "/traces" });
-  await first.waitFor("document.querySelector('form')");
+  await first.waitFor("document.querySelector('input[type=password]')");
   await first.evaluate("login()");
   await first.waitFor(`hasText('${traceA}')`);
   await second.send("Page.navigate", { url: origin + "/traces" });
@@ -258,8 +258,8 @@ test("pending sign-out protects both tabs until a successful retry", {
   assert.equal(await second.evaluate(`!api.sessionReads && !api.reads.length && !hasText('${traceA}')`), true);
 
   await first.evaluate("api.delayLogout = false; api.failLogout = false; clickButton('Retry sign-out')");
-  await first.waitFor("document.querySelector('form')");
-  await second.waitFor("document.querySelector('form')");
+  await first.waitFor("document.querySelector('input[type=password]')");
+  await second.waitFor("document.querySelector('input[type=password]')");
   assert.deepEqual(await first.evaluate("api.deletes"), ["test-proof", "test-proof"]);
   await second.evaluate("login()");
   await second.waitFor(`hasText('${traceA}')`);

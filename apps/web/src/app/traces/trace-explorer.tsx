@@ -15,6 +15,8 @@ import {
   type TraceDetail, type TraceFilters,
 } from "@/lib/trace-api";
 
+import { SearchForm, SearchResults } from "./trace-search";
+
 type Access = {
   projectId: string;
   scopeSignal: AbortSignal;
@@ -24,6 +26,7 @@ type Access = {
 };
 
 type ExplorerProps = Omit<Access, "onDenied"> & {
+  csrfToken: string;
   initialFilters: TraceFilters;
   onFilters: (filters: TraceFilters) => void;
   onReloadSession: () => void;
@@ -271,10 +274,12 @@ function TraceList({ access, filters, reset }: { access: Access; filters: TraceF
   );
 }
 
-export function TraceExplorer({ initialFilters, onFilters, onReloadSession, ...scope }: ExplorerProps) {
+export function TraceExplorer({ csrfToken, initialFilters, onFilters, onReloadSession, ...scope }: ExplorerProps) {
   const [filters, setFilters] = useState(initialFilters);
   const [denied, setDenied] = useState(false);
   const denyAccess = useCallback(() => setDenied(true), []);
+  // Private terms live only here, in memory, until cleared or this scope unmounts.
+  const [search, setSearch] = useState<{ terms: string[]; submission: number }>();
 
   function apply(next: TraceFilters) {
     onFilters(next);
@@ -291,7 +296,7 @@ export function TraceExplorer({ initialFilters, onFilters, onReloadSession, ...s
   return (
     <Card className="trace-card" aria-labelledby="results-title">
       <div className="trace-card-heading">
-        <h2 id="results-title">Recent traces</h2>
+        <h2 id="results-title">{search ? "Search results" : "Recent traces"}</h2>
         <div className="table-filters">
           <select className="state-select" aria-label="Filter by span status" value={filters.status}
             onChange={(event) => {
@@ -312,8 +317,15 @@ export function TraceExplorer({ initialFilters, onFilters, onReloadSession, ...s
           </select>
         </div>
       </div>
-      <TraceList key={`${filters.status}-${filters.days}`} access={{ ...scope, onDenied: denyAccess }}
-        filters={filters} reset={() => apply(defaultFilters)} />
+      <SearchForm searching={Boolean(search)} onClear={() => setSearch(undefined)}
+        onSearch={(terms) => setSearch((previous) => ({ terms, submission: (previous?.submission ?? 0) + 1 }))} />
+      {search ? (
+        <SearchResults key={`${search.submission}-${filters.days}`} {...scope} csrfToken={csrfToken}
+          terms={search.terms} days={filters.days} onDenied={denyAccess} />
+      ) : (
+        <TraceList key={`${filters.status}-${filters.days}`} access={{ ...scope, onDenied: denyAccess }}
+          filters={filters} reset={() => apply(defaultFilters)} />
+      )}
     </Card>
   );
 }

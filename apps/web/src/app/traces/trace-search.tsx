@@ -1,0 +1,133 @@
+"use client";
+
+import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
+
+import { VisibleBidi } from "@/components/VisibleBidi";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/fields";
+import {
+  ApiError, searchTermsProblem, searchTraces,
+  type SearchHit, type SearchQuery, type TraceFilters,
+} from "@/lib/trace-api";
+
+const fieldLabels = { input: "Prompt (input)", output: "Response (output)" } as const;
+
+/** The terms stay in this field and in component state. Nothing else may hold them. */
+export function SearchForm({ searching, onSearch, onClear }: {
+  searching: boolean;
+  onSearch: (terms: string[]) => void;
+  onClear: () => void;
+}) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const terms = (input.current?.value ?? "").split(",").map((term) => term.trim()).filter(Boolean);
+    const next = searchTermsProblem(terms);
+    setProblem(next);
+    if (next) input.current?.focus();
+    else onSearch(terms);
+  }
+
+  function clear() {
+    if (input.current) input.current.value = "";
+    input.current?.focus();
+    setProblem(null);
+    onClear();
+  }
+
+  return (
+    <form method="post" role="search" className="search-form" onSubmit={submit}>
+      <label htmlFor={id}>Search prompts and responses</label>
+      <div className="search-controls">
+        <Input ref={input} id={id} type="search" autoComplete="off" autoCapitalize="off" spellCheck={false}
+          aria-invalid={problem !== null} aria-describedby={`${id}-help${problem ? ` ${id}-problem` : ""}`} />
+        <Button type="submit">Search</Button>
+        {searching && <Button type="button" variant="outline" onClick={clear}>Clear search</Button>}
+      </div>
+      <p id={`${id}-help`} className="waterfall-caption">
+        Separate terms with commas. All must match. The time range applies; the span status filter does not.
+      </p>
+      {problem && <p id={`${id}-problem`} className="search-problem" role="alert">{problem}</p>}
+    </form>
+  );
+}
+
+type Results = { hits: SearchHit[]; next: string | null };
+
+export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, onRead, onExpired, onDenied }: {
+  projectId: string;
+  csrfToken: string;
+  terms: string[];
+  days: TraceFilters["days"];
+  scopeSignal: AbortSignal;
+  onRead: (startedAt: number) => boolean;
+  onExpired: () => void;
+  onDenied: () => void;
+}) {
+  const [query] = useState<SearchQuery>(() => ({ terms, days, anchor: Date.now() }));
+  const [wanted, setWanted] = useState<{ cursor: string | null }>({ cursor: null });
+  const [results, setResults] = useState<Results>();
+  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+
+  const read = useEffectEvent(async (cursor: string | null, signal: AbortSignal) => {
+    const startedAt = Date.now();
+    try {
+      const page = await searchTraces(projectId, csrfToken, query, cursor, signal);
+      if (signal.aborted || !onRead(startedAt)) return;
+      setResults({ hits: page.hits, next: page.next_cursor });
+      setState("ready");
+    } catch (error) {
+      if (signal.aborted) return;
+      const status = error instanceof ApiError ? error.status : 0;
+      if (status === 401) onExpired();
+      else if (status === 403) onDenied();
+      else setState("failed");
+    }
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void read(wanted.cursor, AbortSignal.any([scopeSignal, controller.signal]));
+    return () => controller.abort();
+  }, [wanted, scopeSignal]);
+
+  const count = results?.hits.length ?? 0;
+  const announcement = state === "loading" ? "Searching…" : state === "failed" ? ""
+    : count === 0 ? "No results" : `${count} matching ${count === 1 ? "span" : "spans"} shown`;
+
+  return (
+    <>
+      <p className="search-status" role="status">{announcement}</p>
+      {state === "ready" && count === 0 && (
+        <p className="search-note">Only text captured after search was enabled for the project can be found.</p>
+      )}
+      {count > 0 && (
+        <ul className="search-hits">
+          {results?.hits.map((hit) => (
+            <li key={hit.span_id}>
+              <p className="search-hit-title">
+                <strong className="font-mono">{hit.trace_id}</strong>
+                <small><time dateTime={hit.started_at}>{hit.started_at.slice(0, 19).replace("T", " ")}</time> UTC · span {hit.span_id}</small>
+              </p>
+              {hit.matches.map(({ field, snippet }) => (
+                <div key={field}>
+                  <p className="search-field">{fieldLabels[field]}</p>
+                  <p className="search-snippet" dir="auto"><VisibleBidi text={snippet} /></p>
+                </div>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {state === "failed" && (
+        <div className="result-state">
+          <p role="alert">Couldn't search.</p>
+          <Button onClick={() => { setState("loading"); setWanted({ ...wanted }); }}>Retry</Button>
+        </div>
+      )}
+    </>
+  );
+}
