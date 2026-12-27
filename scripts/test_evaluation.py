@@ -23,6 +23,16 @@ DATASETS = "/v1/datasets"
 REVISION = "30000000-0000-4000-8000-000000000001"
 REVISIONS = f"{DATASETS}/{DATASET}/revisions"
 CASE_MARKER = "synthetic case marker"
+RUNS = "/v1/eval-runs"
+RUN = "40000000-0000-4000-8000-000000000001"
+BASELINE = "40000000-0000-4000-8000-000000000002"
+RUN_FILE = {
+    "candidate": {
+        "label": "synthetic",
+        "outputs": [{"position": 1, "output": CASE_MARKER}],
+    },
+    "evaluators": [{"version": 1, "kind": "exact_match"}],
+}
 REVISION_BODY = {
     "version": 1,
     "cases": [
@@ -257,6 +267,91 @@ class RevisionTest(EvaluationCase):
         self.assertEqual(result, 50)
         self.assertIn("higher version", err)
         self.assert_logged_out()
+
+
+class RunCase(EvaluationCase):
+    def setUp(self):
+        super().setUp()
+        queued = {"eval_run_id": RUN, "state": "queued"}
+        self.replies["POST", RUNS] = [(202, queued)]
+
+    def submit(self, *extra, content=RUN_FILE):
+        return self.run_command(
+            "run",
+            "--project",
+            PROJECT,
+            "--file",
+            self.file(content),
+            "--dataset",
+            DATASET,
+            "--revision",
+            REVISION,
+            *extra,
+        )
+
+    def sent_keys(self):
+        return [item["Idempotency-Key"] for item in self.headers]
+
+
+class SubmitTest(RunCase):
+    def test_submits_the_file_with_the_ids_and_a_new_key(self):
+        self.assertEqual(self.submit(), (0, f"Run: {RUN}\nState: queued\n", ""))
+        self.assertEqual(
+            json.loads(self.bodies[0]),
+            {**RUN_FILE, "dataset_id": DATASET, "revision_id": REVISION},
+        )
+        self.submit("--baseline", BASELINE)
+        self.assertEqual(json.loads(self.bodies[1])["baseline_run_id"], BASELINE)
+        first, second = self.sent_keys()
+        self.assertNotEqual(first, second)
+        self.assertRegex(first, r"\A[0-9a-f]{32}\Z")
+        self.assert_logged_out()
+
+    def test_ids_may_come_from_the_file(self):
+        content = {**RUN_FILE, "dataset_id": DATASET, "revision_id": REVISION}
+        result, _, _ = self.run_command(
+            "run", "--project", PROJECT, "--file", self.file(content)
+        )
+        self.assertEqual(result, 0)
+
+    def test_missing_ids_and_bad_keys_fail_before_sign_in(self):
+        result, _, err = self.run_command(
+            "run", "--project", PROJECT, "--file", self.file(RUN_FILE)
+        )
+        self.assertEqual(result, 1)
+        self.assertIn("--dataset", err)
+        for extra in (("--baseline", "nope"), ("--idempotency-key", "a b\r\n: c")):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.submit(*extra)[0], 1)
+        self.assertFalse(self.requests)
+
+    def test_lost_response_names_the_key_for_a_safe_retry(self):
+        for reply in ((None,), (500,), (202, {"eval_run_id": "\x1b[2J"})):
+            with self.subTest(reply=reply):
+                self.headers.clear()
+                self.replies["POST", RUNS] = [reply]
+                result, out, err = self.submit()
+                self.assertEqual(result, 50)
+                self.assertIn("outcome is unknown", err)
+                self.assertIn(f"--idempotency-key {self.sent_keys()[0]}", err)
+                self.assertNotIn("\x1b", out + err)
+                self.assert_logged_out()
+
+    def test_retry_reuses_the_given_key(self):
+        self.assertEqual(self.submit("--idempotency-key", "retry-key-1")[0], 0)
+        self.assertEqual(self.sent_keys(), ["retry-key-1"])
+
+    def test_conflict_lists_only_the_causes_that_apply(self):
+        self.replies["POST", RUNS] = [(409, {"code": "forbidden"})]
+        result, _, err = self.submit()
+        self.assertEqual(result, 1)
+        self.assertIn("job budget", err)
+        self.assertNotIn("baseline", err)
+        self.assertNotIn("idempotency", err)
+        _, _, err = self.submit("--baseline", BASELINE, "--idempotency-key", "k" * 8)
+        self.assertIn("baseline", err)
+        self.assertIn("idempotency key", err)
+        self.assertNotIn(CASE_MARKER, err)
 
 
 if __name__ == "__main__":
