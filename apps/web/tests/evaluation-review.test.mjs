@@ -328,7 +328,7 @@ test("evaluation review lists recent runs and opens one from the keyboard", {
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `(${mockApi})(${JSON.stringify(ids)},${JSON.stringify(literal)})` });
   const route = `${origin}/traces/evaluations`;
   const rows = "document.querySelectorAll('.review-runs li button')";
-  const press = (label) => evaluate(`[...document.querySelectorAll('button')].find((item) => item.innerText === ${JSON.stringify(label)}).focus()`)
+  const press = (condition) => evaluate(`[...document.querySelectorAll('button')].find((item) => ${condition}).focus()`)
     .then(() => key("Enter", 13));
   const open = async () => {
     await evaluate("window.stale = true");
@@ -345,11 +345,11 @@ test("evaluation review lists recent runs and opens one from the keyboard", {
   assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 
   await evaluate("api.listFails = true");
-  await press("Load more runs");
+  await press("item.innerText === 'Load more runs'");
   await waitFor("hasText(\"Couldn't read recent runs.\")");
   assert.equal(await evaluate(`${rows}.length`), 2);
   await evaluate("api.listFails = false");
-  await press("Retry list");
+  await press("item.innerText === 'Retry list'");
   await waitFor(`${rows}.length === 3`);
   assert.equal(await evaluate("api.reads.at(-1).query.cursor"), "next-page");
   assert.equal(await evaluate("hasText('Cancelled') && !hasText('Load more runs')"), true);
@@ -363,15 +363,15 @@ test("evaluation review lists recent runs and opens one from the keyboard", {
   assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
 
   await evaluate("api.badList = true");
-  await press("Refresh list");
+  await press("item.innerText === 'Refresh list'");
   await waitFor("hasText(\"Couldn't read recent runs.\")");
   assert.equal(await evaluate(`${rows}.length`), 0);
   await evaluate("api.badList = false; api.listEmpty = true");
-  await press("Retry list");
+  await press("item.innerText === 'Retry list'");
   await waitFor("hasText('No evaluation runs in this project yet.')");
 
   await evaluate("api.listEmpty = false; api.holdList = true");
-  await press("Refresh list");
+  await press("item.innerText === 'Refresh list'");
   await waitFor("hasText('Loading runs…') && typeof api.releaseList === 'function'");
   await evaluate(`api.holdList = false; const picker = document.querySelector('select'); picker.value = '${ids.otherProject}'; picker.dispatchEvent(new Event('change', { bubbles: true }));`);
   await waitFor("hasText('Recent runs are unavailable for this project.')");
