@@ -74,12 +74,21 @@ export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, 
   const [results, setResults] = useState<Results>();
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
 
+  const list = useRef<HTMLUListElement>(null);
+  // Index of the first hit that "Load more" will add. Focus moves to it.
+  const appended = useRef<number>(undefined);
+
   const read = useEffectEvent(async (cursor: string | null, signal: AbortSignal) => {
     const startedAt = Date.now();
     try {
       const page = await searchTraces(projectId, csrfToken, query, cursor, signal);
       if (signal.aborted || !onRead(startedAt)) return;
-      setResults({ hits: page.hits, next: page.next_cursor });
+      // A span indexed again between two pages must not appear twice.
+      setResults((previous) => {
+        const earlier = cursor === null ? [] : previous?.hits ?? [];
+        const seen = new Set(earlier.map((hit) => hit.span_id));
+        return { hits: [...earlier, ...page.hits.filter((hit) => !seen.has(hit.span_id))], next: page.next_cursor };
+      });
       setState("ready");
     } catch (error) {
       if (signal.aborted) return;
@@ -96,6 +105,19 @@ export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, 
     return () => controller.abort();
   }, [wanted, scopeSignal]);
 
+  useEffect(() => {
+    if (appended.current === undefined) return;
+    list.current?.querySelectorAll("button")[appended.current]?.focus();
+    appended.current = undefined;
+  }, [results]);
+
+  function loadMore(cursor: string) {
+    if (state === "loading") return;
+    appended.current = results?.hits.length;
+    setState("loading");
+    setWanted({ cursor });
+  }
+
   const count = results?.hits.length ?? 0;
   const announcement = state === "loading" ? "Searching…" : state === "failed" ? ""
     : count === 0 ? "No results" : `${count} matching ${count === 1 ? "span" : "spans"} shown`;
@@ -107,7 +129,7 @@ export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, 
         <p className="search-note">Only text captured after search was enabled for the project can be found.</p>
       )}
       {count > 0 && (
-        <ul className="search-hits">
+        <ul ref={list} className="search-hits">
           {results?.hits.map((hit) => (
             <li key={hit.span_id}>
               <button className="trace-open search-hit-title" type="button" onClick={() => onOpen(hit)}>
@@ -127,6 +149,12 @@ export function SearchResults({ projectId, csrfToken, terms, days, scopeSignal, 
             </li>
           ))}
         </ul>
+      )}
+      {results?.next && state !== "failed" && (
+        <div className="trace-pagination">
+          <Button variant="outline" aria-disabled={state === "loading"}
+            onClick={() => loadMore(results.next!)}>Load more</Button>
+        </div>
       )}
       {state === "failed" && (
         <div className="result-state">
