@@ -246,6 +246,7 @@ CASES = [
         (404, 404, 201, 201),
         revision,
     ),
+    ("GET", "/v1/datasets/{dataset_id}/revisions", MEMBERS, query),
     (
         "GET",
         "/v1/datasets/{dataset_id}/revisions/{revision_id}",

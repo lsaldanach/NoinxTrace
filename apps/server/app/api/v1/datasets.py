@@ -142,6 +142,29 @@ async def create_dataset(request: Request, access: WriteAccess) -> JSONResponse:
     )
 
 
+@router.get("/{dataset_id}/revisions")
+async def list_revisions(
+    dataset_id: str, request: Request, access: SummaryAccess
+) -> JSONResponse:
+    parsed_id = _uuid(dataset_id)
+    scope = f"dataset-revisions:{access.project_id}:{parsed_id}"
+    limit, after = list_position(request, scope)
+    async with read_transaction(get_context(request)) as db:
+        result = await datasets.list_revisions(
+            db, access.project_id, parsed_id, after, limit
+        )
+    if result is None:
+        raise not_found()
+    rows, last = result
+    return JSONResponse(
+        {
+            "dataset_id": str(parsed_id),
+            "revisions": rows,
+            "next_cursor": next_cursor(request, scope, last),
+        }
+    )
+
+
 @router.post("/{dataset_id}/revisions")
 async def create_revision(
     dataset_id: str, request: Request, access: WriteAccess
