@@ -2,9 +2,11 @@
 
 import io
 import json
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -18,6 +20,19 @@ COOKIE = "s" * 43
 CSRF = "c" * 43
 SESSION = "/v1/session"
 DATASETS = "/v1/datasets"
+REVISION = "30000000-0000-4000-8000-000000000001"
+REVISIONS = f"{DATASETS}/{DATASET}/revisions"
+CASE_MARKER = "synthetic case marker"
+REVISION_BODY = {
+    "version": 1,
+    "cases": [
+        {
+            "provenance": "synthetic",
+            "input": CASE_MARKER,
+            "expected_output": "caf\u00e9",
+        }
+    ],
+}
 
 
 class EvaluationCase(unittest.TestCase):
@@ -112,6 +127,15 @@ class EvaluationCase(unittest.TestCase):
     def assert_logged_out(self):
         self.assertEqual(self.requests[-1], ("DELETE", SESSION))
 
+    def file(self, content):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "input.json"
+        if not isinstance(content, bytes):
+            content = json.dumps(content).encode()
+        path.write_bytes(content)
+        return str(path)
+
 
 class DatasetTest(EvaluationCase):
     def create(self, **kwargs):
@@ -170,6 +194,69 @@ class DatasetTest(EvaluationCase):
         result, _, err = self.create()
         self.assertEqual(result, 1)
         self.assertNotIn("unknown", err)
+
+
+class RevisionTest(EvaluationCase):
+    def setUp(self):
+        super().setUp()
+        self.replies["POST", REVISIONS] = [(201, {"revision_id": REVISION})]
+
+    def add(self, path):
+        return self.run_command(
+            "add-revision",
+            "--project",
+            PROJECT,
+            "--dataset",
+            DATASET,
+            "--file",
+            path,
+        )
+
+    def test_add_revision_sends_the_file_without_a_byte_order_mark(self):
+        content = json.dumps(REVISION_BODY, ensure_ascii=False).encode()
+        result = self.add(self.file(b"\xef\xbb\xbf" + content))
+        self.assertEqual(result, (0, f"Revision: {REVISION}\n", ""))
+        self.assertEqual(self.bodies[0], content)
+        self.assert_logged_out()
+
+    def test_bad_files_fail_before_sign_in(self):
+        for content, message in (
+            (b"{", "strict UTF-8 JSON"),
+            (b'{"version": 1, "version": 2}', "strict UTF-8 JSON"),
+            (b'{"version": NaN}', "strict UTF-8 JSON"),
+            (b"\xff", "strict UTF-8 JSON"),
+            (b"[" * 100_000, "strict UTF-8 JSON"),
+            (b"[]", "one JSON object"),
+            (b" " * (256 * 1024 + 1), "256 KiB"),
+        ):
+            with self.subTest(content=content[:30]):
+                result, _, err = self.add(self.file(content))
+                self.assertEqual(result, 1)
+                self.assertIn(message, err)
+        for path in (str(Path(__file__).parent), "does-not-exist.json"):
+            with self.subTest(path=path):
+                self.assertEqual(self.add(path)[0], 1)
+        self.assertFalse(self.requests)
+
+    def test_refusals_never_print_the_cases(self):
+        path = self.file(REVISION_BODY)
+        for status, message in ((400, "case fields"), (409, "higher version")):
+            with self.subTest(status=status):
+                self.replies["POST", REVISIONS] = [
+                    (status, {"detail": CASE_MARKER + "\x1b"})
+                ]
+                result, out, err = self.add(path)
+                self.assertEqual(result, 1)
+                self.assertIn(message, err)
+                self.assertNotIn(CASE_MARKER, out + err)
+                self.assert_logged_out()
+
+    def test_lost_response_explains_how_to_recover(self):
+        self.replies["POST", REVISIONS] = [(None,)]
+        result, _, err = self.add(self.file(REVISION_BODY))
+        self.assertEqual(result, 50)
+        self.assertIn("higher version", err)
+        self.assert_logged_out()
 
 
 if __name__ == "__main__":
