@@ -643,3 +643,144 @@ def test_version_cannot_commit_without_initial_capture_snapshot(
             assert denied.value.orig.sqlstate == "23514"
 
     asyncio.run(exercise())
+
+
+async def listed(client, path, project, **params):
+    response = await client.get(path, params=scope(project) | params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def set_created_at(sessions, model, row_id, value):
+    async with sessions.begin() as db:
+        await db.execute(
+            sa.update(model).where(model.id == UUID(row_id)).values(created_at=value)
+        )
+
+
+def test_dataset_list_pages_newest_first_inside_one_project(
+    migrated_database, auth_settings, peppers
+):
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as (
+            client,
+            sessions,
+            projects,
+            _,
+        ):
+            a, b, viewer = projects["a"], projects["b"], projects["viewer"]
+            assert await listed(client, ROOT, a) == {
+                "datasets": [],
+                "next_cursor": None,
+            }
+            paths = [await new_dataset(client, a) for _ in range(3)]
+            ids = [path.split("/")[-2] for path in paths]
+            await new_dataset(client, b)
+            # Two datasets share a timestamp, so the ID breaks the tie.
+            base = datetime.now(UTC) - timedelta(hours=1)
+            for dataset_id, minutes in zip(ids, (0, 1, 1), strict=True):
+                await set_created_at(
+                    sessions, Dataset, dataset_id, base + timedelta(minutes=minutes)
+                )
+            revisions = []
+            for version in (7, 3):
+                response = await publish(client, a, paths[0], version, SYNTHETIC)
+                assert response.status_code == 201, response.text
+                revisions.append(response.json()["revision_id"])
+
+            full = await listed(client, ROOT, a)
+            expected = [*sorted(ids[1:], reverse=True), ids[0]]
+            assert [row["dataset_id"] for row in full["datasets"]] == expected
+            assert full["next_cursor"] is None
+            newest, oldest = full["datasets"][0], full["datasets"][-1]
+            assert newest["latest_revision"] is None
+            assert newest["created_at"] == utc_text(base + timedelta(minutes=1))
+            assert set(newest) == {
+                "dataset_id",
+                "name",
+                "created_at",
+                "latest_revision",
+            }
+            # The latest revision is the last published, whatever its version.
+            latest = oldest["latest_revision"]
+            assert (latest["revision_id"], latest["version"]) == (revisions[1], 3)
+            assert set(latest) == {"revision_id", "version", "created_at"}
+            assert "fixture" not in str(full)
+
+            seen, cursor = [], {}
+            for _ in range(3):
+                page = await listed(client, ROOT, a, limit=1, **cursor)
+                seen += [row["dataset_id"] for row in page["datasets"]]
+                cursor = {"cursor": page["next_cursor"]}
+            assert seen == expected
+            assert cursor == {"cursor": None}
+
+            token = (await listed(client, ROOT, a, limit=1))["next_cursor"]
+            tampered = token[:-2] + ("AA" if token[-2:] != "AA" else "BB")
+            for project, params in (
+                (a, {"cursor": tampered}),
+                (b, {"cursor": token}),
+                (a, {"cursor": ""}),
+                (a, {"limit": "0"}),
+                (a, {"limit": "101"}),
+                (a, {"limit": "1.5"}),
+                (a, {"order": "name"}),
+                (a, {"limit": ["1", "2"]}),
+            ):
+                refused = await client.get(ROOT, params=scope(project) | params)
+                assert refused.status_code == 400, params
+                assert refused.json()["code"] == "malformed_json"
+            doubled = await client.get(f"{ROOT}?project_id={a}&project_id={a}")
+            assert doubled.status_code == 400
+
+            assert (await listed(client, ROOT, viewer))["datasets"] == []
+            for foreign in (projects["stranger"], uuid4()):
+                refused = await client.get(ROOT, params=scope(foreign))
+                assert (refused.status_code, refused.json()["code"]) == (
+                    404,
+                    "forbidden",
+                )
+            client.cookies.clear()
+            assert (await client.get(ROOT, params=scope(a))).status_code == 401
+
+    asyncio.run(exercise())
+
+
+def test_dataset_list_hides_what_expiry_hides(
+    migrated_database, auth_settings, peppers
+):
+    async def exercise():
+        async with dashboard(migrated_database, auth_settings(), peppers) as (
+            client,
+            sessions,
+            projects,
+            _,
+        ):
+            project = projects["a"]
+            expired, kept, empty = [
+                await new_dataset(client, project) for _ in range(3)
+            ]
+            old = datetime.now(UTC) - timedelta(days=10)
+            revisions = []
+            for path in (expired, kept, kept):
+                response = await publish(
+                    client, project, path, len(revisions) + 1, SYNTHETIC
+                )
+                assert response.status_code == 201, response.text
+                revisions.append(response.json()["revision_id"])
+            for path in (expired, kept, empty):
+                await set_created_at(sessions, Dataset, path.split("/")[-2], old)
+            for revision_id in revisions[:2]:
+                await set_created_at(sessions, DatasetRevision, revision_id, old)
+            async with sessions.begin() as db:
+                await db.execute(
+                    sa.update(Project)
+                    .where(Project.id == project)
+                    .values(dataset_before=old + timedelta(days=1))
+                )
+
+            rows = (await listed(client, ROOT, project))["datasets"]
+            assert [row["dataset_id"] for row in rows] == [kept.split("/")[-2]]
+            assert rows[0]["latest_revision"]["revision_id"] == revisions[2]
+
+    asyncio.run(exercise())
